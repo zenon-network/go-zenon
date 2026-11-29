@@ -490,7 +490,12 @@ func MomentumStatic(momentum *nom.Momentum) error {
 	}
 	isVerified, err := wallet.VerifySignature(momentum.PublicKey, momentum.Hash.Bytes(), momentum.Signature)
 	if err != nil {
-		return InternalError(err)
+		// VerifySignature errors only on a public key that is not the
+		// ed25519 size, a deterministic property of the momentum's bytes,
+		// so it is a validation verdict like a signature that does not
+		// verify (matching the account-block verifier), not an internal
+		// failure.
+		return ErrMSignatureInvalid
 	}
 	if !isVerified {
 		return ErrMSignatureInvalid
