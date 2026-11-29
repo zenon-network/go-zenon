@@ -319,7 +319,7 @@ func stakeAndExpireBefore(t *testing.T, z mock.MockZenon, deadline int64) types.
 // liquidityCancelFixture builds the two-token liquidity fixture, unlocks
 // User1's entries and cancels the first one. It returns the entry id.
 func liquidityCancelFixture(t *testing.T, z mock.MockZenon, sporkActive bool) types.Hash {
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 	if sporkActive {
 		activateDynamicPlasmaPastHeight(t, z)
 	}
@@ -416,7 +416,7 @@ func TestLiquidityCancelBeforeSpork_RepeatAfterSporkRejected(t *testing.T) {
 // before the cancel), then unlocks and cancels User1's tokens[0] entry.
 // From then on the reward loop skips that entry before its deletion.
 func removedTupleCancelFixture(t *testing.T, z mock.MockZenon, sporkActive bool) types.Hash {
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 	if sporkActive {
 		activateDynamicPlasmaPastHeight(t, z)
 	}
@@ -469,7 +469,7 @@ func TestLiquidityRemovedTuple_BeforeSporkKeepsRevokedEntry(t *testing.T) {
 func TestLiquidityRemovedTuple_AfterSporkDeletesRevokedEntry(t *testing.T) {
 	z := mock.NewMockZenonWithCustomEpochDuration(t, time.Hour)
 	defer z.StopPanic()
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 	activateDynamicPlasmaPastHeight(t, z)
 
 	// Stake a second tokens[0] entry that stays active after the tuple is
@@ -582,7 +582,7 @@ func TestStakeSameMomentumDoubleCancel_AfterSpork(t *testing.T) {
 func liquiditySameMomentumDoubleCancel(t *testing.T, sporkActive bool) {
 	z := mock.NewMockZenonWithCustomEpochDuration(t, time.Hour)
 	defer z.StopPanic()
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 	if sporkActive {
 		activateDynamicPlasmaPastHeight(t, z)
 	}
@@ -627,7 +627,7 @@ func TestLiquiditySameMomentumDoubleCancel_AfterSpork(t *testing.T) {
 // epoch 5 boundary: the token then has zero cumulated weight in epoch 5
 // and later, and the reward loop skips the entry before its deletion.
 func liquidityZeroWeightFixture(t *testing.T, z mock.MockZenon, sporkActive bool) types.Hash {
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 	if sporkActive {
 		activateDynamicPlasmaPastHeight(t, z)
 	}

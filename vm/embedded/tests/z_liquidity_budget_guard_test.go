@@ -37,10 +37,10 @@ var (
 
 // installOverflowTuples stands the fixture up with the wrapping pair on one
 // side and a legitimate split on the other, and asserts it was installed.
-func installOverflowTuples(t *testing.T, z mock.MockZenon, overflowZnn bool) *embedded.LiquidityApi {
+func installOverflowTuples(t *testing.T, z mock.MockZenon, overflowZnn bool) (*embedded.LiquidityApi, []types.ZenonTokenStandard, []string) {
 	t.Helper()
 	activateLiquidityStep1(t, z)
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 
 	valid := []uint32{5000, 5000}
 	wrap := []uint32{wrapHigh, wrapLow}
@@ -57,7 +57,7 @@ func installOverflowTuples(t *testing.T, z mock.MockZenon, overflowZnn bool) *em
 	if len(info.TokenTuples) != 2 || info.TokenTuples[0].ZnnPercentage != znn[0] || info.TokenTuples[0].QsrPercentage != qsr[0] {
 		t.Fatalf("overflow configuration not installed: %+v", info.TokenTuples)
 	}
-	return liquidityAPI
+	return liquidityAPI, tokens, tokensString
 }
 
 // rewardHistory reads the epoch's reward history for address straight from
@@ -135,7 +135,7 @@ func TestLiquidity_UpdateRejectsOverflowingTuplesAndRollsBack(t *testing.T) {
 			z := mock.NewMockZenonWithCustomEpochDuration(t, time.Hour)
 			defer z.StopPanic()
 			saveSporkState(t)
-			liquidityAPI := installOverflowTuples(t, z, tc.overflowZnn)
+			liquidityAPI, tokens, tokensString := installOverflowTuples(t, z, tc.overflowZnn)
 
 			// Positive stake weight on the oversized token (tokens[0]).
 			defer z.CallContract(liquidityStake(g.User1.Address, tokens[0], big.NewInt(10*g.Zexp), 1)).Error(t, nil)
@@ -199,7 +199,7 @@ func TestLiquidity_UpdateOverflowingTuplesHaltedMintsToContract(t *testing.T) {
 	z := mock.NewMockZenonWithCustomEpochDuration(t, time.Hour)
 	defer z.StopPanic()
 	saveSporkState(t)
-	liquidityAPI := installOverflowTuples(t, z, true)
+	liquidityAPI, tokens, _ := installOverflowTuples(t, z, true)
 
 	defer z.CallContract(liquidityStake(g.User1.Address, tokens[0], big.NewInt(10*g.Zexp), 1)).Error(t, nil)
 	insertMomentums(z, 2)
@@ -219,7 +219,7 @@ func TestLiquidity_UpdateOverflowingTuplesNoStakeMintsToContract(t *testing.T) {
 	z := mock.NewMockZenonWithCustomEpochDuration(t, time.Hour)
 	defer z.StopPanic()
 	saveSporkState(t)
-	liquidityAPI := installOverflowTuples(t, z, true)
+	liquidityAPI, _, _ := installOverflowTuples(t, z, true)
 
 	z.InsertMomentumsTo(360*2 + 70)
 	expectNoRewardForEpoch(t, z, liquidityAPI, g.User1.Address, 1)

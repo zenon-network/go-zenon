@@ -17,12 +17,10 @@ import (
 	"github.com/zenon-network/go-zenon/zenon/mock"
 )
 
-var (
-	tokens       []types.ZenonTokenStandard
-	tokensString []string
-)
-
-func issueMultipleTokensSetup(t *testing.T, z mock.MockZenon) {
+// issueMultipleTokensSetup issues the two liquidity test tokens and
+// returns them, so each test owns its fixture state instead of sharing
+// package-level slices.
+func issueMultipleTokensSetup(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
 	tokenAPI := embedded.NewTokenApi(z)
 	defer z.CallContract(&nom.AccountBlock{
 		Address:       g.User1.Address,
@@ -67,8 +65,8 @@ func issueMultipleTokensSetup(t *testing.T, z mock.MockZenon) {
 	tokenList, err := tokenAPI.GetByOwner(g.User1.Address, 0, 10)
 	common.FailIfErr(t, err)
 
-	tokens = make([]types.ZenonTokenStandard, 0)
-	tokensString = make([]string, 0)
+	tokens := make([]types.ZenonTokenStandard, 0)
+	tokensString := make([]string, 0)
 	for _, zts := range tokenList.List {
 		tokens = append(tokens, zts.ZenonTokenStandard)
 		tokensString = append(tokensString, zts.ZenonTokenStandard.String())
@@ -89,6 +87,7 @@ func issueMultipleTokensSetup(t *testing.T, z mock.MockZenon) {
 	z.InsertNewMomentum() // cemented send block
 	z.InsertNewMomentum() // cemented token-receive-block
 	autoreceive(t, z, g.User1.Address)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -144,10 +143,10 @@ func activateLiquidityStep1(t *testing.T, z mock.MockZenon) {
 // activate accelerator spork
 // activate bridge spork
 // set token tuples for 2 tokens
-func activateLiquidityStep2(t *testing.T, z mock.MockZenon) {
+func activateLiquidityStep2(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
 	activateLiquidityStep1(t, z)
 
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 	common.Json(liquidityAPI.GetTimeChallengesInfo()).Equals(t, `
@@ -202,14 +201,15 @@ func activateLiquidityStep2(t *testing.T, z mock.MockZenon) {
 		}
 	]
 }`)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
 // activate bridge spork
 // set token tuples for 2 tokens
 // stake 1 entry with each token
-func activateLiquidityStep3(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep2(t, z)
+func activateLiquidityStep3(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep2(t, z)
 
 	defer z.CallContract(liquidityStake(g.User1.Address, tokens[0], big.NewInt(10*g.Zexp), 1)).Error(t, nil)
 	insertMomentums(z, 2)
@@ -246,6 +246,7 @@ func activateLiquidityStep3(t *testing.T, z mock.MockZenon) {
 		}
 	]
 }`)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -253,8 +254,8 @@ func activateLiquidityStep3(t *testing.T, z mock.MockZenon) {
 // set token tuples for 2 tokens
 // stake 1 entry with each token
 // collect rewards
-func activateLiquidityStep4(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep3(t, z)
+func activateLiquidityStep4(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep3(t, z)
 
 	insertMomentums(z, 60*3)
 
@@ -281,6 +282,7 @@ func activateLiquidityStep4(t *testing.T, z mock.MockZenon) {
 
 	z.ExpectBalance(g.User1.Address, types.ZnnTokenStandard, 13870*g.Zexp)
 	z.ExpectBalance(g.User1.Address, types.QsrTokenStandard, 125000*g.Zexp)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -289,8 +291,8 @@ func activateLiquidityStep4(t *testing.T, z mock.MockZenon) {
 // stake 1 entry with each token
 // collect rewards
 // set additional rewards
-func activateLiquidityStep5(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep4(t, z)
+func activateLiquidityStep5(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep4(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 	setAdditionalReward(t, z, g.User5.Address, big.NewInt(100*g.Zexp), big.NewInt(1000*g.Zexp))
@@ -315,6 +317,7 @@ func activateLiquidityStep5(t *testing.T, z mock.MockZenon) {
 		}
 	]
 }`)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -324,8 +327,8 @@ func activateLiquidityStep5(t *testing.T, z mock.MockZenon) {
 // collect rewards
 // set additional rewards
 // collect additional rewards
-func activateLiquidityStep6(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep5(t, z)
+func activateLiquidityStep6(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep5(t, z)
 
 	insertMomentums(z, 500)
 
@@ -354,6 +357,7 @@ func activateLiquidityStep6(t *testing.T, z mock.MockZenon) {
 
 	z.ExpectBalance(g.User1.Address, types.ZnnTokenStandard, 1584200000000)
 	z.ExpectBalance(g.User1.Address, types.QsrTokenStandard, 131000*g.Zexp)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -364,8 +368,8 @@ func activateLiquidityStep6(t *testing.T, z mock.MockZenon) {
 // set additional rewards
 // collect additional rewards
 // revoke stakes
-func activateLiquidityStep7(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep6(t, z)
+func activateLiquidityStep7(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep6(t, z)
 
 	insertMomentums(z, 500)
 
@@ -423,6 +427,7 @@ func activateLiquidityStep7(t *testing.T, z mock.MockZenon) {
 	"count": 0,
 	"list": []
 }`)
+	return tokens, tokensString
 }
 
 // activate accelerator spork
@@ -434,8 +439,8 @@ func activateLiquidityStep7(t *testing.T, z mock.MockZenon) {
 // collect additional rewards
 // revoke stakes
 // remove additional rewards
-func activateLiquidityStep8(t *testing.T, z mock.MockZenon) {
-	activateLiquidityStep7(t, z)
+func activateLiquidityStep8(t *testing.T, z mock.MockZenon) ([]types.ZenonTokenStandard, []string) {
+	tokens, tokensString := activateLiquidityStep7(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 	setAdditionalReward(t, z, g.User5.Address, big.NewInt(0), big.NewInt(0))
@@ -487,6 +492,7 @@ func activateLiquidityStep8(t *testing.T, z mock.MockZenon) {
 	// balance should stay the same
 	z.ExpectBalance(types.LiquidityContract, types.ZnnTokenStandard, 1672*g.Zexp+2)
 	z.ExpectBalance(types.LiquidityContract, types.QsrTokenStandard, 3000*g.Zexp+2)
+	return tokens, tokensString
 }
 
 func TestLiquidity(t *testing.T) {
@@ -615,7 +621,7 @@ func TestLiquidity_SetTokenTuples(t *testing.T) {
 	// only sporks
 	activateLiquidityStep0(t, z)
 
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 
 	// try to set tuples without guardians
 	znnPercentages := []uint32{5000, 5000}
@@ -867,7 +873,7 @@ func TestLiquidity_SetTokenTuplesUint32Wrap(t *testing.T) {
 	saveSporkState(t)
 
 	activateLiquidityStep0(t, z)
-	issueMultipleTokensSetup(t, z)
+	_, tokensString := issueMultipleTokensSetup(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 	securityInfo, err := liquidityAPI.GetSecurityInfo()
@@ -959,7 +965,7 @@ func TestLiquidity_StakeLiquidity(t *testing.T) {
 	//defer z.SaveLogs(common.EmbeddedLogger).Equals(t, ``)
 
 	// token tuples
-	activateLiquidityStep2(t, z)
+	tokens, tokensString := activateLiquidityStep2(t, z)
 
 	// invalid period
 	z.InsertSendBlock(liquidityStake(g.User1.Address, tokens[0], big.NewInt(10*g.Zexp), 0),
@@ -1037,7 +1043,7 @@ func TestLiquidity_SetAdditionalRewards(t *testing.T) {
 	z.ExpectBalance(types.LiquidityContract, types.ZnnTokenStandard, 5616*g.Zexp)
 	z.ExpectBalance(types.LiquidityContract, types.QsrTokenStandard, 15000*g.Zexp)
 
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 	percentages := []uint32{1000, 9000}
 	minAmounts := []*big.Int{big.NewInt(1000), big.NewInt(2000)}
 	setTokensTuple(t, z, g.User5.Address, tokensString, percentages, percentages, minAmounts)
@@ -1119,7 +1125,7 @@ t=2001-09-09T03:51:30+0000 lvl=dbug msg="revoked liquidity stake entry" module=e
 `)
 
 	// we have 2 stake entries
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 
 	hash := types.HexToHashPanic("0003456789012345678901234567890123456789012345678901234567890123")
 	defer z.CallContract(cancelStakeLiq(g.User1.Address, hash)).Error(t, constants.ErrDataNonExistent)
@@ -1224,7 +1230,7 @@ t=2001-09-09T03:52:10+0000 lvl=dbug msg="revoked liquidity stake entry" module=e
 `)
 
 	// we have 2 stake entries
-	activateLiquidityStep4(t, z)
+	tokens, _ := activateLiquidityStep4(t, z)
 
 	defer z.CallContract(liquidityStake(g.User1.Address, tokens[1], big.NewInt(50*g.Zexp), 12)).Error(t, nil)
 	insertMomentums(z, 2)
@@ -2268,7 +2274,7 @@ t=2001-09-09T03:46:50+0000 lvl=dbug msg="updating contract state" module=embedde
 	znnPercentages := []uint32{uint32(7000), uint32(3000)}
 	qsrPercentages := []uint32{uint32(3000), uint32(7000)}
 	minAmounts := []*big.Int{big.NewInt(1000), big.NewInt(2000)}
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 	setTokensTuple(t, z, g.User5.Address, tokensString, znnPercentages, qsrPercentages, minAmounts)
 
 	z.ExpectBalance(g.User1.Address, tokens[0], 200*g.Zexp)
@@ -2406,7 +2412,7 @@ t=2001-09-09T03:47:10+0000 lvl=info msg="received donation" module=embedded cont
 	znnPercentages := []uint32{uint32(7000), uint32(3000)}
 	qsrPercentages := []uint32{uint32(3000), uint32(7000)}
 	minAmounts := []*big.Int{big.NewInt(1000), big.NewInt(2000)}
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 	setTokensTuple(t, z, g.User5.Address, tokensString, znnPercentages, qsrPercentages, minAmounts)
 
 	z.ExpectBalance(g.User1.Address, tokens[0], 200*g.Zexp)
@@ -2532,7 +2538,7 @@ t=2001-09-09T03:47:10+0000 lvl=info msg="received donation" module=embedded cont
 	znnPercentages := []uint32{uint32(7000), uint32(3000)}
 	qsrPercentages := []uint32{uint32(3000), uint32(7000)}
 	minAmounts := []*big.Int{big.NewInt(1000), big.NewInt(2000)}
-	issueMultipleTokensSetup(t, z)
+	tokens, tokensString := issueMultipleTokensSetup(t, z)
 	setTokensTuple(t, z, g.User5.Address, tokensString, znnPercentages, qsrPercentages, minAmounts)
 
 	z.ExpectBalance(g.User1.Address, tokens[0], 200*g.Zexp)
@@ -2559,7 +2565,7 @@ t=2001-09-09T03:47:10+0000 lvl=info msg="received donation" module=embedded cont
 }`)
 	z.ExpectBalance(g.User1.Address, tokens[0], 190*g.Zexp)
 
-	mintForUsers(t, z)
+	mintForUsers(t, z, tokens[0])
 	z.ExpectBalance(g.User2.Address, tokens[0], 300*g.Zexp)
 	defer z.CallContract(liquidityStake(g.User2.Address, tokens[0], big.NewInt(10*g.Zexp), 1)).
 		Error(t, nil)
@@ -2833,7 +2839,7 @@ t=2001-09-09T04:47:20+0000 lvl=info msg="received donation" module=embedded cont
 `)
 
 	// we have token pairs
-	activateLiquidityStep2(t, z)
+	tokens, _ := activateLiquidityStep2(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 
@@ -3030,7 +3036,7 @@ t=2001-09-09T03:48:40+0000 lvl=dbug msg="minted ZTS" module=embedded contract=to
 `)
 
 	// we have token pairs
-	activateLiquidityStep2(t, z)
+	tokens, _ := activateLiquidityStep2(t, z)
 
 	liquidityAPI := embedded.NewLiquidityApi(z)
 
@@ -3879,18 +3885,18 @@ func burnLiq(user types.Address, amount *big.Int) *nom.AccountBlock {
 	}
 }
 
-func mintForUsers(t *testing.T, z mock.MockZenon) {
+func mintForUsers(t *testing.T, z mock.MockZenon, token types.ZenonTokenStandard) {
 	defer z.CallContract(&nom.AccountBlock{
 		Address:   g.User1.Address,
 		ToAddress: types.TokenContract,
-		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, tokens[0], big.NewInt(300*g.Zexp), g.User2.Address),
+		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, token, big.NewInt(300*g.Zexp), g.User2.Address),
 	}).Error(t, nil)
 	z.InsertNewMomentum() // cemented send block
 	z.InsertNewMomentum() // cemented token-receive-block
 	defer z.CallContract(&nom.AccountBlock{
 		Address:   g.User1.Address,
 		ToAddress: types.TokenContract,
-		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, tokens[0], big.NewInt(200*g.Zexp), g.User3.Address),
+		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, token, big.NewInt(200*g.Zexp), g.User3.Address),
 	}).Error(t, nil)
 	z.InsertNewMomentum() // cemented send block
 	z.InsertNewMomentum() // cemented token-receive-block
@@ -3899,7 +3905,7 @@ func mintForUsers(t *testing.T, z mock.MockZenon) {
 	defer z.CallContract(&nom.AccountBlock{
 		Address:   g.User1.Address,
 		ToAddress: types.TokenContract,
-		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, tokens[0], big.NewInt(300*g.Zexp), g.User4.Address),
+		Data:      definition.ABIToken.PackMethodPanic(definition.MintMethodName, token, big.NewInt(300*g.Zexp), g.User4.Address),
 	}).Error(t, nil)
 	z.InsertNewMomentum() // cemented send block
 	z.InsertNewMomentum() // cemented token-receive-block
