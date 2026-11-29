@@ -106,6 +106,9 @@ func ParseNode(rawurl string) (*Node, error) {
 		tcpPort, udpPort uint64
 	)
 	u, err := url.Parse(rawurl)
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL: %v", err)
+	}
 	if u.Scheme != "enode" {
 		return nil, errors.New("invalid URL scheme, want \"enode\"")
 	}

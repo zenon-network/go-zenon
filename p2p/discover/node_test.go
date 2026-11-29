@@ -2,6 +2,7 @@ package discover
 
 import (
 	"math/big"
+	"net"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -84,6 +85,49 @@ func TestNodeIDPubkeyRejectsOutOfRangeAndOffCurve(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if pub, err := tc.id.Pubkey(); err == nil {
 				t.Fatalf("NodeID.Pubkey() accepted invalid point (%s): got (%x, %x)", tc.name, pub.X, pub.Y)
+			}
+		})
+	}
+}
+
+// TestParseNodeMalformedURL checks that ParseNode returns an error,
+// instead of panicking on a nil *url.URL, when url.Parse rejects the
+// input. Surrounding whitespace and a trailing newline are easy to
+// introduce when editing a seeder list by hand.
+func TestParseNodeMalformedURL(t *testing.T) {
+	const (
+		id    = "f0e3e1f507c7cc5a2d2cf0eb173c204c820786c7cecbc0118d1cf76e5eaba90348ce57e5c9dee35c27a40f5a44dafc61b8996f00bb33647c66f66c997ce6592b"
+		valid = "enode://" + id + "@1.2.3.4:35995"
+	)
+
+	for _, tc := range []struct {
+		name    string
+		rawurl  string
+		wantErr bool
+	}{
+		{"valid", valid, false},
+		// url.Parse rejects these; ParseNode used to dereference the
+		// nil URL it returns.
+		{"bad percent escape in node ID", "enode://%zz@1.2.3.4:1", true},
+		{"leading space", " " + valid, true},
+		{"trailing space", valid + " ", true},
+		{"trailing newline", valid + "\n", true},
+		// url.Parse accepts this one; the IP check rejects it.
+		{"bad zone in IPv6 host", "enode://" + id + "@[::1%25zz]:1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n, err := ParseNode(tc.rawurl)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("ParseNode(%q) = %v, want error", tc.rawurl, n)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ParseNode(%q) failed: %v", tc.rawurl, err)
+			}
+			if !n.IP.Equal(net.IPv4(1, 2, 3, 4)) || n.TCP != 35995 || n.UDP != 35995 {
+				t.Fatalf("ParseNode(%q) = %v, want 1.2.3.4 tcp=udp=35995", tc.rawurl, n)
 			}
 		})
 	}
