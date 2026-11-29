@@ -474,7 +474,15 @@ func (ap *accountPool) GetPatch(address types.Address, identifier types.HashHeig
 	ap.changes.Lock()
 	defer ap.changes.Unlock()
 
-	return ap.getAccountManager(address).db.GetPatch(identifier)
+	// A read must not mutate: an address with no manager has no pooled
+	// patches, so the miss answer is nil. Creating a manager here would
+	// open a stable account DB and sit in the map until the next momentum
+	// rebuild, and the answer could still only be nil.
+	manager := ap.managers[address]
+	if manager == nil {
+		return nil
+	}
+	return manager.db.GetPatch(identifier)
 }
 func (ap *accountPool) GetAccountStore(address types.Address, identifier types.HashHeight) store.Account {
 	ap.changes.Lock()
