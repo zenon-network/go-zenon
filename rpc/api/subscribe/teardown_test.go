@@ -106,6 +106,12 @@ func TestTerminalWriteFailureReclaimsSubscriptionsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLive(t, server, 3)
+	// live also counts entries still queued in installCh, and the worker
+	// selects between installCh and the momentum channel with no priority.
+	// Wait until all three are installed, or the first broadcast can reach
+	// the worker before the healthy subscription does.
+	waitInstalled(t, server, MomentumsSubscription, 2)
+	waitInstalled(t, server, AllAccountBlocksSubscription, 1)
 
 	// The failing connection stops reading, then its writes fail.
 	conn.failWrites()
@@ -198,6 +204,7 @@ func TestOverflowBeforeActivationTearsDownConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitLive(t, server, 1)
+	waitInstalled(t, server, MomentumsSubscription, 1) // installed, not only queued
 	server.InsertMomentum(momentumAt(1000))
 	select {
 	case <-events:
