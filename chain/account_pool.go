@@ -497,7 +497,19 @@ func (ap *accountPool) GetAccountStore(address types.Address, identifier types.H
 		return nil
 	}
 
-	manager := ap.getAccountManager(address)
+	// A read must not mutate: an address with no manager has no pooled
+	// versions, and the only version a freshly created manager could serve
+	// is the stable frontier, which the checks above already answered. So
+	// the miss answer can only be nil. Creating a manager here would open a
+	// stable account DB and sit in the map until the next momentum rebuild,
+	// and verifier.getContext calls GetAccountStore for every incoming
+	// block, so rejected blocks targeting unseen addresses would each
+	// leave one behind.
+	manager := ap.managers[address]
+	if manager == nil {
+		ap.log.Info("unable to get account store", "address", address, "stable-identifier", stableIdentifier, "reason", "missing-db")
+		return nil
+	}
 	accountDb := manager.db.Get(identifier)
 	if accountDb == nil {
 		frontier := db.GetFrontierIdentifier(manager.db.Frontier())
