@@ -103,7 +103,8 @@ func TestAccountPool_UncommittedListing_CommittedStateBelowManager(t *testing.T)
 
 	stable := &listingStable{current: states[2]}
 	ap := newAccountPool(stable)
-	// Any read of the frontier registers a manager for the address.
+	// A writer registers the manager for the address; reads no longer do.
+	ap.getAccountManager(address)
 	common.Expect(t, ap.GetFrontierAccountStore(address).Identifier(), blocks[1].Identifier())
 
 	stable.current = states[1]
@@ -142,11 +143,12 @@ func TestAccountPool_UncommittedListing_CommittedStateBelowManagerWithPending(t 
 	expectListing(t, ap.GetUncommittedAccountBlocksByAddress(address), blocks[2], blocks[3])
 }
 
-// The listing reads the committed state and then, for an address without a
-// manager, reads it again to create one. A momentum inserted between the
-// two reads puts the new manager above the height the walk starts at, with
-// nothing pending.
-func TestAccountPool_UncommittedListing_CommittedStateAdvancesBeforeManagerIsCreated(t *testing.T) {
+// The listing of an address without a manager is empty and reads nothing:
+// the committed-state reads the walk needs happen only for a pooled
+// manager. Before, the listing read the committed state and then read it
+// again to create a manager, so a momentum landing between the two reads
+// decided which state the new manager was based on.
+func TestAccountPool_UncommittedListing_NoManagerReadsNothing(t *testing.T) {
 	blocks := listingChain(2)
 	address := blocks[0].Address
 	states := committedStates(t, blocks)
@@ -155,7 +157,13 @@ func TestAccountPool_UncommittedListing_CommittedStateAdvancesBeforeManagerIsCre
 	ap := newAccountPool(stable)
 
 	expectListing(t, ap.GetUncommittedAccountBlocksByAddress(address))
-	common.Expect(t, ap.GetFrontierAccountStore(address).Identifier(), blocks[1].Identifier())
+	if len(ap.managers) != 0 {
+		t.Fatalf("the listing must not create a manager, got %d", len(ap.managers))
+	}
+	// The frontier read is the first committed-state read of the call
+	// sequence, so it answers from states[1]; a read consumed inside the
+	// listing would push it to states[2].
+	common.Expect(t, ap.GetFrontierAccountStore(address).Identifier(), blocks[0].Identifier())
 }
 
 // A momentum insert moves the committed state first and tells the pool

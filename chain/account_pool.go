@@ -173,6 +173,10 @@ type accountPool struct {
 	acknowledgementErr error
 }
 
+// getAccountManager returns the manager pooled for address, creating and
+// pooling an empty one on a miss. Only write paths may use it; a read must
+// not leave an empty manager (holding a stable account DB snapshot) in the
+// pool until the next momentum rebuild, so reads use lookupAccountManager.
 func (ap *accountPool) getAccountManager(address types.Address) *accountManager {
 	manager := ap.managers[address]
 	if manager == nil {
@@ -183,6 +187,12 @@ func (ap *accountPool) getAccountManager(address types.Address) *accountManager 
 		ap.managers[address] = manager
 	}
 	return manager
+}
+
+// lookupAccountManager returns the manager pooled for address, or nil if
+// there is none. Unlike getAccountManager it never creates one.
+func (ap *accountPool) lookupAccountManager(address types.Address) *accountManager {
+	return ap.managers[address]
 }
 
 func (ap *accountPool) canRollback(block *nom.AccountBlock) error {
@@ -478,7 +488,7 @@ func (ap *accountPool) GetPatch(address types.Address, identifier types.HashHeig
 	// patches, so the miss answer is nil. Creating a manager here would
 	// open a stable account DB and sit in the map until the next momentum
 	// rebuild, and the answer could still only be nil.
-	manager := ap.managers[address]
+	manager := ap.lookupAccountManager(address)
 	if manager == nil {
 		return nil
 	}
@@ -529,7 +539,14 @@ func (ap *accountPool) getStableAccountStore(address types.Address) store.Accoun
 	return account.NewAccountStore(address, db.NewMemDBManager(ap.stable.GetStableAccountDB(address)).Frontier())
 }
 func (ap *accountPool) getFrontierAccountStore(address types.Address) store.Account {
-	return account.NewAccountStore(address, ap.getAccountManager(address).db.Frontier())
+	// A read must not mutate: with no manager pooled, the frontier is the
+	// stable account DB, which getStableAccountStore returns without
+	// inserting an empty manager. Every write path calls getAccountManager
+	// explicitly when mutating.
+	if manager := ap.lookupAccountManager(address); manager != nil {
+		return account.NewAccountStore(address, manager.db.Frontier())
+	}
+	return ap.getStableAccountStore(address)
 }
 
 // refreshDynamicPlasma recomputes the pricing context from the committed
@@ -1206,7 +1223,9 @@ func (ap *accountPool) GetUncommittedAccountBlocksByAddress(address types.Addres
 }
 
 // getUncommittedAccountBlocksByAddress lists, lowest height first, the
-// blocks the address's manager holds above the committed state.
+// blocks the address's manager holds above the committed state. An address
+// with no manager has no uncommitted blocks: it is answered with an empty
+// listing, without creating a manager or reading the committed state.
 //
 // The committed height is read from the momentum store at the time of the
 // call, while the manager holds the blocks above the committed state it
@@ -1219,9 +1238,7 @@ func (ap *accountPool) GetUncommittedAccountBlocksByAddress(address types.Addres
 //     although its DB, built on the state before the pop, still has them;
 //   - after a momentum is inserted and before InsertMomentum, the store is
 //     above the manager's base, and the manager still holds blocks that
-//     are confirmed now;
-//   - a manager created by this call is based on a second read of the
-//     store, which can be above or below the first.
+//     are confirmed now.
 //
 // The walk therefore starts at the manager's frontier and goes down for
 // as long as the manager holds the height and the height is above the
@@ -1230,8 +1247,13 @@ func (ap *accountPool) GetUncommittedAccountBlocksByAddress(address types.Addres
 // is above the committed height, and it ends at the frontier the pool
 // reports for the address until the pending event is handled.
 func (ap *accountPool) getUncommittedAccountBlocksByAddress(address types.Address) []*nom.AccountBlock {
+	// An address with no manager has no uncommitted blocks; answer without
+	// creating one (see lookupAccountManager) or reading the committed state.
+	manager := ap.lookupAccountManager(address)
+	if manager == nil {
+		return []*nom.AccountBlock{}
+	}
 	stableHeight := ap.getStableAccountStore(address).Identifier().Height
-	manager := ap.getAccountManager(address)
 	frontierHeight := db.GetFrontierIdentifier(manager.db.Frontier()).Height
 
 	first := frontierHeight + 1
