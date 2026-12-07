@@ -1,6 +1,7 @@
 package dp
 
 import (
+	"math"
 	"testing"
 
 	"github.com/zenon-network/go-zenon/chain/nom"
@@ -72,6 +73,18 @@ func TestNextResourcePrice_NoOverflowAtHighCurrentPrice(t *testing.T) {
 	// uint64 multiplication before reaching the final clamp.
 	got := dp.NextFusionPrice(2000)
 	common.ExpectUint64(t, got, currentPrice*2)
+}
+
+func TestNextResourcePrice_SaturatesAtMaxUint64(t *testing.T) {
+	config := &definition.PlasmaVariables{
+		FusedPlasmaTarget:      1000,
+		PowPlasmaTarget:        1000,
+		MaxPriceChangePercent:  100,
+		PriceChangeDenominator: 1,
+	}
+	dp := &dynamicPlasma{fusionPrice: math.MaxUint64, workPrice: math.MaxUint64, config: config}
+	common.ExpectUint64(t, dp.NextFusionPrice(2000), math.MaxUint64)
+	common.ExpectUint64(t, dp.NextWorkPrice(2000), math.MaxUint64)
 }
 
 // The absolute MinResourcePrice floor must be applied only after the

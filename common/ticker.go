@@ -1,6 +1,8 @@
 package common
 
 import (
+	"math"
+	"math/bits"
 	"time"
 
 	"github.com/pkg/errors"
@@ -20,37 +22,81 @@ type ticker struct {
 	interval  time.Duration
 }
 
+const (
+	maxDurationSeconds = uint64(math.MaxInt64 / int64(time.Second))
+	// Go's time.Time adds unixToInternal (62135596800 seconds, 1969 years) to
+	// Unix seconds in its signed int64 wall/ext representation; clamping at
+	// maxSafeUnixSec keeps capped times representable and strictly after start.
+	maxSafeUnixSec = math.MaxInt64 - 62135596800
+)
+
+func unixInBaseLocation(base time.Time, sec int64) time.Time {
+	res := time.Unix(sec, int64(base.Nanosecond()))
+	if loc := base.Location(); loc != time.Local {
+		res = res.In(loc)
+	}
+	return res
+}
+
+func addTickOffset(base time.Time, intervalSec, ticks uint64) time.Time {
+	hi, lo := bits.Mul64(intervalSec, ticks)
+	if hi == 0 && lo <= maxDurationSeconds {
+		return base.Add(time.Duration(lo) * time.Second)
+	}
+	baseSec := base.Unix()
+	var sec int64
+	if hi != 0 || lo > uint64(maxSafeUnixSec) {
+		sec = maxSafeUnixSec
+	} else if delta := int64(lo); baseSec >= maxSafeUnixSec || (baseSec > 0 && delta > maxSafeUnixSec-baseSec) {
+		sec = maxSafeUnixSec
+	} else {
+		sec = baseSec + delta
+	}
+	return unixInBaseLocation(base, sec)
+}
+
 func (t ticker) ToTime(tick uint64) (time.Time, time.Time) {
-	sTime := t.startTime.Add(t.interval * time.Duration(tick))
-	eTime := t.startTime.Add(t.interval * time.Duration(tick+1))
+	intervalSec := uint64(t.interval / time.Second)
+	sTime := addTickOffset(t.startTime, intervalSec, tick)
+	var eTime time.Time
+	if tick == math.MaxUint64 {
+		eTime = unixInBaseLocation(t.startTime, maxSafeUnixSec)
+	} else {
+		eTime = addTickOffset(t.startTime, intervalSec, tick+1)
+	}
 	return sTime, eTime
 }
+
 func (t ticker) ToTick(tm time.Time) uint64 {
 	// times at or before startTime belong to tick 0; without this clamp a
 	// negative difference converts to a huge uint64 tick number
 	if !tm.After(t.startTime) {
 		return 0
 	}
-	subSec := int64(tm.Sub(t.startTime).Seconds())
-	i := uint64(subSec) / uint64(t.interval.Seconds())
-	return i
+	secDiff := uint64(tm.Unix() - t.startTime.Unix())
+	if tm.Nanosecond() < t.startTime.Nanosecond() {
+		secDiff--
+	}
+	intervalSec := uint64(t.interval / time.Second)
+	return secDiff / intervalSec
 }
+
 func (t ticker) TickMultiplier(bigger Ticker) (uint64, error) {
 	cStart, cEnd := t.ToTime(0)
 	bStart, bEnd := bigger.ToTime(0)
-	if cStart != bStart {
+	if !cStart.Equal(bStart) {
 		return 0, errors.Errorf("ticker error - start time is different - can't convert ticks")
 	}
 
-	cDuration := cEnd.UnixNano() - cStart.UnixNano()
-	bDuration := bEnd.UnixNano() - bStart.UnixNano()
+	cDuration := cEnd.Unix() - cStart.Unix()
+	bDuration := bEnd.Unix() - bStart.Unix()
 
 	if cDuration > bDuration {
 		return 0, errors.Errorf("ticker error - callee has bigger thick duration than argument")
 	}
 
 	if bDuration%cDuration != 0 {
-		return 0, errors.Errorf("ticker error - can't convert - small duration(ns) %v - big duration(ns) %v", cDuration, bDuration)
+		return 0, errors.Errorf("ticker error - can't convert - small duration(s) %v - big duration(s) %v", cDuration, bDuration)
 	}
 
 	return uint64(bDuration / cDuration), nil

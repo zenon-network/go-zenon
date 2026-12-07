@@ -3,6 +3,7 @@ package implementation
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
 	"math/big"
 
@@ -64,6 +65,20 @@ func checkED25519PointLock(pointLock []byte) error {
 	return nil
 }
 
+var bip340ChallengeTagHash = sha256.Sum256([]byte("BIP0340/challenge"))
+
+func bip340ChallengeHash(rBytes, pubKeyBytes, message []byte) [32]byte {
+	h := sha256.New()
+	h.Write(bip340ChallengeTagHash[:])
+	h.Write(bip340ChallengeTagHash[:])
+	h.Write(rBytes)
+	h.Write(pubKeyBytes)
+	h.Write(message)
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
+
 func verifyBIP340Signature(message, pointLock, signature []byte) error {
 	s, err := schnorr.ParseSignature(signature)
 	if err != nil {
@@ -74,6 +89,73 @@ func verifyBIP340Signature(message, pointLock, signature []byte) error {
 		return constants.ErrInvalidPointLock
 	}
 	if !s.Verify(message, pk) {
+		return constants.ErrInvalidPointSignature
+	}
+	return nil
+}
+
+func verifyBIP340SignatureWithMode(message, pointLock, signature []byte, strictBIP340 bool) error {
+	if !strictBIP340 {
+		return verifyBIP340Signature(message, pointLock, signature)
+	}
+	// Parse/range-check signature (len == 64, r < p, s < n) before parsing pointLock
+	// so error precedence matches legacy verifyBIP340Signature and go-zenon-v1.
+	if len(signature) != schnorr.SignatureSize {
+		return constants.ErrInvalidPointSignature
+	}
+	var r btcec.FieldVal
+	if overflow := r.SetByteSlice(signature[0:32]); overflow {
+		return constants.ErrInvalidPointSignature
+	}
+	var s btcec.ModNScalar
+	if overflow := s.SetByteSlice(signature[32:64]); overflow {
+		return constants.ErrInvalidPointSignature
+	}
+	pk, err := schnorr.ParsePubKey(pointLock)
+	if err != nil {
+		return constants.ErrInvalidPointLock
+	}
+	if len(message) != 32 || !pk.IsOnCurve() {
+		return constants.ErrInvalidPointSignature
+	}
+	commitment := bip340ChallengeHash(signature[0:32], schnorr.SerializePubKey(pk), message)
+	return verifyBIP340WithChallenge(pk, signature, commitment, true)
+}
+
+func verifyBIP340WithChallenge(pk *btcec.PublicKey, signature []byte, commitment [32]byte, strictBIP340 bool) error {
+	if len(signature) != schnorr.SignatureSize {
+		return constants.ErrInvalidPointSignature
+	}
+	var r btcec.FieldVal
+	if overflow := r.SetByteSlice(signature[0:32]); overflow {
+		return constants.ErrInvalidPointSignature
+	}
+	var s btcec.ModNScalar
+	if overflow := s.SetByteSlice(signature[32:64]); overflow {
+		return constants.ErrInvalidPointSignature
+	}
+	if pk == nil || !pk.IsOnCurve() {
+		return constants.ErrInvalidPointSignature
+	}
+
+	// BIP-340 Step 5 reduces e = int(tagged_hash(...)) mod n; legacy btcec/v2
+	// rejects commitment >= n when overflow != 0.
+	var e btcec.ModNScalar
+	if overflow := e.SetBytes(&commitment); overflow != 0 && !strictBIP340 {
+		return constants.ErrInvalidPointSignature
+	}
+	e.Negate()
+
+	var P, R, sG, eP btcec.JacobianPoint
+	pk.AsJacobian(&P)
+	btcec.ScalarBaseMultNonConst(&s, &sG)
+	btcec.ScalarMultNonConst(&e, &P, &eP)
+	btcec.AddNonConst(&sG, &eP, &R)
+	if (R.X.IsZero() && R.Y.IsZero()) || R.Z.IsZero() {
+		return constants.ErrInvalidPointSignature
+	}
+	R.ToAffine()
+	if R.Y.IsOdd() || !r.Equals(&R.X) {
 		return constants.ErrInvalidPointSignature
 	}
 	return nil
@@ -174,6 +256,10 @@ func checkStoredPtlcInfo(ptlcInfo *definition.PtlcInfo) error {
 }
 
 func verifyPtlcWitness(ptlcInfo *definition.PtlcInfo, chainIdentifier uint64, id types.Hash, destination types.Address, witness []byte) error {
+	return verifyPtlcWitnessWithMode(ptlcInfo, chainIdentifier, id, destination, witness, false)
+}
+
+func verifyPtlcWitnessWithMode(ptlcInfo *definition.PtlcInfo, chainIdentifier uint64, id types.Hash, destination types.Address, witness []byte, strictBIP340 bool) error {
 	witnessSize, ok := definition.PointTypeWitnessSizes[ptlcInfo.PointType]
 	if !ok {
 		return constants.ErrInvalidPointType
@@ -190,7 +276,7 @@ func verifyPtlcWitness(ptlcInfo *definition.PtlcInfo, chainIdentifier uint64, id
 	switch ptlcInfo.PointType {
 	case definition.PointTypeED25519, definition.PointTypeBIP340:
 		unlockMessage := definition.GetPtlcUnlockMessage(chainIdentifier, ptlcInfo.PointType, id, destination)
-		return verifyPointSignature(ptlcInfo.PointType, ptlcInfo.PointLock, unlockMessage, witness)
+		return verifyPointSignatureWithMode(ptlcInfo.PointType, ptlcInfo.PointLock, unlockMessage, witness, strictBIP340)
 	case definition.PointTypeSecp256k1Point:
 		return verifyPointScalar(ptlcInfo.PointLock, witness)
 	}
@@ -199,6 +285,10 @@ func verifyPtlcWitness(ptlcInfo *definition.PtlcInfo, chainIdentifier uint64, id
 }
 
 func verifyPointSignature(pointType uint8, pointLock, message, signature []byte) error {
+	return verifyPointSignatureWithMode(pointType, pointLock, message, signature, false)
+}
+
+func verifyPointSignatureWithMode(pointType uint8, pointLock, message, signature []byte, strictBIP340 bool) error {
 	switch pointType {
 	case definition.PointTypeED25519:
 		valid, err := wallet.VerifySignature(ed25519.PublicKey(pointLock), message, signature)
@@ -210,7 +300,7 @@ func verifyPointSignature(pointType uint8, pointLock, message, signature []byte)
 		}
 		return nil
 	case definition.PointTypeBIP340:
-		return verifyBIP340Signature(message, pointLock, signature)
+		return verifyBIP340SignatureWithMode(message, pointLock, signature, strictBIP340)
 	}
 	return constants.ErrInvalidPointType
 }
@@ -233,6 +323,10 @@ func checkReclaimLock(pointType uint8, pointLock []byte) error {
 // verifyPtlcReclaimSignature checks a reclaim signature against the
 // entry's reclaim lock, re-validating the lock first.
 func verifyPtlcReclaimSignature(ptlcInfo *definition.PtlcInfo, reclaimLock *definition.PtlcReclaimLock, chainIdentifier uint64, signature []byte) error {
+	return verifyPtlcReclaimSignatureWithMode(ptlcInfo, reclaimLock, chainIdentifier, signature, false)
+}
+
+func verifyPtlcReclaimSignatureWithMode(ptlcInfo *definition.PtlcInfo, reclaimLock *definition.PtlcReclaimLock, chainIdentifier uint64, signature []byte, strictBIP340 bool) error {
 	if err := checkReclaimLock(reclaimLock.PointType, reclaimLock.PointLock); err != nil {
 		return err
 	}
@@ -240,7 +334,7 @@ func verifyPtlcReclaimSignature(ptlcInfo *definition.PtlcInfo, reclaimLock *defi
 		return constants.ErrInvalidPointSignature
 	}
 	reclaimMessage := definition.GetPtlcReclaimMessage(chainIdentifier, reclaimLock.PointType, ptlcInfo)
-	return verifyPointSignature(reclaimLock.PointType, reclaimLock.PointLock, reclaimMessage, signature)
+	return verifyPointSignatureWithMode(reclaimLock.PointType, reclaimLock.PointLock, reclaimMessage, signature, strictBIP340)
 }
 
 // getPtlcReclaimLock returns the entry's reclaim lock, or nil if it has
@@ -462,7 +556,7 @@ func unlockPtlc(context vm_context.AccountVmContext, sendBlock *nom.AccountBlock
 		return nil, constants.ErrExpired
 	}
 
-	if err := verifyPtlcWitness(ptlcInfo, momentum.ChainIdentifier, id, destination, witness); err != nil {
+	if err := verifyPtlcWitnessWithMode(ptlcInfo, momentum.ChainIdentifier, id, destination, witness, vm_context.IsConsensusHardeningEnforced(context)); err != nil {
 		ptlcLog.Debug("invalid unlock - invalid witness", "id", ptlcInfo.Id, "address", sendBlock.Address, "destination", destination, "witness-hash", signatureHashForLog(witness), "reason", err)
 		return nil, err
 	}
@@ -767,7 +861,7 @@ func (p *ReclaimWithSignaturePtlcMethod) ReceiveBlock(context vm_context.Account
 		return nil, constants.ReclaimNotDue
 	}
 
-	if err := verifyPtlcReclaimSignature(ptlcInfo, reclaimLock, momentum.ChainIdentifier, param.Signature); err != nil {
+	if err := verifyPtlcReclaimSignatureWithMode(ptlcInfo, reclaimLock, momentum.ChainIdentifier, param.Signature, vm_context.IsConsensusHardeningEnforced(context)); err != nil {
 		ptlcLog.Debug("invalid reclaim - invalid signature", "id", ptlcInfo.Id, "address", sendBlock.Address, "signature-hash", signatureHashForLog(param.Signature), "reason", err)
 		return nil, err
 	}

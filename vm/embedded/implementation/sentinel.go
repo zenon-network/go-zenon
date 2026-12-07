@@ -276,6 +276,7 @@ func computeSentinelRewardsForEpoch(context vm_context.AccountVmContext, epoch u
 		return nil
 	}
 
+	hardened := vm_context.IsConsensusHardeningEnforced(context)
 	err = definition.IterateSentinelEntries(context.Storage(), func(sentinelInfo *definition.SentinelInfo) error {
 		weight := getWeightedSentinel(sentinelInfo, startTime.Unix(), endTime.Unix())
 		if weight.Sign() == 0 {
@@ -290,11 +291,13 @@ func computeSentinelRewardsForEpoch(context vm_context.AccountVmContext, epoch u
 		qsrReward.Quo(qsrReward, cumulatedSentinel)
 
 		sentinelLog.Debug("giving rewards", "address", sentinelInfo.Owner, "epoch", epoch, "znn-amount", znnReward, "qsr-amount", qsrReward)
-		addReward(context, epoch, definition.RewardDeposit{
+		if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 			Address: &sentinelInfo.Owner,
 			Znn:     znnReward,
 			Qsr:     qsrReward,
-		})
+		}, hardened); err != nil {
+			return err
+		}
 
 		return nil
 	})

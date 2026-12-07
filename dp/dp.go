@@ -16,6 +16,7 @@
 package dp
 
 import (
+	"math"
 	"math/big"
 
 	"github.com/pkg/errors"
@@ -149,6 +150,9 @@ func (dp *dynamicPlasma) nextResourcePrice(currentPrice uint64, usedPlasma uint6
 		nextPriceBig.Set(minResourcePriceBig)
 	}
 
+	if !nextPriceBig.IsUint64() {
+		return math.MaxUint64
+	}
 	return nextPriceBig.Uint64()
 }
 
