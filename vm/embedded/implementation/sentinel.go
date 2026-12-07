@@ -290,11 +290,13 @@ func computeSentinelRewardsForEpoch(context vm_context.AccountVmContext, epoch u
 		qsrReward.Quo(qsrReward, cumulatedSentinel)
 
 		sentinelLog.Debug("giving rewards", "address", sentinelInfo.Owner, "epoch", epoch, "znn-amount", znnReward, "qsr-amount", qsrReward)
-		addReward(context, epoch, definition.RewardDeposit{
+		if err := addReward(context, epoch, definition.RewardDeposit{
 			Address: &sentinelInfo.Owner,
 			Znn:     znnReward,
 			Qsr:     qsrReward,
-		})
+		}); err != nil {
+			return err
+		}
 
 		return nil
 	})

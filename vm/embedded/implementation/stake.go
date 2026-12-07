@@ -283,11 +283,13 @@ func computeStakeRewardsForEpoch(context vm_context.AccountVmContext, epoch uint
 		reward.Mul(reward, getWeightedStake(stakeInfo, startTime.Unix(), endTime.Unix()))
 		reward.Quo(reward, cumulatedStake)
 
-		addReward(context, epoch, definition.RewardDeposit{
+		if err := addReward(context, epoch, definition.RewardDeposit{
 			Address: &stakeInfo.StakeAddress,
 			Znn:     big.NewInt(0),
 			Qsr:     reward,
-		})
+		}); err != nil {
+			return err
+		}
 
 		stakeLog.Debug("giving rewards", "address", stakeInfo.StakeAddress, "id", stakeInfo.Id, "epoch", epoch, "qsr-amount", reward)
 

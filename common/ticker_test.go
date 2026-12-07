@@ -1,6 +1,7 @@
 package common
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -40,4 +41,34 @@ func TestNewTickerRejectsNonWholeSecondInterval(t *testing.T) {
 		}
 	}()
 	NewTicker(time.Unix(1000000000, 0), 1500*time.Millisecond)
+}
+
+func TestTicker_Beyond292YearDurationLimit(t *testing.T) {
+	const largeTick = uint64(1_000_000_000) // 10s * 1e9 = ~317 years > 292.47y time.Duration limit
+
+	for _, start := range []time.Time{
+		time.Unix(1_700_000_000, 123_456_789),
+		time.Unix(1_700_000_000, 123_456_789).UTC(),
+	} {
+		tk := NewTicker(start, 10*time.Second)
+		sTime, eTime := tk.ToTime(largeTick)
+		wantStartSec := start.Unix() + int64(largeTick*10)
+		if sTime.Unix() != wantStartSec || sTime.Nanosecond() != start.Nanosecond() {
+			t.Fatalf("ToTime(%d) start = %v, want sec=%d nsec=%d", largeTick, sTime, wantStartSec, start.Nanosecond())
+		}
+		if eTime.Unix() != wantStartSec+10 || eTime.Nanosecond() != start.Nanosecond() {
+			t.Fatalf("ToTime(%d) end = %v, want sec=%d nsec=%d", largeTick, eTime, wantStartSec+10, start.Nanosecond())
+		}
+		if got := tk.ToTick(sTime); got != largeTick {
+			t.Fatalf("ToTick(ToTime(%d).start) = %d, want %d", largeTick, got, largeTick)
+		}
+		if got := tk.ToTick(eTime.Add(-time.Second)); got != largeTick {
+			t.Fatalf("ToTick(ToTime(%d).end - 1s) = %d, want %d", largeTick, got, largeTick)
+		}
+
+		maxStart, maxEnd := tk.ToTime(math.MaxUint64)
+		if maxStart.Unix() != math.MaxInt64 || maxEnd.Unix() != math.MaxInt64 {
+			t.Fatalf("ToTime(MaxUint64) = (%v, %v), want clamped MaxInt64", maxStart, maxEnd)
+		}
+	}
 }

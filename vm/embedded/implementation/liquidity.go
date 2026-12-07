@@ -847,11 +847,13 @@ func computeLiquidityStakeRewardsForEpoch(context vm_context.AccountVmContext, e
 		qsrAmount.Mul(qsrAmount, weight)
 		qsrAmount.Quo(qsrAmount, totalCumulatedStake)
 
-		addReward(context, epoch, definition.RewardDeposit{
+		if err := addReward(context, epoch, definition.RewardDeposit{
 			Address: &stakeEntry.StakeAddress,
 			Znn:     znnAmount,
 			Qsr:     qsrAmount,
-		})
+		}); err != nil {
+			return nil, err
+		}
 
 		totalZnnFunds = totalZnnFunds.Add(totalZnnFunds, znnAmount)
 		totalQsrFunds = totalQsrFunds.Add(totalQsrFunds, qsrAmount)

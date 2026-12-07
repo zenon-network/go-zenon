@@ -331,6 +331,13 @@ func (p *BurnMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlock
 		return nil, constants.ErrPermissionDenied
 	}
 
+	if vm_context.IsConsensusHardeningEnforced(context) {
+		if (!tokenInfo.IsMintable && tokenInfo.MaxSupply.Cmp(sendBlock.Amount) < 0) ||
+			tokenInfo.TotalSupply.Cmp(sendBlock.Amount) < 0 {
+			return nil, constants.ErrTokenInvalidAmount
+		}
+	}
+
 	// for non-mintable coins, drop MaxSupply as well
 	if !tokenInfo.IsMintable {
 		tokenInfo.MaxSupply.Sub(tokenInfo.MaxSupply, sendBlock.Amount)

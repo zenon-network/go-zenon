@@ -154,6 +154,9 @@ func (p *CancelFuseMethod) ReceiveBlock(context vm_context.AccountVmContext, sen
 
 	fused, err := definition.GetFusedAmount(context.Storage(), fusionInfo.Beneficiary)
 	common.DealWithErr(err)
+	if vm_context.IsConsensusHardeningEnforced(context) && fused.Amount.Cmp(fusionInfo.Amount) < 0 {
+		return nil, constants.ErrInsufficientBalance
+	}
 	fused.Amount.Sub(fused.Amount, fusionInfo.Amount)
 
 	plasmaLog.Debug("canceled fusion entry", "fusionInfo", fusionInfo, "beneficiary-remaining", fused)

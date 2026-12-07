@@ -120,19 +120,32 @@ type CollectRewardMethod struct {
 	Plasma     uint64
 }
 
-func addReward(context vm_context.AccountVmContext, epoch uint64, reward definition.RewardDeposit) {
+func addReward(context vm_context.AccountVmContext, epoch uint64, reward definition.RewardDeposit) error {
 	deposit, err := definition.GetRewardDeposit(context.Storage(), reward.Address)
 	common.DealWithErr(err)
 
-	deposit.Znn.Add(deposit.Znn, reward.Znn)
-	deposit.Qsr.Add(deposit.Qsr, reward.Qsr)
-	common.DealWithErr(deposit.Save(context.Storage()))
-
 	hisDeposit, err := definition.GetRewardDepositHistory(context.Storage(), epoch, reward.Address)
 	common.DealWithErr(err)
-	hisDeposit.Znn.Add(hisDeposit.Znn, reward.Znn)
-	hisDeposit.Qsr.Add(hisDeposit.Qsr, reward.Qsr)
+
+	nextDepZnn := new(big.Int).Add(deposit.Znn, reward.Znn)
+	nextDepQsr := new(big.Int).Add(deposit.Qsr, reward.Qsr)
+	nextHisZnn := new(big.Int).Add(hisDeposit.Znn, reward.Znn)
+	nextHisQsr := new(big.Int).Add(hisDeposit.Qsr, reward.Qsr)
+	if vm_context.IsConsensusHardeningEnforced(context) {
+		if nextDepZnn.BitLen() > 256 || nextDepQsr.BitLen() > 256 ||
+			nextHisZnn.BitLen() > 256 || nextHisQsr.BitLen() > 256 {
+			return constants.ErrInvalidTokenOrAmount
+		}
+	}
+
+	deposit.Znn.Set(nextDepZnn)
+	deposit.Qsr.Set(nextDepQsr)
+	common.DealWithErr(deposit.Save(context.Storage()))
+
+	hisDeposit.Znn.Set(nextHisZnn)
+	hisDeposit.Qsr.Set(nextHisQsr)
 	common.DealWithErr(hisDeposit.Save(context.Storage()))
+	return nil
 }
 
 // GetPlasma quotes the Plasma the method was registered with,
@@ -278,7 +291,11 @@ func (p *DepositQsrMethod) ReceiveBlock(context vm_context.AccountVmContext, sen
 	qsrDeposit, err := definition.GetQsrDeposit(context.Storage(), &sendBlock.Address)
 	common.DealWithErr(err)
 
-	qsrDeposit.Qsr.Add(qsrDeposit.Qsr, sendBlock.Amount)
+	nextQsr := new(big.Int).Add(qsrDeposit.Qsr, sendBlock.Amount)
+	if vm_context.IsConsensusHardeningEnforced(context) && nextQsr.BitLen() > 256 {
+		return nil, constants.ErrInvalidTokenOrAmount
+	}
+	qsrDeposit.Qsr.Set(nextQsr)
 	common.DealWithErr(qsrDeposit.Save(context.Storage()))
 	return nil, nil
 }
@@ -628,12 +645,16 @@ func TimeChallenge(context vm_context.AccountVmContext, methodName string, hash 
 	common.DealWithErr(err)
 	// if true then we need to check the time challenge, otherwise we start a new challenge
 	if reflect.DeepEqual(timeChallengeInfo.ParamsHash, paramsHash) {
-		if timeChallengeInfo.ChallengeStartHeight+delay >= momentum.Height {
+		if vm_context.IsConsensusHardeningEnforced(context) {
+			if momentum.Height <= timeChallengeInfo.ChallengeStartHeight ||
+				momentum.Height-timeChallengeInfo.ChallengeStartHeight <= delay {
+				return nil, constants.ErrTimeChallengeNotDue
+			}
+		} else if timeChallengeInfo.ChallengeStartHeight+delay >= momentum.Height {
 			return nil, constants.ErrTimeChallengeNotDue
-		} else {
-			// challenge is ok, we can reset it
-			timeChallengeInfo.ParamsHash = types.Hash{}
 		}
+		// challenge is ok, we can reset it
+		timeChallengeInfo.ParamsHash = types.Hash{}
 	} else {
 		if errSet := timeChallengeInfo.ParamsHash.SetBytes(paramsHash.Bytes()); errSet != nil {
 			return nil, errSet
