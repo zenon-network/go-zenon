@@ -98,7 +98,17 @@ func verifyBIP340SignatureWithMode(message, pointLock, signature []byte, strictB
 	if !strictBIP340 {
 		return verifyBIP340Signature(message, pointLock, signature)
 	}
+	// Parse/range-check signature (len == 64, r < p, s < n) before parsing pointLock
+	// so error precedence matches legacy verifyBIP340Signature and go-zenon-v1.
 	if len(signature) != schnorr.SignatureSize {
+		return constants.ErrInvalidPointSignature
+	}
+	var r btcec.FieldVal
+	if overflow := r.SetByteSlice(signature[0:32]); overflow {
+		return constants.ErrInvalidPointSignature
+	}
+	var s btcec.ModNScalar
+	if overflow := s.SetByteSlice(signature[32:64]); overflow {
 		return constants.ErrInvalidPointSignature
 	}
 	pk, err := schnorr.ParsePubKey(pointLock)

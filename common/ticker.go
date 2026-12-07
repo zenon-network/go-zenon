@@ -22,7 +22,13 @@ type ticker struct {
 	interval  time.Duration
 }
 
-const maxDurationSeconds = uint64(math.MaxInt64 / int64(time.Second))
+const (
+	maxDurationSeconds = uint64(math.MaxInt64 / int64(time.Second))
+	// Go's time.Time adds unixToInternal (62135596800 seconds, 1969 years) to
+	// Unix seconds in its signed int64 wall/ext representation; clamping at
+	// maxSafeUnixSec keeps capped times representable and strictly after start.
+	maxSafeUnixSec = math.MaxInt64 - 62135596800
+)
 
 func unixInBaseLocation(base time.Time, sec int64) time.Time {
 	res := time.Unix(sec, int64(base.Nanosecond()))
@@ -39,10 +45,10 @@ func addTickOffset(base time.Time, intervalSec, ticks uint64) time.Time {
 	}
 	baseSec := base.Unix()
 	var sec int64
-	if hi != 0 || lo > uint64(math.MaxInt64) {
-		sec = math.MaxInt64
-	} else if delta := int64(lo); baseSec > 0 && delta > math.MaxInt64-baseSec {
-		sec = math.MaxInt64
+	if hi != 0 || lo > uint64(maxSafeUnixSec) {
+		sec = maxSafeUnixSec
+	} else if delta := int64(lo); baseSec >= maxSafeUnixSec || (baseSec > 0 && delta > maxSafeUnixSec-baseSec) {
+		sec = maxSafeUnixSec
 	} else {
 		sec = baseSec + delta
 	}
@@ -54,7 +60,7 @@ func (t ticker) ToTime(tick uint64) (time.Time, time.Time) {
 	sTime := addTickOffset(t.startTime, intervalSec, tick)
 	var eTime time.Time
 	if tick == math.MaxUint64 {
-		eTime = unixInBaseLocation(t.startTime, math.MaxInt64)
+		eTime = unixInBaseLocation(t.startTime, maxSafeUnixSec)
 	} else {
 		eTime = addTickOffset(t.startTime, intervalSec, tick+1)
 	}

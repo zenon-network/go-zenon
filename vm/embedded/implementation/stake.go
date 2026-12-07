@@ -278,16 +278,17 @@ func computeStakeRewardsForEpoch(context vm_context.AccountVmContext, epoch uint
 		return nil
 	}
 
+	hardened := vm_context.IsConsensusHardeningEnforced(context)
 	err = definition.IterateStakeEntries(context.Storage(), func(stakeInfo *definition.StakeInfo) error {
 		reward := new(big.Int).Set(totalAmount)
 		reward.Mul(reward, getWeightedStake(stakeInfo, startTime.Unix(), endTime.Unix()))
 		reward.Quo(reward, cumulatedStake)
 
-		if err := addReward(context, epoch, definition.RewardDeposit{
+		if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 			Address: &stakeInfo.StakeAddress,
 			Znn:     big.NewInt(0),
 			Qsr:     reward,
-		}); err != nil {
+		}, hardened); err != nil {
 			return err
 		}
 

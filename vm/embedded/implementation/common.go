@@ -121,6 +121,10 @@ type CollectRewardMethod struct {
 }
 
 func addReward(context vm_context.AccountVmContext, epoch uint64, reward definition.RewardDeposit) error {
+	return addRewardWithMode(context, epoch, reward, vm_context.IsConsensusHardeningEnforced(context))
+}
+
+func addRewardWithMode(context vm_context.AccountVmContext, epoch uint64, reward definition.RewardDeposit, hardened bool) error {
 	deposit, err := definition.GetRewardDeposit(context.Storage(), reward.Address)
 	common.DealWithErr(err)
 
@@ -131,7 +135,7 @@ func addReward(context vm_context.AccountVmContext, epoch uint64, reward definit
 	nextDepQsr := new(big.Int).Add(deposit.Qsr, reward.Qsr)
 	nextHisZnn := new(big.Int).Add(hisDeposit.Znn, reward.Znn)
 	nextHisQsr := new(big.Int).Add(hisDeposit.Qsr, reward.Qsr)
-	if vm_context.IsConsensusHardeningEnforced(context) {
+	if hardened {
 		if nextDepZnn.BitLen() > 256 || nextDepQsr.BitLen() > 256 ||
 			nextHisZnn.BitLen() > 256 || nextHisQsr.BitLen() > 256 {
 			return constants.ErrInvalidTokenOrAmount

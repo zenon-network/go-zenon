@@ -822,6 +822,7 @@ func computeLiquidityStakeRewardsForEpoch(context vm_context.AccountVmContext, e
 		cumulatedStake[stakeEntry.TokenStandard.String()] = currentCumulatedStake
 	}
 
+	hardened := vm_context.IsConsensusHardeningEnforced(context)
 	for _, stakeEntry := range liquidityStakeList {
 		tokenKey := stakeEntry.TokenStandard.String()
 		znnReward, hasZnn := znnRewards[tokenKey]
@@ -831,7 +832,7 @@ func computeLiquidityStakeRewardsForEpoch(context vm_context.AccountVmContext, e
 			// From DynamicPlasmaSpork, entries revoked before endTime are
 			// still deleted when their token has no reward share or zero
 			// cumulated weight for this epoch.
-			if stakeEntry.RevokeTime != 0 && stakeEntry.RevokeTime < endTime.Unix() && context.IsDynamicPlasmaSporkEnforced() {
+			if stakeEntry.RevokeTime != 0 && stakeEntry.RevokeTime < endTime.Unix() && hardened {
 				common.DealWithErr(stakeEntry.Delete(context.Storage()))
 			}
 			continue
@@ -847,11 +848,11 @@ func computeLiquidityStakeRewardsForEpoch(context vm_context.AccountVmContext, e
 		qsrAmount.Mul(qsrAmount, weight)
 		qsrAmount.Quo(qsrAmount, totalCumulatedStake)
 
-		if err := addReward(context, epoch, definition.RewardDeposit{
+		if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 			Address: &stakeEntry.StakeAddress,
 			Znn:     znnAmount,
 			Qsr:     qsrAmount,
-		}); err != nil {
+		}, hardened); err != nil {
 			return nil, err
 		}
 

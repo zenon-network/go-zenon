@@ -301,12 +301,45 @@ func TestConsensusHardening_BridgeRedeemChecks(t *testing.T) {
 			}
 		}
 	})
+	t.Run("owned_mint_payout", func(t *testing.T) {
+		ctx := newHardeningTestContext(t, true)
+		ctx.momentum.Height = 20
+		seedActiveBridge(t, ctx)
+		saveNet(ctx, definition.TokenPair{
+			TokenStandard: ztsA,
+			TokenAddress:  addrX,
+			Bridgeable:    true,
+			Redeemable:    true,
+			Owned:         true,
+			RedeemDelay:   5,
+		})
+		common.FailIfErr(t, (&definition.UnwrapTokenRequest{
+			RegistrationMomentumHeight: 10,
+			NetworkClass:               1,
+			ChainId:                    1,
+			TransactionHash:            txHash,
+			LogIndex:                   0,
+			ToAddress:                  recipient,
+			TokenAddress:               addrX,
+			TokenStandard:              ztsA,
+			Amount:                     big.NewInt(500),
+			Signature:                  base64.StdEncoding.EncodeToString(make([]byte, 65)),
+		}).Save(ctx.Storage()))
+
+		blocks, err := method.ReceiveBlock(ctx, makeSend())
+		common.FailIfErr(t, err)
+		if len(blocks) != 1 || blocks[0].ToAddress != types.TokenContract || blocks[0].TokenStandard != ztsA {
+			t.Fatalf("post-spork owned Redeem expected mint block to TokenContract for %v, got %+v", ztsA, blocks)
+		}
+	})
 }
 
 // #160: Token.Burn, Plasma.CancelFuse, DepositQsr, and addReward check
 // supply/balance underflow and uint256 overflow once consensus hardening is enforced.
 func TestConsensusHardening_SupplyUnderflowAndUint256Overflow(t *testing.T) {
 	owner := termsTestAddress(30)
+	mod256 := new(big.Int).Lsh(big.NewInt(1), 256)
+	maxUint256 := new(big.Int).Sub(mod256, big.NewInt(1))
 
 	t.Run("token_burn_underflow", func(t *testing.T) {
 		zts := types.ZnnTokenStandard
@@ -334,13 +367,18 @@ func TestConsensusHardening_SupplyUnderflowAndUint256Overflow(t *testing.T) {
 				Amount:        big.NewInt(60), // > TotalSupply (50)
 				Data:          definition.ABIToken.PackMethodPanic(definition.BurnMethodName),
 			}
-			if !enforced {
-				// Pre-spork subtracts into negative big.Int and panics in PackVariable;
-				// verify post-spork cleanly returns ErrTokenInvalidAmount without panicking.
-				continue
-			}
 			_, err := method.ReceiveBlock(ctx, send)
-			common.ExpectError(t, err, constants.ErrTokenInvalidAmount)
+			if !enforced {
+				common.FailIfErr(t, err)
+				info, getErr := definition.GetTokenInfo(ctx.Storage(), zts)
+				common.FailIfErr(t, getErr)
+				wantWrapped := new(big.Int).Sub(mod256, big.NewInt(10))
+				if info.TotalSupply.Cmp(wantWrapped) != 0 {
+					t.Fatalf("pre-spork TotalSupply = %v, want 2^256-10 (%v)", info.TotalSupply, wantWrapped)
+				}
+			} else {
+				common.ExpectError(t, err, constants.ErrTokenInvalidAmount)
+			}
 		}
 	})
 
@@ -348,61 +386,123 @@ func TestConsensusHardening_SupplyUnderflowAndUint256Overflow(t *testing.T) {
 		beneficiary := termsTestAddress(31)
 		entryID := types.HexToHashPanic("21aab631b44daf47f68810a416bea4ed3695e89c0ab9668a0ab8acb834dfb900")
 		method := &CancelFuseMethod{MethodName: definition.CancelFuseMethodName}
-		ctx := newHardeningTestContext(t, true)
-		ctx.momentum.Height = 100
-		common.FailIfErr(t, (&definition.FusionInfo{
-			Owner:            owner,
-			Id:               entryID,
-			Amount:           big.NewInt(100),
-			ExpirationHeight: 10,
-			Beneficiary:      beneficiary,
-		}).Save(ctx.Storage()))
-		common.FailIfErr(t, (&definition.FusedAmount{
-			Beneficiary: beneficiary,
-			Amount:      big.NewInt(50), // < FusionInfo.Amount (100)
-		}).Save(ctx.Storage()))
+		for _, enforced := range []bool{false, true} {
+			ctx := newHardeningTestContext(t, enforced)
+			ctx.momentum.Height = 100
+			common.FailIfErr(t, (&definition.FusionInfo{
+				Owner:            owner,
+				Id:               entryID,
+				Amount:           big.NewInt(100),
+				ExpirationHeight: 10,
+				Beneficiary:      beneficiary,
+			}).Save(ctx.Storage()))
+			common.FailIfErr(t, (&definition.FusedAmount{
+				Beneficiary: beneficiary,
+				Amount:      big.NewInt(50), // < FusionInfo.Amount (100)
+			}).Save(ctx.Storage()))
 
-		send := &nom.AccountBlock{
-			Address:       owner,
-			ToAddress:     types.PlasmaContract,
-			TokenStandard: types.ZnnTokenStandard,
-			Amount:        big.NewInt(0),
-			Data:          definition.ABIPlasma.PackMethodPanic(definition.CancelFuseMethodName, entryID),
+			send := &nom.AccountBlock{
+				Address:       owner,
+				ToAddress:     types.PlasmaContract,
+				TokenStandard: types.ZnnTokenStandard,
+				Amount:        big.NewInt(0),
+				Data:          definition.ABIPlasma.PackMethodPanic(definition.CancelFuseMethodName, entryID),
+			}
+			_, err := method.ReceiveBlock(ctx, send)
+			if !enforced {
+				common.FailIfErr(t, err)
+				fused, getErr := definition.GetFusedAmount(ctx.Storage(), beneficiary)
+				common.FailIfErr(t, getErr)
+				wantWrapped := new(big.Int).Sub(mod256, big.NewInt(50))
+				if fused.Amount.Cmp(wantWrapped) != 0 {
+					t.Fatalf("pre-spork FusedAmount = %v, want 2^256-50 (%v)", fused.Amount, wantWrapped)
+				}
+			} else {
+				common.ExpectError(t, err, constants.ErrInsufficientBalance)
+			}
 		}
-		_, err := method.ReceiveBlock(ctx, send)
-		common.ExpectError(t, err, constants.ErrInsufficientBalance)
 	})
 
 	t.Run("deposit_qsr_and_add_reward_uint256_overflow", func(t *testing.T) {
-		maxUint256 := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
-		ctx := newHardeningTestContext(t, true)
-		common.FailIfErr(t, (&definition.QsrDeposit{
-			Address: &owner,
-			Qsr:     new(big.Int).Set(maxUint256),
-		}).Save(ctx.Storage()))
-
 		depositMethod := &DepositQsrMethod{MethodName: definition.DepositQsrMethodName}
-		send := &nom.AccountBlock{
-			Address:       owner,
-			ToAddress:     types.SentinelContract,
-			TokenStandard: types.QsrTokenStandard,
-			Amount:        big.NewInt(1),
-			Data:          definition.ABISentinel.PackMethodPanic(definition.DepositQsrMethodName),
-		}
-		_, err := depositMethod.ReceiveBlock(ctx, send)
-		common.ExpectError(t, err, constants.ErrInvalidTokenOrAmount)
+		for _, enforced := range []bool{false, true} {
+			ctx := newHardeningTestContext(t, enforced)
+			common.FailIfErr(t, (&definition.QsrDeposit{
+				Address: &owner,
+				Qsr:     new(big.Int).Set(maxUint256),
+			}).Save(ctx.Storage()))
 
-		common.FailIfErr(t, (&definition.RewardDeposit{
-			Address: &owner,
-			Znn:     new(big.Int).Set(maxUint256),
-			Qsr:     big.NewInt(0),
-		}).Save(ctx.Storage()))
-		err = addReward(ctx, 1, definition.RewardDeposit{
-			Address: &owner,
-			Znn:     big.NewInt(1),
-			Qsr:     big.NewInt(0),
-		})
-		common.ExpectError(t, err, constants.ErrInvalidTokenOrAmount)
+			send := &nom.AccountBlock{
+				Address:       owner,
+				ToAddress:     types.SentinelContract,
+				TokenStandard: types.QsrTokenStandard,
+				Amount:        big.NewInt(1),
+				Data:          definition.ABISentinel.PackMethodPanic(definition.DepositQsrMethodName),
+			}
+			_, err := depositMethod.ReceiveBlock(ctx, send)
+			if !enforced {
+				common.FailIfErr(t, err)
+				dep, getErr := definition.GetQsrDeposit(ctx.Storage(), &owner)
+				common.FailIfErr(t, getErr)
+				if dep.Qsr.Sign() != 0 {
+					t.Fatalf("pre-spork QsrDeposit wrapped = %v, want 0", dep.Qsr)
+				}
+			} else {
+				common.ExpectError(t, err, constants.ErrInvalidTokenOrAmount)
+			}
+
+			// Deposit ZNN overflow
+			common.FailIfErr(t, (&definition.RewardDeposit{
+				Address: &owner,
+				Znn:     new(big.Int).Set(maxUint256),
+				Qsr:     big.NewInt(0),
+			}).Save(ctx.Storage()))
+			err = addReward(ctx, 1, definition.RewardDeposit{
+				Address: &owner,
+				Znn:     big.NewInt(1),
+				Qsr:     big.NewInt(0),
+			})
+			if !enforced {
+				common.FailIfErr(t, err)
+				dep, getErr := definition.GetRewardDeposit(ctx.Storage(), &owner)
+				common.FailIfErr(t, getErr)
+				if dep.Znn.Sign() != 0 {
+					t.Fatalf("pre-spork RewardDeposit.Znn wrapped = %v, want 0", dep.Znn)
+				}
+			} else {
+				common.ExpectError(t, err, constants.ErrInvalidTokenOrAmount)
+			}
+
+			// History-only QSR overflow (RewardDeposit stays in range, RewardDepositHistory overflows)
+			histAddr := termsTestAddress(32)
+			common.FailIfErr(t, (&definition.RewardDeposit{
+				Address: &histAddr,
+				Znn:     big.NewInt(0),
+				Qsr:     big.NewInt(0),
+			}).Save(ctx.Storage()))
+			common.FailIfErr(t, (&definition.RewardDepositHistory{
+				Address: &histAddr,
+				Epoch:   2,
+				Znn:     big.NewInt(0),
+				Qsr:     new(big.Int).Set(maxUint256),
+			}).Save(ctx.Storage()))
+			err = addReward(ctx, 2, definition.RewardDeposit{
+				Address: &histAddr,
+				Znn:     big.NewInt(0),
+				Qsr:     big.NewInt(1),
+			})
+			if !enforced {
+				common.FailIfErr(t, err)
+			} else {
+				common.ExpectError(t, err, constants.ErrInvalidTokenOrAmount)
+				// Ensure RewardDeposit was not mutated before history overflow check failed.
+				dep, getErr := definition.GetRewardDeposit(ctx.Storage(), &histAddr)
+				common.FailIfErr(t, getErr)
+				if dep.Qsr.Sign() != 0 {
+					t.Fatalf("post-spork RewardDeposit.Qsr mutated on history overflow: got %v, want 0", dep.Qsr)
+				}
+			}
+		}
 	})
 }
 
@@ -552,40 +652,75 @@ func TestConsensusHardening_PtlcBIP340ChallengeModN(t *testing.T) {
 	}
 	common.FailIfErr(t, verifyBIP340SignatureWithMode(vecMsg, vecPK, vecSig, false))
 	common.FailIfErr(t, verifyBIP340SignatureWithMode(vecMsg, vecPK, vecSig, true))
+
+	// Error precedence: signature with r >= p + invalid pubkey must return
+	// ErrInvalidPointSignature in both legacy and strict modes (matching go-zenon-v1).
+	badSigRGeP, _ := hex.DecodeString("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F69E89B4C5564D00349106B8497785DD7D1D713A8AE82B32FA79D5F7FC407D39B")
+	badPubKey, _ := hex.DecodeString("EEFDEA4CDB677750A420FEE807EACF21EB9898AE79B9768766E4FAA04A2D4A34")
+	common.ExpectError(t, verifyBIP340SignatureWithMode(vecMsg, badPubKey, badSigRGeP, false), constants.ErrInvalidPointSignature)
+	common.ExpectError(t, verifyBIP340SignatureWithMode(vecMsg, badPubKey, badSigRGeP, true), constants.ErrInvalidPointSignature)
 }
 
-// #165: Nil EpochStats does not panic, and missing PillarDelegationDetail
+// #165: Nil EpochStats returns clean error post-spork (and panics cleanly pre-spork
+// matching v0.0.10.x / go-zenon-v1), and missing or nil PillarDelegationDetail
 // refunds toGive to RewardWithdrawAddress once consensus hardening is enforced.
 func TestConsensusHardening_PillarMissingDelegationDetailAndNilEpochStats(t *testing.T) {
-	t.Run("nil_epoch_stats_safe", func(t *testing.T) {
-		ctx := newHardeningTestContext(t, true)
-		ctx.epochStats = map[uint64]*api.EpochStats{1: nil}
-		rewards, err := computePillarsRewardForEpoch(ctx, 1)
-		if err == nil {
-			t.Fatalf("expected error for nil epochStats, got rewards=%+v", rewards)
+	t.Run("nil_epoch_stats_pre_and_post_spork", func(t *testing.T) {
+		ctxPost := newHardeningTestContext(t, true)
+		ctxPost.epochStats = map[uint64]*api.EpochStats{1: nil}
+		rewards, err := computePillarsRewardForEpoch(ctxPost, 1)
+		if err == nil || len(rewards) != 0 {
+			t.Fatalf("post-spork expected error and empty rewards for nil epochStats, got rewards=%+v err=%v", rewards, err)
+		}
+
+		ctxPre := newHardeningTestContext(t, false)
+		ctxPre.epochStats = map[uint64]*api.EpochStats{1: nil}
+		panicked := false
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			_, _ = computePillarsRewardForEpoch(ctxPre, 1)
+		}()
+		if !panicked {
+			t.Fatal("pre-spork expected DealWithErr panic on nil epochStats matching v0.0.10.x")
 		}
 	})
 
-	t.Run("missing_delegation_detail_refunds_post_spork", func(t *testing.T) {
-		for _, enforced := range []bool{false, true} {
-			h := newTermsHarness(t, false, 100, 100, 1)
-			h.ctx.dynPlasmaEnforced = enforced
-			// Remove delegation detail entry for the pillar while keeping epoch stats non-zero.
-			h.ctx.pillarDelegations[1] = map[string]*types.PillarDelegationDetail{}
+	t.Run("missing_and_nil_delegation_detail_refunds_post_spork", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			delegations map[string]*types.PillarDelegationDetail
+		}{
+			{"missing_key", map[string]*types.PillarDelegationDetail{}},
+			{"nil_entry", map[string]*types.PillarDelegationDetail{termsPillarName: nil}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				for _, enforced := range []bool{false, true} {
+					h := newTermsHarness(t, false, 100, 100, 1)
+					h.ctx.dynPlasmaEnforced = enforced
+					h.ctx.pillarDelegations[1] = tc.delegations
 
-			common.FailIfErr(t, computeDetailedPillarReward(h.ctx, 1))
-			dep, err := definition.GetRewardDeposit(h.ctx.Storage(), &termsRewardAddr)
-			if !enforced {
-				// Pre-spork: 100% giveDelegate with missing detail drops the reward.
-				if err == nil && dep.Znn.Sign() != 0 {
-					t.Fatalf("pre-spork expected 0 ZNN reward when detail is missing, got %v", dep.Znn)
+					common.FailIfErr(t, computeDetailedPillarReward(h.ctx, 1))
+					dep, err := definition.GetRewardDeposit(h.ctx.Storage(), &termsRewardAddr)
+					hist, histErr := definition.GetRewardDepositHistory(h.ctx.Storage(), 1, &termsRewardAddr)
+					if !enforced {
+						if err == nil && dep.Znn.Sign() != 0 {
+							t.Fatalf("pre-spork expected 0 ZNN reward when detail is %s, got %v", tc.name, dep.Znn)
+						}
+					} else {
+						common.FailIfErr(t, err)
+						common.FailIfErr(t, histErr)
+						// BlockReward (833333330) + DelegationReward (400000000) = 1233333330
+						wantTotal := big.NewInt(1233333330)
+						if dep.Znn.Cmp(wantTotal) != 0 || hist.Znn.Cmp(wantTotal) != 0 {
+							t.Fatalf("post-spork (%s) expected exact %v in deposit (%v) and history (%v)", tc.name, wantTotal, dep.Znn, hist.Znn)
+						}
+					}
 				}
-			} else {
-				common.FailIfErr(t, err)
-				if dep.Znn.Sign() <= 0 {
-					t.Fatalf("post-spork expected positive ZNN refund to pillar reward address, got %v", dep.Znn)
-				}
-			}
+			})
 		}
 	})
 }

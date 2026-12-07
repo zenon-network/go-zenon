@@ -515,6 +515,7 @@ func computeDetailedPillarReward(context vm_context.AccountVmContext, epoch uint
 	}
 
 	termsEnforced := isEpochRewardTermsSporkEnforced(context)
+	hardened := vm_context.IsConsensusHardeningEnforced(context)
 	splits := make(map[string]rewardSplit, len(pillarInfos))
 
 	// set pillar percentages in DB for historic reasons
@@ -567,11 +568,11 @@ func computeDetailedPillarReward(context vm_context.AccountVmContext, epoch uint
 		toGive[pillar.Name] = toGiveN
 
 		// rewards to pillar, total - toGive
-		if err := addReward(context, epoch, definition.RewardDeposit{
+		if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 			Address: &pillar.RewardWithdrawAddress,
 			Znn:     new(big.Int).Sub(reward.TotalReward, toGiveN),
 			Qsr:     big.NewInt(0),
-		}); err != nil {
+		}, hardened); err != nil {
 			return err
 		}
 	}
@@ -583,18 +584,18 @@ func computeDetailedPillarReward(context vm_context.AccountVmContext, epoch uint
 	// add rewards to backers
 	details, err := context.GetPillarDelegationsByEpoch(epoch)
 	common.DealWithErr(err)
-	if vm_context.IsConsensusHardeningEnforced(context) {
+	if hardened {
 		for _, pillar := range pillarInfos {
 			toBackers, ok := toGive[pillar.Name]
 			if !ok {
 				continue
 			}
 			if d, hasDetail := details[pillar.Name]; !hasDetail || d == nil {
-				if err := addReward(context, epoch, definition.RewardDeposit{
+				if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 					Address: &pillar.RewardWithdrawAddress,
 					Znn:     toBackers,
 					Qsr:     big.NewInt(0),
-				}); err != nil {
+				}, hardened); err != nil {
 					return err
 				}
 			}
@@ -618,11 +619,11 @@ func computeDetailedPillarReward(context vm_context.AccountVmContext, epoch uint
 		if backersAmount.Cmp(common.Big0) == 0 {
 			for _, pillar := range pillarInfos {
 				if pillar.Name == pillarDetail.Name {
-					if err := addReward(context, epoch, definition.RewardDeposit{
+					if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 						Address: &pillar.RewardWithdrawAddress,
 						Znn:     toBackers,
 						Qsr:     big.NewInt(0),
-					}); err != nil {
+					}, hardened); err != nil {
 						return err
 					}
 					break
@@ -636,11 +637,11 @@ func computeDetailedPillarReward(context vm_context.AccountVmContext, epoch uint
 			toBacker := new(big.Int).Set(toBackers)
 			toBacker.Mul(toBacker, amount)
 			toBacker.Quo(toBacker, backersAmount)
-			if err := addReward(context, epoch, definition.RewardDeposit{
+			if err := addRewardWithMode(context, epoch, definition.RewardDeposit{
 				Address: &address,
 				Znn:     toBacker,
 				Qsr:     big.NewInt(0),
-			}); err != nil {
+			}, hardened); err != nil {
 				return err
 			}
 		}
@@ -656,7 +657,11 @@ func computePillarsRewardForEpoch(context vm_context.AccountVmContext, epoch uin
 		return nil, err
 	}
 	if detailList == nil {
-		return nil, errors.Errorf("missing epoch stats for epoch %v", epoch)
+		missingErr := errors.Errorf("missing epoch stats for epoch %v", epoch)
+		if vm_context.IsConsensusHardeningEnforced(context) {
+			return nil, missingErr
+		}
+		common.DealWithErr(missingErr)
 	}
 
 	rewardMap := make(map[string]*pillarEpochReward, len(detailList.Pillars))

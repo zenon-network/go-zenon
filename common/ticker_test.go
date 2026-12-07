@@ -67,8 +67,21 @@ func TestTicker_Beyond292YearDurationLimit(t *testing.T) {
 		}
 
 		maxStart, maxEnd := tk.ToTime(math.MaxUint64)
-		if maxStart.Unix() != math.MaxInt64 || maxEnd.Unix() != math.MaxInt64 {
-			t.Fatalf("ToTime(MaxUint64) = (%v, %v), want clamped MaxInt64", maxStart, maxEnd)
+		if maxStart.Unix() != maxSafeUnixSec || maxEnd.Unix() != maxSafeUnixSec {
+			t.Fatalf("ToTime(MaxUint64) = (%v, %v), want clamped maxSafeUnixSec=%d", maxStart, maxEnd, maxSafeUnixSec)
+		}
+		if !maxStart.After(start) || !maxEnd.After(start) {
+			t.Fatalf("ToTime(MaxUint64) = (%v, %v) must compare strictly after start=%v", maxStart, maxEnd, start)
+		}
+		if got := tk.ToTick(maxStart); got == 0 {
+			t.Fatalf("ToTick(ToTime(MaxUint64).start) = 0, want positive tick")
+		}
+
+		// Overflowing epoch tick (86400s * 2^50) must also saturate chronologically after start.
+		epochTk := NewTicker(start, 24*time.Hour)
+		epStart, epEnd := epochTk.ToTime(uint64(1) << 50)
+		if !epStart.After(start) || !epEnd.After(start) || epochTk.ToTick(epStart) == 0 {
+			t.Fatalf("epoch ToTime(1<<50) = (%v, %v) did not sort after start=%v", epStart, epEnd, start)
 		}
 	}
 }
