@@ -357,6 +357,12 @@ func (tab *Table) closest(target types.Hash, nresults int) *nodesByDistance {
 	close := &nodesByDistance{target: target}
 	for _, b := range tab.buckets {
 		for _, n := range b.entries {
+			if n.ID == tab.self.ID {
+				// Self is not a usable entry (see bond), so a table
+				// holding only self must look empty and take the
+				// reseed path instead of returning an inert result.
+				continue
+			}
 			close.push(n, nresults)
 		}
 	}
@@ -407,6 +413,17 @@ func (tab *Table) bondall(nodes []*Node) (result []*Node) {
 // If pinged is true, the remote node has just pinged us and one half
 // of the process can be skipped.
 func (tab *Table) bond(pinged bool, id NodeID, addr *net.UDPAddr, tcpPort uint16) (*Node, error) {
+	if id == tab.self.ID {
+		// Remotes answer the routine refresh Lookup(self.ID) with our own
+		// record, and the ping succeeds on a NAT with hairpin, so bonding
+		// it would insert self into a bucket (see pingreplace; add guards
+		// self, but nothing else did). Self is never queried (Lookup marks
+		// it asked) and never evicted, so after total peer loss the table
+		// can end up holding only self: every Lookup then returns a
+		// non-empty result and the empty-table reseed never runs, leaving
+		// the node network-silent until restart (go-zenon#360).
+		return nil, nil
+	}
 	// Retrieve a previously known node and any recent findnode failures
 	node, fails := tab.db.node(id), 0
 	if node != nil {
