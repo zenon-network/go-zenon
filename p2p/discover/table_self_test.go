@@ -115,18 +115,24 @@ func TestTableReseedsAfterTotalPeerLoss(t *testing.T) {
 	tr.dead.Store(true) // all remotes gone at once
 
 	wg := new(sync.WaitGroup)
-	var lastPackets int64
+	var lastLookupPackets int64
 	for cycle := 0; cycle < 200; cycle++ { // discoverTask: Lookup every ~4 s
 		before := tr.pings.Load() + tr.finds.Load()
 		tab.Lookup(newTestNodeID(t), wg, false)
-		lastPackets = tr.pings.Load() + tr.finds.Load() - before
+		lastLookupPackets = tr.pings.Load() + tr.finds.Load() - before
 	}
-	// udp.loop's 30-minute refresh takes the same path.
+	// Assert the lookup count on its own: nursery pings from the
+	// empty-table refresh inside Lookup are what must bring the packets
+	// back, so a silent Lookup must fail even if a later explicit refresh
+	// would still emit packets.
+	if lastLookupPackets == 0 {
+		t.Fatal("lookup cycles emitted no packets after total peer loss")
+	}
+	// udp.loop's 30-minute refresh takes the same path; assert it
+	// separately so its nursery pings cannot mask a silent Lookup.
 	before := tr.pings.Load() + tr.finds.Load()
 	tab.refresh(false)
-	lastPackets += tr.pings.Load() + tr.finds.Load() - before
-
-	if lastPackets == 0 {
-		t.Fatal("lookup and refresh cycles emitted no packets after total peer loss")
+	if tr.pings.Load()+tr.finds.Load()-before == 0 {
+		t.Fatal("refresh cycle emitted no packets after total peer loss")
 	}
 }
