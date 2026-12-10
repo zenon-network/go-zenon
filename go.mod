@@ -2,7 +2,7 @@ module github.com/zenon-network/go-zenon
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 godebug multipathtcp=0
 
@@ -29,8 +29,8 @@ require (
 	github.com/syndtr/goleveldb v1.0.1-0.20210819022825-2ae1ddf74ef7
 	github.com/tyler-smith/go-bip39 v1.1.0
 	github.com/urfave/cli/v2 v2.27.5
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/karalabe/cookiejar.v2 v2.0.0-20150724131613-8dcd6a7f4951
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
