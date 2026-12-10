@@ -84,7 +84,7 @@ Packages with source and no tests: `chain/store`, `cmd/znnd`, `consensus/api`, `
 
 | Id | Check | Pass when |
 |---|---|---|
-| L0-1 | `GOTOOLCHAIN=local go build ./...` on Go 1.26 (the `go.mod` minimum) and `go build ./...` on the release toolchain (`go1.27.4`) | both build |
+| L0-1 | `GOTOOLCHAIN=local go build ./...` on Go 1.26 (the `go.mod` minimum) and `go build ./...` on the release toolchain (`go1.27.5`) | both build |
 | L0-2 | `make znnd` and `make libznn` on Linux, macOS, Windows | binaries produced; `znnd version` prints a non-empty version, including from a tree without `.git` |
 | L0-3 | `go build -tags libznn ./...` and `go test -tags libznn ./cmd/libznn/...` | pass |
 | L0-4 | `go vet ./...` | only the six known `p2p/legacy` warnings, or none once fixed |
@@ -349,7 +349,7 @@ Tested on their own branch before merge, then again as part of `dev`. State on 2
 1. **Mainnet host for L6.** Where does the full sync run, and who operates it? Nothing in section 7 can start without it.
 2. **Issue #78 (decision made; gating PRs pending).** Decision: both the PoW-target and bridge-key changes must be spork-gated behind `DynamicPlasmaSpork` (tracked in #78 and #292; gating PRs #346 and #347 pending merge into `dev`) and verified with L5 mixed-version rehearsal. Accepting #78 ungated on the strength of the M-3 scan is not an option: a history scan only covers past blocks and cannot protect against blocks produced during a mixed-version rollout window. M-3 still runs to inspect mainnet history and the live stored bridge key.
 3. **Spork ids.** Four are placeholders. Testing uses genesis-seeded ids; a release needs the real ones and a re-run of 6.1 on that build.
-4. **Go toolchain.** `go.mod` sets minimum `go 1.26.0` and pins `toolchain go1.27.4` (used by CI tests, Docker, and xgo via `GOTOOLCHAIN=auto`); L0-1 verifies both the 1.26 minimum (`GOTOOLCHAIN=local`) and `go1.27.4`.
+4. **Go toolchain.** `go.mod` sets minimum `go 1.26.0` and pins `toolchain go1.27.5` (used by CI tests, Docker, and xgo via `GOTOOLCHAIN=auto`); L0-1 verifies both the 1.26 minimum (`GOTOOLCHAIN=local`) and `go1.27.5`.
 5. **Scope of the release candidate.** Which of the open pull requests (section 9) are in. #310 and #72 add sporks and their own suites.
 6. **Coverage floor** for L1-6, if any.
 7. **Where the driver and this plan live**: in the repository (`test/e2e/`, `docs/`) or outside it.
