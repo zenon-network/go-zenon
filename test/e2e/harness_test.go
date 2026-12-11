@@ -838,8 +838,8 @@ func stateShaped(raw json.RawMessage) bool {
 
 // stateSpec says what a getter that a probe may watch answers: each member
 // with its kind; members that must equal an argument of the call (member ->
-// argument index); and, for a page, the arguments that give its index and
-// size. A getter with no members answers an amount. A getter that is not
+// argument index); and, for a paginated list, the arguments that give its
+// index and size. A getter with no members answers an amount. A getter that is not
 // listed cannot be watched: an answer is only evidence of unchanged state if
 // it is recognisably the getter's own answer about what was asked, not {}, a
 // stray number, or another object's state.
@@ -848,13 +848,13 @@ type stateSpec struct {
 	keys      map[string]int
 	pageIndex int // argument index of the page index, or -1
 	pageSize  int
-	// rows: for a page, each entry's members and kinds; rowKeys: entry
-	// members that must equal an argument (the account asked about); rowID:
-	// the member that must be unique within the page.
+	// rows: each list entry's members and kinds; rowKeys: entry members that
+	// must equal an argument (the account asked about); rowID: the member that
+	// must be unique within the response.
 	rows    map[string]string
 	rowKeys map[string]int
 	rowID   string
-	rowIDs  []string // members that together must be unique within the page
+	rowIDs  []string // members that together must be unique within the response
 }
 
 // pairFields are the members of a bridge token pair (TokenPairMarshall).
@@ -1025,18 +1025,18 @@ func stateOf(p probe, raw json.RawMessage) string {
 			return fmt.Sprintf("asked about %s %v, the answer is about %v", f, asked, got)
 		}
 	}
+	var list []json.RawMessage
+	json.Unmarshal(m["list"], &list)
 	if spec.pageIndex >= 0 {
 		if spec.pageSize >= len(p.args) {
 			return "the probe has no page index and size"
 		}
 		var index, size, count int
-		var list []json.RawMessage
 		fmt.Sscan(fmt.Sprint(p.args[spec.pageIndex]), &index)
 		fmt.Sscan(fmt.Sprint(p.args[spec.pageSize]), &size)
 		if err := json.Unmarshal(m["count"], &count); err != nil || count < 0 {
 			return fmt.Sprintf("count %s is not a count", m["count"])
 		}
-		json.Unmarshal(m["list"], &list)
 		want := count - index*size
 		if want > size {
 			want = size
@@ -1047,44 +1047,66 @@ func stateOf(p probe, raw json.RawMessage) string {
 		if len(list) != want {
 			return fmt.Sprintf("page %d of size %d with count %d must hold %d entries, it holds %d", index, size, count, want, len(list))
 		}
-		ids := map[string]bool{}
-		for _, e := range list {
-			if spec.rows == nil {
-				return "this getter's page entries have no entry in stateSpecs"
+	}
+	ids := map[string]bool{}
+	for _, e := range list {
+		if spec.rows == nil {
+			return "this getter's list entries have no entry in stateSpecs"
+		}
+		if why := membersOf(e, spec.rows); why != "" {
+			return "list entry: " + why
+		}
+		var o map[string]json.RawMessage
+		json.Unmarshal(e, &o)
+		for f, arg := range spec.rowKeys {
+			want, _ := json.Marshal(p.args[arg])
+			var got, asked interface{}
+			json.Unmarshal(o[f], &got)
+			json.Unmarshal(want, &asked)
+			if fmt.Sprint(got) != fmt.Sprint(asked) {
+				return fmt.Sprintf("a list entry has %s %v, the probe asked about %v", f, got, asked)
 			}
-			if why := membersOf(e, spec.rows); why != "" {
-				return "page entry: " + why
+		}
+		if len(spec.rowIDs) != 0 {
+			key := ""
+			for _, f := range spec.rowIDs {
+				key += string(o[f]) + "/"
 			}
-			var o map[string]json.RawMessage
-			json.Unmarshal(e, &o)
-			for f, arg := range spec.rowKeys {
-				want, _ := json.Marshal(p.args[arg])
-				var got, asked interface{}
-				json.Unmarshal(o[f], &got)
-				json.Unmarshal(want, &asked)
-				if fmt.Sprint(got) != fmt.Sprint(asked) {
-					return fmt.Sprintf("a page entry has %s %v, the probe asked about %v", f, got, asked)
-				}
+			if ids[key] {
+				return fmt.Sprintf("list entries share %v %s", spec.rowIDs, key)
 			}
-			if len(spec.rowIDs) != 0 {
-				key := ""
-				for _, f := range spec.rowIDs {
-					key += string(o[f]) + "/"
-				}
-				if ids[key] {
-					return fmt.Sprintf("page entries share %v %s", spec.rowIDs, key)
-				}
-				ids[key] = true
+			ids[key] = true
+		}
+		if spec.rowID != "" {
+			if ids[string(o[spec.rowID])] {
+				return fmt.Sprintf("list entries share %s %s", spec.rowID, o[spec.rowID])
 			}
-			if spec.rowID != "" {
-				if ids[string(o[spec.rowID])] {
-					return fmt.Sprintf("page entries share %s %s", spec.rowID, o[spec.rowID])
-				}
-				ids[string(o[spec.rowID])] = true
-			}
+			ids[string(o[spec.rowID])] = true
 		}
 	}
 	return ""
+}
+
+func TestStateOfTimeChallengeList(t *testing.T) {
+	p := watch("embedded.bridge.getTimeChallengesInfo")
+	row := func(method string) string {
+		return fmt.Sprintf(`{"MethodName":%q,"ParamsHash":%q,"ChallengeStartHeight":1}`, method, types.ZeroHash.String())
+	}
+	tests := []struct {
+		name, raw, want string
+	}{
+		{name: "valid rows", raw: fmt.Sprintf(`{"count":2,"list":[%s,%s]}`, row("One"), row("Two"))},
+		{name: "missing row field", raw: `{"count":1,"list":[{"MethodName":"One","ChallengeStartHeight":1}]}`, want: `member "ParamsHash"`},
+		{name: "duplicate method names", raw: fmt.Sprintf(`{"count":2,"list":[%s,%s]}`, row("One"), row("One")), want: "list entries share MethodName"},
+	}
+	for _, tc := range tests {
+		why := stateOf(p, json.RawMessage(tc.raw))
+		if tc.want == "" && why != "" {
+			t.Errorf("%s: valid answer rejected: %s", tc.name, why)
+		} else if tc.want != "" && !strings.Contains(why, tc.want) {
+			t.Errorf("%s: stateOf returned %q, want it to contain %q", tc.name, why, tc.want)
+		}
+	}
 }
 
 // callFail sends a call that the contract must refuse while executing, and

@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"regexp"
@@ -1370,7 +1371,7 @@ func TestFastBridgeAdmin(t *testing.T) {
 	tssWrong := bridgeTssKey(t, "wrong")
 	var user *wallet.KeyPair
 	var bowZts types.ZenonTokenStandard
-	var overdrawnTx types.Hash
+	var payableTx types.Hash
 
 	// setPairWait opens the administrator's soft-delay challenge for a pair
 	// and applies it once the delay is over. Time challenges are keyed by
@@ -1403,7 +1404,7 @@ func TestFastBridgeAdmin(t *testing.T) {
 		callReject(t, constants.ErrInvalidGuardians.Error(), admin, bridge, nominate(guardianAddrs[:constants.MinGuardians-1]), znn, units(0))
 		tooMany := make([]types.Address, constants.MaxGuardians+1)
 		for i := range tooMany {
-			tooMany[i] = guardianAddrs[i%len(guardianAddrs)]
+			binary.BigEndian.PutUint64(tooMany[i][types.AddressSize-8:], uint64(i+1))
 		}
 		callReject(t, constants.ErrInvalidGuardians.Error(), admin, bridge, nominate(tooMany), znn, units(0))
 		duplicated := append([]types.Address{}, guardianAddrs...)
@@ -1428,7 +1429,14 @@ func TestFastBridgeAdmin(t *testing.T) {
 			t.Fatalf("administrator delay is %d, want the build's minimum %d", delay, constants.MinAdministratorDelay)
 		}
 		start := opened.Receive.MomentumAcknowledged.Height
-		get(t, &challenges, "embedded.bridge.getTimeChallengesInfo")
+		var rawChallenges json.RawMessage
+		get(t, &rawChallenges, "embedded.bridge.getTimeChallengesInfo")
+		if why := stateOf(watch("embedded.bridge.getTimeChallengesInfo"), rawChallenges); why != "" {
+			t.Fatalf("invalid time-challenge list: %s (answer %.400s)", why, rawChallenges)
+		}
+		if err := json.Unmarshal(rawChallenges, &challenges); err != nil {
+			t.Fatalf("decode time-challenge list: %v", err)
+		}
 		// Completed challenges stay listed with a zero ParamsHash (SetTokenPair
 		// from FB-3), so check the NominateGuardians entry by method name.
 		var nominateChallenge obj
@@ -1522,7 +1530,7 @@ func TestFastBridgeAdmin(t *testing.T) {
 		offCurve := append([]byte{2}, bytes.Repeat([]byte{0xff}, 32)...) // x >= secp256k1 field prime
 		callReject(t, constants.ErrInvalidCompressedECDSAPubKey.Error(), admin, bridge, changeKey(base64.StdEncoding.EncodeToString(offCurve), "", ""), znn, units(0))
 
-		// Without AllowKeyGen, even a dual-signed rotation is refused.
+		// Before bootstrap, a non-administrator cannot install the first key.
 		p1 := compressedTssPub(tss1)
 		digest1 := changeTssKeyDigest(t, 0, p1)
 		if prod, err := implementation.GetChangePubKeyMessage(definition.ChangeTssECDSAPubKeyMethodName, definition.NoMClass, uint64(net.ChainID), 0, p1); err != nil || !bytes.Equal(prod, digest1) {
@@ -1552,8 +1560,16 @@ func TestFastBridgeAdmin(t *testing.T) {
 			t.Fatalf("stored decompressed key is not 65-byte uncompressed form: %x (%v)", raw, err)
 		}
 
-		// Key generation ceremony path: old + new key sign the current nonce.
-		callFail(t, stranger, bridge, changeKey(compressedTssPub(tss2), "", ""), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		// A correctly dual-signed rotation still needs AllowKeyGen. The same
+		// request must be refused before the flag is set and succeed after it.
+		p2 := compressedTssPub(tss2)
+		digest2 := changeTssKeyDigest(t, 0, p2)
+		if prod, err := implementation.GetChangePubKeyMessage(definition.ChangeTssECDSAPubKeyMethodName, definition.NoMClass, uint64(net.ChainID), 0, p2); err != nil || !bytes.Equal(prod, digest2) {
+			t.Fatalf("rotation digest %x does not match the contract's %x (%v)", digest2, prod, err)
+		}
+		oldSig, newSig := signTssDigest(t, tss1, digest2), signTssDigest(t, tss2, digest2)
+		rotated := changeKey(p2, oldSig, newSig)
+		callFail(t, stranger, bridge, rotated, znn, units(0), watch("embedded.bridge.getBridgeInfo"))
 		callFail(t, stranger, bridge, pack(definition.SetAllowKeygenMethodName, true), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
 		callOK(t, admin, bridge, pack(definition.SetAllowKeygenMethodName, true), znn, units(0))
 		var orch obj
@@ -1562,13 +1578,7 @@ func TestFastBridgeAdmin(t *testing.T) {
 			t.Fatalf("SetAllowKeyGen(true) state: bridge %v, orchestrator %v", bridgeInfo(), orch)
 		}
 
-		p2 := compressedTssPub(tss2)
-		digest2 := changeTssKeyDigest(t, 0, p2)
-		if prod, err := implementation.GetChangePubKeyMessage(definition.ChangeTssECDSAPubKeyMethodName, definition.NoMClass, uint64(net.ChainID), 0, p2); err != nil || !bytes.Equal(prod, digest2) {
-			t.Fatalf("rotation digest %x does not match the contract's %x (%v)", digest2, prod, err)
-		}
-		oldSig, newSig := signTssDigest(t, tss1, digest2), signTssDigest(t, tss2, digest2)
-		rotated := changeKey(p2, oldSig, newSig)
+		// Key generation ceremony path: old + new key sign the current nonce.
 		callFail(t, stranger, bridge, changeKey(p2, signTssDigest(t, tssWrong, digest2), newSig), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
 		callFail(t, stranger, bridge, changeKey(p2, oldSig, signTssDigest(t, tss1, digest2)), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
 		callOK(t, stranger, bridge, rotated, znn, units(0))
@@ -1577,10 +1587,21 @@ func TestFastBridgeAdmin(t *testing.T) {
 			str(info["allowKeyGen"]) != "false" || str(info["tssNonce"]) != "1" {
 			t.Fatalf("bridge info after key rotation: %v", info)
 		}
-		callFail(t, stranger, bridge, rotated, znn, units(0), watch("embedded.bridge.getBridgeInfo")) // AllowKeyGen cleared, nonce spent
+
+		// Re-enable key generation so a replay reaches nonce verification. Both
+		// keys sign a new candidate with the spent nonce; no bridge state may move.
+		callOK(t, admin, bridge, pack(definition.SetAllowKeygenMethodName, true), znn, units(0))
+		pReplay := compressedTssPub(tss3)
+		digestReplay := changeTssKeyDigest(t, 0, pReplay)
+		replay := changeKey(pReplay, signTssDigest(t, tss2, digestReplay), signTssDigest(t, tss3, digestReplay))
+		callFail(t, stranger, bridge, replay, znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callOK(t, admin, bridge, pack(definition.SetAllowKeygenMethodName, false), znn, units(0))
+		if got := str(bridgeInfo()["allowKeyGen"]); got != "false" {
+			t.Fatalf("AllowKeyGen was not restored to false after the nonce replay: %s", got)
+		}
 	})
 
-	t.Run("FB-10_wrap_and_update_locked_pairs", func(t *testing.T) {
+	if !t.Run("FB-10_wrap_and_update_locked_pairs", func(t *testing.T) {
 		cover(t, "E1", "contract-method", "bridge.WrapToken")
 		cover(t, "E2", "contract-method", "bridge.WrapToken")
 		cover(t, "E5", "contract-method", "bridge.WrapToken")
@@ -1637,8 +1658,18 @@ func TestFastBridgeAdmin(t *testing.T) {
 		get(t, &unsigned, "embedded.bridge.getAllUnsignedWrapTokenRequests", 0, 10)
 		get(t, &byAddr, "embedded.bridge.getAllWrapTokenRequestsByToAddress", evmDest, 0, 10)
 		get(t, &byNet, "embedded.bridge.getAllWrapTokenRequestsByToAddressNetworkClassAndChainId", evmDest, class, chain, 0, 10)
-		if str(all["count"]) != "1" || str(unsigned["count"]) != "1" || str(byAddr["count"]) != "1" || str(byNet["count"]) != "1" {
-			t.Fatalf("wrap request lists: all %v, unsigned %v, byAddr %v, byNet %v", all["count"], unsigned["count"], byAddr["count"], byNet["count"])
+		for _, tc := range []struct {
+			name string
+			page obj
+		}{{"all", all}, {"unsigned", unsigned}, {"by address", byAddr}, {"by network", byNet}} {
+			rows := listOf(tc.page)
+			if str(tc.page["count"]) != "1" || len(rows) != 1 {
+				t.Fatalf("wrap request list %s: %v", tc.name, tc.page)
+			}
+			row, ok := rows[0].(obj)
+			if !ok || str(row["id"]) != id.String() {
+				t.Fatalf("wrap request list %s returned %v, want id %s", tc.name, rows[0], id)
+			}
 		}
 		var fees obj
 		get(t, &fees, "embedded.bridge.getFeeTokenPair", znn)
@@ -1663,8 +1694,9 @@ func TestFastBridgeAdmin(t *testing.T) {
 		callOK(t, stranger, bridge, pack(definition.UpdateWrapRequestMethodName, id, sig), znn, units(0))
 		get(t, &req, "embedded.bridge.getWrapTokenRequestById", id)
 		get(t, &unsigned, "embedded.bridge.getAllUnsignedWrapTokenRequests", 0, 10)
-		if str(req["signature"]) != sig || str(unsigned["count"]) != "0" {
-			t.Fatalf("wrap request after UpdateWrapRequest: %v, unsigned count %v", req, unsigned["count"])
+		unsignedRows, isList := unsigned["list"].([]interface{})
+		if str(req["signature"]) != sig || str(unsigned["count"]) != "0" || !isList || len(unsignedRows) != 0 {
+			t.Fatalf("wrap request after UpdateWrapRequest: %v, unsigned list %v", req, unsigned)
 		}
 
 		// A second network of NoM class exercises the SHA3-256 digest branch.
@@ -1680,7 +1712,9 @@ func TestFastBridgeAdmin(t *testing.T) {
 		if str(req["signature"]) != nomSig || str(fees["accumulatedFee"]) != add(fee, nomFee).String() {
 			t.Fatalf("NoM wrap after update: %v, fees %v", req, fees)
 		}
-	})
+	}) {
+		return
+	}
 
 	t.Run("FB-11_wrap_owned_pair_burns", func(t *testing.T) {
 		cover(t, "E1", "contract-method", "bridge.WrapToken")
@@ -1747,7 +1781,6 @@ func TestFastBridgeAdmin(t *testing.T) {
 		cover(t, "E1", "contract-method", "bridge.Redeem")
 		cover(t, "E4", "contract-method", "bridge.Redeem")
 		cover(t, "E5", "contract-method", "bridge.Redeem")
-		cover(t, "E12", "contract-method", "bridge.Redeem")
 		cover(t, "E1", "contract-method", "bridge.RevokeUnwrapRequest")
 		cover(t, "E3", "contract-method", "bridge.RevokeUnwrapRequest")
 		cover(t, "E4", "contract-method", "bridge.RevokeUnwrapRequest")
@@ -1795,8 +1828,9 @@ func TestFastBridgeAdmin(t *testing.T) {
 		}
 		regHeight := registered.Receive.MomentumAcknowledged.Height
 		early := callFail(t, stranger, bridge, redeem(tx1, 0), znn, units(0)) // inside RedeemDelay
-		if h := early.Receive.MomentumAcknowledged.Height; h >= regHeight+redeemDelay {
-			t.Fatalf("the early Redeem executed at height %d, not inside the delay from %d", h, regHeight)
+		earlyHeight := early.Receive.MomentumAcknowledged.Height
+		if earlyHeight >= regHeight+redeemDelay {
+			t.Fatalf("the early Redeem executed at height %d, not inside the delay from %d", earlyHeight, regHeight)
 		}
 		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0)
 		if str(req["registrationMomentumHeight"]) != fmt.Sprint(regHeight) || str(req["signature"]) != sig1 ||
@@ -1809,7 +1843,13 @@ func TestFastBridgeAdmin(t *testing.T) {
 		userBefore := bal(t, user.Address, znn)
 		bridgeBefore := bal(t, bridge, znn)
 		net.Expect(user.Address, bridge, znn, amt1, redeem(tx1, 0), "redeem-locked-1", nil)
-		callOK(t, stranger, bridge, redeem(tx1, 0), znn, units(0))
+		accepted := callOK(t, stranger, bridge, redeem(tx1, 0), znn, units(0))
+		acceptedHeight := accepted.Receive.MomentumAcknowledged.Height
+		// A pass still proves an ordinary early refusal and later redeem. Claim
+		// boundary coverage only if the receipts hit both exact heights.
+		if earlyHeight == regHeight+redeemDelay-1 && acceptedHeight == regHeight+redeemDelay {
+			cover(t, "E12", "contract-method", "bridge.Redeem")
+		}
 		receiveAll(t, user, 1)
 		wantBig(t, "user ZNN after the redeem", bal(t, user.Address, znn), add(userBefore, amt1))
 		wantBig(t, "bridge ZNN after the redeem", bal(t, bridge, znn), sub(bridgeBefore, amt1))
@@ -1839,7 +1879,7 @@ func TestFastBridgeAdmin(t *testing.T) {
 		wantBig(t, "bridge ZNN after the revoked redeem", bal(t, bridge, znn), sub(bridgeBefore, amt1))
 
 		// 3) A request larger than the bridge's locked balance cannot be paid out.
-		overdrawnTx = types.NewHash([]byte("bridge e2e unwrap 3 " + runTag))
+		overdrawnTx := types.NewHash([]byte("bridge e2e unwrap 3 " + runTag))
 		tooMuch := coins(50)
 		callOK(t, stranger, bridge, unwrap(overdrawnTx, 0, user.Address, tokenAddr, tooMuch, signUnwrap(overdrawnTx, 0, user.Address, tooMuch)), znn, units(0))
 		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0)
@@ -1849,11 +1889,46 @@ func TestFastBridgeAdmin(t *testing.T) {
 		callFail(t, stranger, bridge, redeem(overdrawnTx, 0), znn, units(0),
 			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0))
 
+		// Leave a mature, unrevoked and affordable request for FB-14. It must be
+		// refused only because the bridge is halted, then paid after the unhalt window.
+		payableTx = types.NewHash([]byte("bridge e2e unwrap payable " + runTag))
+		payableAmount := coins(1)
+		payable := callOK(t, stranger, bridge, unwrap(payableTx, 0, user.Address, tokenAddr, payableAmount, signUnwrap(payableTx, 0, user.Address, payableAmount)), znn, units(0))
+		if err := net.WaitHeight(payable.Receive.MomentumAcknowledged.Height+redeemDelay, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", payableTx, 0)
+		if str(req["amount"]) != payableAmount.String() || str(req["redeemed"]) != "0" || str(req["revoked"]) != "0" || str(req["redeemableIn"]) != "0" {
+			t.Fatalf("unwrap request saved for the halted redeem is not mature and payable: %v", req)
+		}
+
 		var mine, all obj
 		get(t, &mine, "embedded.bridge.getAllUnwrapTokenRequestsByToAddress", user.Address.String(), 0, 10)
 		get(t, &all, "embedded.bridge.getAllUnwrapTokenRequests", 0, 10)
-		if str(mine["count"]) != "3" || str(all["count"]) != "3" {
-			t.Fatalf("unwrap request lists: by address %v, all %v", mine["count"], all["count"])
+		want := map[string]bool{
+			tx1.String() + "/0": true, tx2.String() + "/1": true,
+			overdrawnTx.String() + "/0": true, payableTx.String() + "/0": true,
+		}
+		for _, tc := range []struct {
+			name string
+			page obj
+		}{{"by address", mine}, {"all", all}} {
+			rows := listOf(tc.page)
+			if str(tc.page["count"]) != fmt.Sprint(len(want)) || len(rows) != len(want) {
+				t.Fatalf("unwrap request list %s: %v", tc.name, tc.page)
+			}
+			seen := map[string]bool{}
+			for _, entry := range rows {
+				row, ok := entry.(obj)
+				if !ok {
+					t.Fatalf("unwrap request list %s has a non-object row: %v", tc.name, entry)
+				}
+				key := str(row["transactionHash"]) + "/" + str(row["logIndex"])
+				if !want[key] || seen[key] {
+					t.Fatalf("unwrap request list %s returned unexpected or duplicate (transactionHash, logIndex) %s: %v", tc.name, key, rows)
+				}
+				seen[key] = true
+			}
 		}
 	})
 
@@ -1928,8 +2003,8 @@ func TestFastBridgeAdmin(t *testing.T) {
 		wrap := pack(definition.WrapTokenMethodName, class, chain, evmDest)
 		callFail(t, user, bridge, wrap, znn, coins(1)) // halted, refunded
 		receiveAll(t, user, 1)
-		callFail(t, stranger, bridge, pack(definition.RedeemUnwrapMethodName, overdrawnTx, uint32(0)), znn, units(0),
-			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0))
+		callFail(t, stranger, bridge, pack(definition.RedeemUnwrapMethodName, payableTx, uint32(0)), znn, units(0),
+			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", payableTx, 0))
 
 		unhaltRes := callOK(t, admin, bridge, pack(definition.UnhaltMethodName), znn, units(0))
 		get(t, &info, "embedded.bridge.getBridgeInfo")
@@ -1965,15 +2040,16 @@ func TestFastBridgeAdmin(t *testing.T) {
 			h := r.Receive.MomentumAcknowledged.Height
 			seen = append(seen, fmt.Sprintf("%d:%d", h, r.Status))
 			switch {
-			case opened:
-				locked++
 			case h <= edge && r.Status != StatusFail:
 				t.Fatalf("WrapToken executed at height %d inside the unhalt window from %d succeeded", h, unhaltedAt)
 			case h <= edge:
+				mustFail(t, r, nil)
 				atEdge = atEdge || h == edge
 				refunds++
 			case r.Status != StatusSuccess:
 				t.Fatalf("WrapToken executed at height %d after the unhalt window from %d failed", h, unhaltedAt)
+			case opened:
+				locked++
 			default:
 				opened = true
 				afterEdge = h == edge+1
@@ -1985,6 +2061,26 @@ func TestFastBridgeAdmin(t *testing.T) {
 			sub(beforeWraps, new(big.Int).Mul(big.NewInt(int64(locked)), coins(1))))
 		if !atEdge || !afterEdge {
 			t.Fatalf("inconclusive, run the group again: no WrapToken executed exactly on height %d and %d (height:status %v)", edge, edge+1, seen)
+		}
+
+		// The request refused by the halt was otherwise payable: redeem that same
+		// request now that a post-window wrap has succeeded.
+		var payableRequest obj
+		get(t, &payableRequest, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", payableTx, 0)
+		if str(payableRequest["redeemed"]) != "0" || str(payableRequest["revoked"]) != "0" || str(payableRequest["redeemableIn"]) != "0" {
+			t.Fatalf("halted redeem fixture after the unhalt window: %v", payableRequest)
+		}
+		amount := bigOf(t, payableRequest["amount"])
+		redeemData := pack(definition.RedeemUnwrapMethodName, payableTx, uint32(0))
+		userBefore, bridgeBefore := bal(t, user.Address, znn), bal(t, bridge, znn)
+		net.Expect(user.Address, bridge, znn, amount, redeemData, "redeem-after-unhalt", nil)
+		callOK(t, stranger, bridge, redeemData, znn, units(0))
+		receiveAll(t, user, 1)
+		wantBig(t, "user ZNN after redeeming the halted fixture", bal(t, user.Address, znn), add(userBefore, amount))
+		wantBig(t, "bridge ZNN after redeeming the halted fixture", bal(t, bridge, znn), sub(bridgeBefore, amount))
+		get(t, &payableRequest, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", payableTx, 0)
+		if str(payableRequest["redeemed"]) != "1" {
+			t.Fatalf("halted redeem fixture was not redeemed after the unhalt window: %v", payableRequest)
 		}
 	})
 
