@@ -4,12 +4,12 @@
 #   test/devnet/down.sh [log-directory]
 #
 # With a directory, the evidence is collected first and the chain is removed
-# only if that worked: each of the five nodes' zenon.log and its container
+# only if that worked: each selected node's zenon.log and its container
 # output, the final height and hash of every node and one momentum all five
 # share at the lowest of those heights, every error and critical line, and a
 # count of them by message, and every rollback a node logged (rollbacks.txt).
 # A node whose log cannot be copied, or which does not answer, or whose frontier
-# contradicts its own history, or a chain the five do not share, is an error,
+# contradicts its own history, or a chain the nodes do not share, is an error,
 # and nothing is removed. Heights must be positive and hashes 64 hex digits.
 # The late joiner is optional and is recorded as absent when it was not started;
 # a node found at the start (the joiner included) must give its evidence at the
@@ -17,7 +17,8 @@
 # an error too.
 set -eu
 cd "$(dirname "$0")/../.."
-NODES="pillar pillar2 pillar3 rpc observer"
+# DEVNET_NODES and DEVNET_COMPOSE_EXTRA extend the stock five-node teardown.
+NODES="${DEVNET_NODES:-pillar pillar2 pillar3 rpc observer}"
 if [ -n "${1:-}" ]; then
   D="$1"; mkdir -p "$D"
   [ -z "$(ls -A "$D")" ] || { echo "down.sh: $D is not empty; use a new directory for each run" >&2; exit 1; }
@@ -301,5 +302,8 @@ JOIN
   echo "error and critical lines: $(wc -l < "$D/error-lines.txt" | tr -d ' ') in $(ls "$D"/*.log | wc -l | tr -d ' ') logs; by message in $D/error-histogram.txt"
 fi
 # The nodes were stopped above, after the checkpoint; compose removes them
-# with their volumes.
-docker compose --profile sync down -v
+# with their volumes. Mixed L5 passes its overlay through DEVNET_COMPOSE_EXTRA.
+EXTRA=""
+for f in ${DEVNET_COMPOSE_EXTRA:-}; do EXTRA="$EXTRA -f $f"; done
+# shellcheck disable=SC2086
+docker compose -f docker-compose.yml $EXTRA --profile sync down -v

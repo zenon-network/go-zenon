@@ -399,6 +399,43 @@ A case that appears, disappears or changes result is a difference to explain. A 
 
 A run of the baseline says that the cases it contains gave their required results on this commit. It says nothing about what it does not contain; `test/inventory/check.sh --list` names that.
 
+### P13. Full mixed-version network (L5, X-1/X-2/X-3)
+
+This is the twelve-pillar topology from the plan, not the stock five-node net: six producers on the checked-out dev commit and six on official v0.0.10, all on an all-off chain. Keep generated keys and every run log outside the committed tree. The official release binary is required; its expected SHA-256 below is checked again when the image is built and when every v0.0.10 container starts.
+
+```sh
+export L5_ASSETS="$PWD/build/l5-devnet"
+export DEV_IMAGE=go-zenon-devnet:l5 V0010_IMAGE=go-zenon-devnet:v0.0.10
+export DEVNET_HTTP_PORT=37997 DEVNET_WS_PORT=37998 DEVNET_PILLAR_HTTP_PORT=37991  # if the stock ports are occupied
+IMAGE="$DEV_IMAGE" test/devnet/build-image.sh
+test/devnet/build-image-v0010.sh /path/to/official-v0.0.10-znnd \
+  8c6c2bad66a632be9ae67d53c4cceffab5b2422ae800bd9cfe1ee4315beacd66
+mkdir -p /path/to/l5-evidence
+test/devnet/mixed-up.sh /path/to/l5-evidence/start.json
+python3 test/devnet/mixed-check.py --exec wait --height 60 --deadline 1200
+python3 test/devnet/mixed-check.py --exec check --window 60 > /path/to/l5-evidence/check.json
+python3 test/devnet/mixed-check.py --exec diff > /path/to/l5-evidence/diff.json
+E2E_RPC=http://localhost:37997,http://localhost:37991 E2E_GENESIS="$L5_ASSETS/genesis.json" \
+  go test -count=1 -tags e2e ./test/e2e/ -run '^TestLedger$' -v -timeout 20m > /path/to/l5-evidence/ledger.log 2>&1
+```
+
+`mixed-up.sh` checks that no old containers or volumes survive, then checks every new container's image, binary, genesis file, genesis momentum and linked fresh frontier, and records the version and commit of all twelve nodes. `check` additionally requires agreement at every reachable frontier, sync state 2 everywhere, no container restart, exactly the twelve expected producers in a complete linked 60-momentum window, and the exact six-plus-six version mapping. `diff` compares twelve selected read-only methods at a common historical anchor before and after the reads; it is not complete RPC coverage. The Dynamic Plasma variables getter is the one intended v0.0.10 method gap. The driver uses the two dev endpoints and its normal same-version guard remains intact; the mixed checker covers the v0.0.10 nodes separately.
+
+For the full X-1 soak, keep that network up and run the command below. The driver command is one quoted argument; its exit status and every failed snapshot count against the run.
+
+```sh
+python3 test/devnet/mixed-check.py --exec soak --minutes 360 --interval 30 --window 60 \
+  --require-driver --driver-every 1800 --out /path/to/l5-evidence/x1.jsonl \
+  --driver-cmd 'E2E_RPC=http://localhost:37997,http://localhost:37991 E2E_GENESIS='"$L5_ASSETS"'/genesis.json go test -count=1 -tags e2e ./test/e2e/ -run "^TestLedger$" -v -timeout 20m'
+```
+
+X-3 starts a fresh chain entirely on v0.0.10 and upgrades all twelve roles, retaining each role's volume. It fails unless the baseline, every intermediate step and the final all-dev check pass. Use a new empty evidence directory; teardown uses the same generated assets and the evidence-preserving `down.sh` checks.
+
+```sh
+test/devnet/mixed-rolling.sh /path/to/l5-rolling-evidence
+test/devnet/mixed-down.sh /path/to/l5-final-logs
+```
+
 ## 4. Procedures still to be written
 
 These need tooling that does not exist yet (TEST-PLAN.md section 8). Each gets a P-number here when its tool lands.
@@ -409,7 +446,6 @@ These need tooling that does not exist yet (TEST-PLAN.md section 8). Each gets a
 | Before, at and after each new spork | driver cases written for the `staged` variant (the variant exists, P10) |
 | Sync and network fault cases | fault peer; chaos script |
 | RPC limits and subscriptions | load client for HTTP and WS |
-| Mixed-version network | v0.0.10 image with devnet constants |
 | Mainnet sync and state comparison | a host; RPC differ |
 
 The smoke test is read-only. Everything that sends a transaction goes through the driver (P9).

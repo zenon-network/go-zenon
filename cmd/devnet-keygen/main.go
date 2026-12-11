@@ -1,16 +1,19 @@
 // Command devnet-keygen generates the key material and configuration
 // of the docker devnet: it derives the dev accounts from a fixed
 // mnemonic, writes each pillar's producer key file and every role's
-// config.json under docker/devnet, reads genesis.json to cross-check
-// the addresses, and prints the address table. Configs are always
-// rewritten; existing key files are kept unless --force is given. Run
-// it through `make devnet-keys`.
+// config.json under the selected output directory, reads genesis.json
+// to cross-check the addresses, and prints the address table. Configs
+// are always rewritten; existing key files are kept unless --force is
+// given. The stock topology never rewrites genesis.json. The l5
+// topology expands the stock genesis to twelve pillars with all sporks
+// disabled.
 package main
 
 import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/zenon-network/go-zenon/common/types"
 	"github.com/zenon-network/go-zenon/p2p/discover"
 	"github.com/zenon-network/go-zenon/p2p/libp2p"
+	"github.com/zenon-network/go-zenon/vm/embedded/definition"
 	"github.com/zenon-network/go-zenon/wallet"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -32,28 +36,59 @@ const (
 	devnetDir   = "docker/devnet"
 	genesisFile = "docker/devnet/genesis.json"
 
-	// Total derivations exposed in the dev table. 0/4/6 are producer keys
-	// (live in pillar containers); 1/5/7 are pillar owners (held by the
-	// user); 2 is spork; 3/8/9 are funded general dev accounts.
-	derivationCount uint32 = 10
+	topologyStock = "stock"
+	topologyL5    = "l5"
+
+	// Stock indices 0/4/6 are producer keys, 1/5/7 are pillar owners,
+	// 2 is the spork account, and 3/8/9 are funded general dev accounts.
+	// L5 preserves those special accounts and uses 24..27 for the promoted
+	// rpc/observer producers and owners.
+	derivationCount   uint32 = 10
+	l5DerivationCount uint32 = 28
+
+	pillarStakeAmount          int64 = 1500000000000
+	stockPillarContractBalance int64 = 4500000000000
+	l5PillarContractBalance    int64 = 18000000000000
+	stockZNNTotalSupply        int64 = 120500000000000
+	l5ZNNTotalSupply           int64 = 134000000000000
 )
 
-// pillarSpec describes one of the three devnet pillars. The producer key for
-// each pillar is committed under <Dir>/wallet/<producer-address>; the owner
-// is referenced from genesis.json only and is never put in a container.
+// pillarSpec describes one elected producer. The producer key for each
+// pillar is committed under <Dir>/wallet/<producer-address>; the owner is
+// referenced from genesis.json only and is never put in a container.
 type pillarSpec struct {
 	Role          string // also the docker-compose service name and ZNND_ROLE env var
-	Dir           string // <repo>/docker/devnet/<Role>
+	Dir           string // <out>/<Role>
 	IP            string // static IPv4 on the znnd-devnet bridge
+	PillarName    string // name stored in PillarInfo
+	Version       string // mixed-version assignment; empty for stock
 	ProducerIndex uint32
 	OwnerIndex    uint32
 	IsBootstrap   bool // bootstrap pillars start with no seeders + MinPeers=0
 }
 
 var pillars = []pillarSpec{
-	{Role: "pillar", Dir: filepath.Join(devnetDir, "pillar"), IP: "172.30.0.10", ProducerIndex: 0, OwnerIndex: 1, IsBootstrap: true},
-	{Role: "pillar2", Dir: filepath.Join(devnetDir, "pillar2"), IP: "172.30.0.12", ProducerIndex: 4, OwnerIndex: 5},
-	{Role: "pillar3", Dir: filepath.Join(devnetDir, "pillar3"), IP: "172.30.0.13", ProducerIndex: 6, OwnerIndex: 7},
+	{Role: "pillar", Dir: filepath.Join(devnetDir, "pillar"), IP: "172.30.0.10", PillarName: "dev1", ProducerIndex: 0, OwnerIndex: 1, IsBootstrap: true},
+	{Role: "pillar2", Dir: filepath.Join(devnetDir, "pillar2"), IP: "172.30.0.12", PillarName: "dev2", ProducerIndex: 4, OwnerIndex: 5},
+	{Role: "pillar3", Dir: filepath.Join(devnetDir, "pillar3"), IP: "172.30.0.13", PillarName: "dev3", ProducerIndex: 6, OwnerIndex: 7},
+}
+
+// l5Pillars is the full-scale mixed-version topology in its required
+// role, address and producer order. Existing dev1/dev2/dev3 names remain
+// attached to their stock roles; the other pillars use dev4 through dev12.
+var l5Pillars = []pillarSpec{
+	{Role: "pillar", Dir: filepath.Join(devnetDir, "pillar"), IP: "172.30.0.10", PillarName: "dev1", Version: "dev", ProducerIndex: 0, OwnerIndex: 1, IsBootstrap: true},
+	{Role: "rpc", Dir: filepath.Join(devnetDir, "rpc"), IP: "172.30.0.11", PillarName: "dev4", Version: "dev", ProducerIndex: 24, OwnerIndex: 25},
+	{Role: "pillar2", Dir: filepath.Join(devnetDir, "pillar2"), IP: "172.30.0.12", PillarName: "dev2", Version: "v0.0.10", ProducerIndex: 4, OwnerIndex: 5},
+	{Role: "pillar3", Dir: filepath.Join(devnetDir, "pillar3"), IP: "172.30.0.13", PillarName: "dev3", Version: "dev", ProducerIndex: 6, OwnerIndex: 7},
+	{Role: "observer", Dir: filepath.Join(devnetDir, "observer"), IP: "172.30.0.14", PillarName: "dev5", Version: "v0.0.10", ProducerIndex: 26, OwnerIndex: 27},
+	{Role: "pillar4", Dir: filepath.Join(devnetDir, "pillar4"), IP: "172.30.0.15", PillarName: "dev6", Version: "dev", ProducerIndex: 10, OwnerIndex: 11},
+	{Role: "pillar5", Dir: filepath.Join(devnetDir, "pillar5"), IP: "172.30.0.16", PillarName: "dev7", Version: "dev", ProducerIndex: 12, OwnerIndex: 13},
+	{Role: "pillar6", Dir: filepath.Join(devnetDir, "pillar6"), IP: "172.30.0.17", PillarName: "dev8", Version: "dev", ProducerIndex: 14, OwnerIndex: 15},
+	{Role: "pillar7", Dir: filepath.Join(devnetDir, "pillar7"), IP: "172.30.0.18", PillarName: "dev9", Version: "v0.0.10", ProducerIndex: 16, OwnerIndex: 17},
+	{Role: "pillar8", Dir: filepath.Join(devnetDir, "pillar8"), IP: "172.30.0.19", PillarName: "dev10", Version: "v0.0.10", ProducerIndex: 18, OwnerIndex: 19},
+	{Role: "pillar9", Dir: filepath.Join(devnetDir, "pillar9"), IP: "172.30.0.20", PillarName: "dev11", Version: "v0.0.10", ProducerIndex: 20, OwnerIndex: 21},
+	{Role: "pillar10", Dir: filepath.Join(devnetDir, "pillar10"), IP: "172.30.0.21", PillarName: "dev12", Version: "v0.0.10", ProducerIndex: 22, OwnerIndex: 23},
 }
 
 type relaySpec struct {
@@ -69,16 +104,15 @@ var relays = []relaySpec{
 	{Role: "observer", Dir: filepath.Join(devnetDir, "observer"), IP: "172.30.0.14", MinPeers: 1, MinConnectedPeers: 3},
 }
 
-// clientSpec describes a non-pillar, non-relay node that joins the devnet like a
-// brand-new node would: it seeds from the bootstrap pillar only and discovers
-// every other peer through the discovery DHT. Clients are never dialled by the
-// rest of the network, so they get no committed p2p key (znnd generates a random
-// identity at first start) and never appear in any other node's seeder list.
+// clientSpec describes a non-pillar, non-relay node that joins the devnet
+// like a brand-new node would: it seeds from the bootstrap pillar only and
+// discovers every other peer through the discovery DHT. Clients are never
+// dialled by the rest of the network, so they get no committed p2p key.
 type clientSpec struct {
 	Role              string
 	Dir               string
-	MinPeers          int // peers required before syncing starts
-	MinConnectedPeers int // dynamic dial target (drives peer discovery)
+	MinPeers          int
+	MinConnectedPeers int
 }
 
 var clients = []clientSpec{
@@ -87,66 +121,137 @@ var clients = []clientSpec{
 	{Role: "syncnode", Dir: filepath.Join(devnetDir, "syncnode"), MinPeers: 1, MinConnectedPeers: 5},
 }
 
+type topologySpec struct {
+	name              string
+	pillars           []pillarSpec
+	relays            []relaySpec
+	clients           []clientSpec
+	derivationCount   uint32
+	minConnectedPeers int
+	stockGenesisPath  string
+}
+
+func makeTopology(name, out string) (topologySpec, error) {
+	if out == "" {
+		return topologySpec{}, fmt.Errorf("--out must not be empty")
+	}
+	t := topologySpec{name: name, stockGenesisPath: genesisFile}
+	switch name {
+	case topologyStock:
+		t.pillars = append([]pillarSpec(nil), pillars...)
+		t.relays = append([]relaySpec(nil), relays...)
+		t.clients = append([]clientSpec(nil), clients...)
+		t.derivationCount = derivationCount
+		// Preserve the stock value exactly, including its committed configs.
+		t.minConnectedPeers = len(pillars)
+	case topologyL5:
+		t.pillars = append([]pillarSpec(nil), l5Pillars...)
+		t.derivationCount = l5DerivationCount
+		t.minConnectedPeers = len(l5Pillars) - 1
+	default:
+		return topologySpec{}, fmt.Errorf("unknown --topology %q (want %q or %q)", name, topologyStock, topologyL5)
+	}
+	for i := range t.pillars {
+		t.pillars[i].Dir = filepath.Join(out, t.pillars[i].Role)
+	}
+	for i := range t.relays {
+		t.relays[i].Dir = filepath.Join(out, t.relays[i].Role)
+	}
+	for i := range t.clients {
+		t.clients[i].Dir = filepath.Join(out, t.clients[i].Role)
+	}
+	return t, nil
+}
+
 func main() {
 	force := flag.Bool("force", false, "overwrite existing keystores and network-private-keys")
 	verifyGenesis := flag.String("verify-genesis", "", "path to genesis.json to validate (skips key generation)")
+	topology := flag.String("topology", topologyStock, "devnet topology: stock or l5")
+	out := flag.String("out", devnetDir, "asset output directory")
 	flag.Parse()
 
+	t, err := makeTopology(*topology, *out)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "devnet-keygen failed: %v\n", err)
+		os.Exit(1)
+	}
 	if *verifyGenesis != "" {
-		if err := runVerifyGenesis(*verifyGenesis); err != nil {
+		if err := runVerifyGenesis(*verifyGenesis, t); err != nil {
 			fmt.Fprintf(os.Stderr, "verify-genesis failed: %v\n", err)
 			os.Exit(1)
 		}
 		return
 	}
 
-	if err := run(*force); err != nil {
+	if err := run(*force, t, filepath.Join(*out, "genesis.json")); err != nil {
 		fmt.Fprintf(os.Stderr, "devnet-keygen failed: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func loadChainIdentifier(path string) (uint64, error) {
+func readGenesisConfig(path string) (*genesis.GenesisConfig, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer f.Close()
 	cfg := new(genesis.GenesisConfig)
 	if err := json.NewDecoder(f).Decode(cfg); err != nil {
-		return 0, fmt.Errorf("decode genesis: %w", err)
+		return nil, fmt.Errorf("decode genesis: %w", err)
 	}
-	return cfg.ChainIdentifier, nil
+	return cfg, nil
 }
 
-func run(force bool) error {
-	chainId, err := loadChainIdentifier(genesisFile)
-	if err != nil {
-		return fmt.Errorf("load chain identifier: %w", err)
-	}
-	fmt.Printf("ChainIdentifier: %d (from %s)\n", chainId, genesisFile)
-
+func deriveAccounts(count uint32) (*wallet.KeyStore, []types.Address, error) {
 	entropy, err := bip39.EntropyFromMnemonic(devMnemonic)
 	if err != nil {
-		return fmt.Errorf("decode mnemonic: %w", err)
+		return nil, nil, fmt.Errorf("decode mnemonic: %w", err)
 	}
-
 	ks, err := keystoreFromEntropy(entropy)
 	if err != nil {
-		return fmt.Errorf("derive keystore: %w", err)
+		return nil, nil, fmt.Errorf("derive keystore: %w", err)
 	}
-
-	addrs := make([]types.Address, derivationCount)
-	for i := uint32(0); i < derivationCount; i++ {
+	addrs := make([]types.Address, count)
+	for i := uint32(0); i < count; i++ {
 		_, kp, err := ks.DeriveForIndexPath(i)
 		if err != nil {
-			return fmt.Errorf("derive index %d: %w", i, err)
+			return nil, nil, fmt.Errorf("derive index %d: %w", i, err)
 		}
 		addrs[i] = kp.Address
 	}
+	return ks, addrs, nil
+}
 
-	// Pass 1: write keystores + network-private-keys per pillar.
-	for _, p := range pillars {
+func run(force bool, t topologySpec, genesisPath string) error {
+	inputGenesisPath := genesisPath
+	cfg, err := readGenesisConfig(inputGenesisPath)
+	if err != nil && t.name == topologyL5 && os.IsNotExist(err) {
+		// A fresh L5 output directory has no input of its own yet. Start from
+		// the committed stock genesis, then write the expanded config below.
+		inputGenesisPath = t.stockGenesisPath
+		cfg, err = readGenesisConfig(inputGenesisPath)
+	}
+	if err != nil {
+		return fmt.Errorf("load genesis: %w", err)
+	}
+	fmt.Printf("ChainIdentifier: %d (from %s)\n", cfg.ChainIdentifier, inputGenesisPath)
+
+	ks, addrs, err := deriveAccounts(t.derivationCount)
+	if err != nil {
+		return err
+	}
+	if t.name == topologyL5 {
+		cfg, err = makeL5Genesis(cfg, t.pillars, addrs)
+		if err != nil {
+			return fmt.Errorf("generate L5 genesis: %w", err)
+		}
+		if err := writeGenesis(genesisPath, cfg); err != nil {
+			return err
+		}
+	}
+
+	// Pass 1: write keystores + network-private-keys per elected producer.
+	for _, p := range t.pillars {
 		producer := addrs[p.ProducerIndex]
 		walletDir := filepath.Join(p.Dir, "wallet")
 		if err := os.MkdirAll(walletDir, 0o755); err != nil {
@@ -176,7 +281,7 @@ func run(force bool) error {
 			fmt.Printf("network-private-key already exists: %s (use --force to regenerate)\n", netKeyPath)
 		}
 	}
-	for _, r := range relays {
+	for _, r := range t.relays {
 		netKeyPath := filepath.Join(r.Dir, "network-private-key")
 		if err := os.MkdirAll(filepath.Dir(netKeyPath), 0o755); err != nil {
 			return err
@@ -199,16 +304,15 @@ func run(force bool) error {
 	// The switcher uses the legacy (enode://) list pre-activation and the
 	// libp2p (multiaddr) list post-activation. The two formats are derived
 	// from the same secp256k1 network-private-key.
-	maddrs := make(map[string]string, len(pillars))
-	enodes := make(map[string]string, len(pillars)+len(relays))
+	maddrs := make(map[string]string, len(t.pillars))
+	enodes := make(map[string]string, len(t.pillars)+len(t.relays))
 	var bootstrapMaddr, bootstrapEnode string
 	hasBootstrap := false
-	for _, p := range pillars {
+	for _, p := range t.pillars {
 		k, err := crypto.LoadECDSA(filepath.Join(p.Dir, "network-private-key"))
 		if err != nil {
 			return fmt.Errorf("load p2p key for %s: %w", p.Role, err)
 		}
-		// libp2p multiaddr (post-activation bootstrap)
 		pid, err := libp2p.PeerIDFromECDSA(k)
 		if err != nil {
 			return fmt.Errorf("derive libp2p peer ID for %s: %w", p.Role, err)
@@ -216,9 +320,8 @@ func run(force bool) error {
 		maddr := fmt.Sprintf("/ip4/%s/tcp/35995/p2p/%s", p.IP, pid)
 		maddrs[p.Role] = maddr
 
-		// Legacy enode URL (pre-activation bootstrap). discover.PubkeyID
-		// gives us the 64-byte uncompressed-pubkey representation that
-		// devp2p uses to identify peers.
+		// discover.PubkeyID gives the 64-byte uncompressed-pubkey
+		// representation that devp2p uses to identify peers.
 		nodeID := discover.PubkeyID(&k.PublicKey)
 		enode := fmt.Sprintf("enode://%x@%s:35995", nodeID[:], p.IP)
 		enodes[p.Role] = enode
@@ -229,7 +332,7 @@ func run(force bool) error {
 			hasBootstrap = true
 		}
 	}
-	for _, r := range relays {
+	for _, r := range t.relays {
 		k, err := crypto.LoadECDSA(filepath.Join(r.Dir, "network-private-key"))
 		if err != nil {
 			return fmt.Errorf("load p2p key for %s: %w", r.Role, err)
@@ -241,40 +344,38 @@ func run(force bool) error {
 		return fmt.Errorf("no bootstrap pillar configured")
 	}
 
-	// Pass 3: write per-node configs.
-	//
-	// Every pillar gets the FULL mesh in both bootstrap lists (excluding
-	// itself) so the mesh re-forms after any single-node restart.
-	allMaddrs := make([]string, 0, len(pillars))
-	allEnodes := make([]string, 0, len(pillars))
-	for _, p := range pillars {
+	// Pass 3: write per-node configs. Every elected producer gets the full
+	// mesh in both bootstrap lists (excluding itself) so the mesh re-forms
+	// after any single-node restart.
+	allMaddrs := make([]string, 0, len(t.pillars))
+	allEnodes := make([]string, 0, len(t.pillars))
+	for _, p := range t.pillars {
 		allMaddrs = append(allMaddrs, maddrs[p.Role])
 		allEnodes = append(allEnodes, enodes[p.Role])
 	}
-	minConnected := len(pillars)
-	for _, p := range pillars {
+	for _, p := range t.pillars {
 		producer := addrs[p.ProducerIndex]
 		bootstrapPeers := excludeEntry(allMaddrs, maddrs[p.Role])
 		seeders := excludeEntry(allEnodes, enodes[p.Role])
-		// MinPeers gates protocol-layer sync start: the bootstrap
-		// pillar is the first node up at genesis and cannot wait for
-		// peers; the others wait for at least one.
+		// MinPeers gates protocol-layer sync start: the bootstrap pillar
+		// is the first node up at genesis and cannot wait for peers.
 		minPeers := 1
 		if p.IsBootstrap {
 			minPeers = 0
 		}
 		cfgPath := filepath.Join(p.Dir, "config.json")
-		if err := writePillarConfig(cfgPath, p.Role, producer, p.ProducerIndex, seeders, bootstrapPeers, minPeers, minConnected); err != nil {
+		if err := writePillarConfig(cfgPath, p.Role, producer, p.ProducerIndex, seeders, bootstrapPeers, minPeers, t.minConnectedPeers); err != nil {
 			return err
 		}
 	}
-	for _, r := range relays {
-		if err := writeRelayConfig(filepath.Join(r.Dir, "config.json"), r.Role, relaySeedersExcept(enodes, r.Role), allMaddrs, r.MinPeers, r.MinConnectedPeers); err != nil {
+	for _, r := range t.relays {
+		seeders := relaySeedersExcept(t.pillars, t.relays, enodes, r.Role)
+		if err := writeRelayConfig(filepath.Join(r.Dir, "config.json"), r.Role, seeders, allMaddrs, r.MinPeers, r.MinConnectedPeers); err != nil {
 			return err
 		}
 	}
 	// Clients join as new nodes: a single bootstrap seeder, discover the rest.
-	for _, c := range clients {
+	for _, c := range t.clients {
 		if err := writeRelayConfig(filepath.Join(c.Dir, "config.json"), c.Role, []string{bootstrapEnode}, []string{bootstrapMaddr}, c.MinPeers, c.MinConnectedPeers); err != nil {
 			return err
 		}
@@ -282,7 +383,28 @@ func run(force bool) error {
 
 	fmt.Println()
 	fmt.Println("Dev addresses (BIP-44 m/44'/73404'/i'):")
-	roleByIdx := map[uint32]string{
+	roleByIdx := stockAddressRoles()
+	if t.name == topologyL5 {
+		roleByIdx = l5AddressRoles(t.pillars)
+	}
+	for i := uint32(0); i < t.derivationCount; i++ {
+		fmt.Printf("  index %d (%-28s): %s\n", i, roleByIdx[i], addrs[i])
+	}
+	fmt.Println()
+	for _, p := range t.pillars {
+		fmt.Printf("%s multiaddr: %s\n", p.Role, maddrs[p.Role])
+	}
+	for _, r := range t.relays {
+		fmt.Printf("%s enode: %s\n", r.Role, enodes[r.Role])
+	}
+	for _, c := range t.clients {
+		fmt.Printf("%s: new-node client, seeds from bootstrap %s (no committed identity)\n", c.Role, bootstrapEnode)
+	}
+	return nil
+}
+
+func stockAddressRoles() map[uint32]string {
+	return map[uint32]string{
 		0: "pillar 1 producer",
 		1: "pillar 1 owner / dev wallet",
 		2: "spork address",
@@ -294,20 +416,20 @@ func run(force bool) error {
 		8: "general dev account",
 		9: "general dev account",
 	}
-	for i := uint32(0); i < derivationCount; i++ {
-		fmt.Printf("  index %d (%-28s): %s\n", i, roleByIdx[i], addrs[i])
+}
+
+func l5AddressRoles(nodes []pillarSpec) map[uint32]string {
+	roles := make(map[uint32]string, l5DerivationCount)
+	for _, p := range nodes {
+		roles[p.ProducerIndex] = p.Role + " producer"
+		roles[p.OwnerIndex] = p.Role + " owner"
 	}
-	fmt.Println()
-	for _, p := range pillars {
-		fmt.Printf("%s multiaddr: %s\n", p.Role, maddrs[p.Role])
-	}
-	for _, r := range relays {
-		fmt.Printf("%s enode: %s\n", r.Role, enodes[r.Role])
-	}
-	for _, c := range clients {
-		fmt.Printf("%s: new-node client, seeds from bootstrap %s (no committed identity)\n", c.Role, bootstrapEnode)
-	}
-	return nil
+	roles[1] = "pillar owner / dev wallet"
+	roles[2] = "spork address"
+	roles[3] = "general dev account"
+	roles[8] = "general dev account"
+	roles[9] = "general dev account"
+	return roles
 }
 
 func writeKeystore(ks *wallet.KeyStore, producer types.Address, dst string) error {
@@ -315,9 +437,9 @@ func writeKeystore(ks *wallet.KeyStore, producer types.Address, dst string) erro
 	if err != nil {
 		return fmt.Errorf("encrypt keystore: %w", err)
 	}
-	// ReadKeyFile sets Path from the scanned location, so the serialized
-	// value is informational only. The node inside the container reads
-	// from /root/.znn/wallet/<address>, which is where this file lands.
+	// v0.0.10 reads the serialized container path before the wallet manager
+	// replaces it with the scanned host path.
+	kf.Path = "/root/.znn/wallet/" + producer.String()
 	b, err := json.MarshalIndent(kf, "", "    ")
 	if err != nil {
 		return fmt.Errorf("marshal keystore: %w", err)
@@ -328,9 +450,90 @@ func writeKeystore(ks *wallet.KeyStore, producer types.Address, dst string) erro
 	return nil
 }
 
-// keystoreFromEntropy mirrors wallet.keyStoreFromEntropy (which is unexported).
-// It builds a KeyStore directly from raw entropy and seeds the BaseAddress
-// from the index-0 derivation, matching wallet/keystore.go:24-44.
+func makeL5Genesis(stock *genesis.GenesisConfig, nodes []pillarSpec, addrs []types.Address) (*genesis.GenesisConfig, error) {
+	if len(nodes) != 12 {
+		return nil, fmt.Errorf("L5 requires 12 producers, got %d", len(nodes))
+	}
+	if len(addrs) < int(l5DerivationCount) {
+		return nil, fmt.Errorf("L5 requires %d derived addresses, got %d", l5DerivationCount, len(addrs))
+	}
+	if err := genesis.CheckGenesis(stock); err != nil {
+		return nil, fmt.Errorf("invalid stock input: %w", err)
+	}
+
+	// Clone through the same JSON representation used on disk so expanding
+	// the L5 input in place never mutates the caller's stock config.
+	data, err := json.Marshal(stock)
+	if err != nil {
+		return nil, fmt.Errorf("clone stock genesis: %w", err)
+	}
+	cfg := new(genesis.GenesisConfig)
+	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("clone stock genesis: %w", err)
+	}
+
+	cfg.PillarConfig.Pillars = make([]*definition.PillarInfo, 0, len(nodes))
+	cfg.PillarConfig.Delegations = []*definition.DelegationInfo{}
+	for _, node := range nodes {
+		if int(node.ProducerIndex) >= len(addrs) || int(node.OwnerIndex) >= len(addrs) {
+			return nil, fmt.Errorf("role %s has an out-of-range account index", node.Role)
+		}
+		producer := addrs[node.ProducerIndex]
+		owner := addrs[node.OwnerIndex]
+		cfg.PillarConfig.Pillars = append(cfg.PillarConfig.Pillars, &definition.PillarInfo{
+			Name:                         node.PillarName,
+			BlockProducingAddress:        producer,
+			RewardWithdrawAddress:        owner,
+			StakeAddress:                 owner,
+			Amount:                       big.NewInt(pillarStakeAmount),
+			RegistrationTime:             0,
+			RevokeTime:                   0,
+			GiveBlockRewardPercentage:    0,
+			GiveDelegateRewardPercentage: 100,
+			PillarType:                   1,
+		})
+	}
+
+	pillarBlock := findGenesisBlock(cfg, types.PillarContract)
+	if pillarBlock == nil {
+		return nil, fmt.Errorf("stock input has no pillar contract genesis block")
+	}
+	if pillarBlock.BalanceList == nil {
+		pillarBlock.BalanceList = make(map[types.ZenonTokenStandard]*big.Int)
+	}
+	pillarBlock.BalanceList[types.ZnnTokenStandard] = big.NewInt(l5PillarContractBalance)
+
+	foundZNN := false
+	for _, token := range cfg.TokenConfig.Tokens {
+		if token.TokenStandard == types.ZnnTokenStandard {
+			token.TotalSupply = big.NewInt(l5ZNNTotalSupply)
+			foundZNN = true
+			break
+		}
+	}
+	if !foundZNN {
+		return nil, fmt.Errorf("stock input has no ZNN token")
+	}
+	cfg.SporkConfig = &genesis.SporkConfig{Sporks: []*definition.Spork{}}
+
+	if err := genesis.CheckGenesis(cfg); err != nil {
+		return nil, fmt.Errorf("CheckGenesis: %w", err)
+	}
+	return cfg, nil
+}
+
+func findGenesisBlock(cfg *genesis.GenesisConfig, address types.Address) *genesis.GenesisBlockConfig {
+	for _, block := range cfg.GenesisBlocks.Blocks {
+		if block.Address == address {
+			return block
+		}
+	}
+	return nil
+}
+
+// keystoreFromEntropy mirrors wallet.keyStoreFromEntropy (which is
+// unexported). It builds a KeyStore directly from raw entropy and seeds the
+// BaseAddress from the index-0 derivation, matching wallet/keystore.go.
 func keystoreFromEntropy(entropy []byte) (*wallet.KeyStore, error) {
 	mnemonic, err := bip39.NewMnemonic(entropy)
 	if err != nil {
@@ -428,17 +631,7 @@ func writeRelayConfig(path, name string, seeders, bootstrapPeers []string, minPe
 	return writeJSON(path, cfg)
 }
 
-func pillarSeedersExcept(enodes map[string]string, self string) []string {
-	seeders := make([]string, 0, len(pillars)-1)
-	for _, p := range pillars {
-		if p.Role != self {
-			seeders = append(seeders, enodes[p.Role])
-		}
-	}
-	return seeders
-}
-
-func relaySeedersExcept(enodes map[string]string, self string) []string {
+func relaySeedersExcept(pillars []pillarSpec, relays []relaySpec, enodes map[string]string, self string) []string {
 	seeders := make([]string, 0, len(pillars)+len(relays)-1)
 	for _, p := range pillars {
 		seeders = append(seeders, enodes[p.Role])
@@ -466,38 +659,86 @@ func writeJSON(path string, v any) error {
 	return nil
 }
 
+func writeGenesis(path string, cfg *genesis.GenesisConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(cfg, "", "    ")
+	if err != nil {
+		return fmt.Errorf("marshal genesis: %w", err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return fmt.Errorf("write genesis: %w", err)
+	}
+	fmt.Printf("wrote genesis: %s\n", path)
+	return nil
+}
+
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
 }
 
-func runVerifyGenesis(path string) error {
-	f, err := os.Open(path)
+func runVerifyGenesis(path string, t topologySpec) error {
+	cfg, err := readGenesisConfig(path)
 	if err != nil {
 		return err
-	}
-	defer f.Close()
-
-	cfg := new(genesis.GenesisConfig)
-	if err := json.NewDecoder(f).Decode(cfg); err != nil {
-		return fmt.Errorf("decode genesis: %w", err)
 	}
 	if err := genesis.CheckGenesis(cfg); err != nil {
 		return fmt.Errorf("CheckGenesis: %w", err)
 	}
-
-	if cfg.PillarConfig == nil || len(cfg.PillarConfig.Pillars) != len(pillars) {
-		return fmt.Errorf("expected exactly %d pillars, got %d", len(pillars), len(cfg.PillarConfig.Pillars))
+	_, addrs, err := deriveAccounts(t.derivationCount)
+	if err != nil {
+		return err
+	}
+	if err := verifyGenesisPillars(cfg, t.pillars, addrs); err != nil {
+		return err
 	}
 	if cfg.TokenConfig == nil || len(cfg.TokenConfig.Tokens) == 0 {
 		return fmt.Errorf("no tokens defined")
 	}
-	for _, t := range cfg.TokenConfig.Tokens {
-		if t.TotalSupply == nil || t.TotalSupply.Sign() == 0 {
-			return fmt.Errorf("token %s has zero TotalSupply (likely JSON tag mismatch)", t.TokenName)
+	for _, token := range cfg.TokenConfig.Tokens {
+		if token.TotalSupply == nil || token.TotalSupply.Sign() == 0 {
+			return fmt.Errorf("token %s has zero TotalSupply (likely JSON tag mismatch)", token.TokenName)
+		}
+		if t.name == topologyL5 && token.TokenStandard == types.ZnnTokenStandard && token.TotalSupply.Cmp(big.NewInt(l5ZNNTotalSupply)) != 0 {
+			return fmt.Errorf("L5 ZNN TotalSupply = %v, want %d", token.TotalSupply, l5ZNNTotalSupply)
 		}
 	}
-	fmt.Printf("genesis OK: ChainIdentifier=%d, pillars=%d, tokens=%d\n",
-		cfg.ChainIdentifier, len(cfg.PillarConfig.Pillars), len(cfg.TokenConfig.Tokens))
+	if t.name == topologyL5 {
+		if cfg.ChainIdentifier != 69 {
+			return fmt.Errorf("L5 ChainIdentifier = %d, want 69", cfg.ChainIdentifier)
+		}
+		if cfg.SporkConfig != nil && len(cfg.SporkConfig.Sporks) != 0 {
+			return fmt.Errorf("L5 requires all sporks off, got %d", len(cfg.SporkConfig.Sporks))
+		}
+	}
+	fmt.Printf("genesis OK: topology=%s, ChainIdentifier=%d, pillars=%d, tokens=%d\n",
+		t.name, cfg.ChainIdentifier, len(cfg.PillarConfig.Pillars), len(cfg.TokenConfig.Tokens))
+	return nil
+}
+
+func verifyGenesisPillars(cfg *genesis.GenesisConfig, expected []pillarSpec, addrs []types.Address) error {
+	if cfg.PillarConfig == nil || len(cfg.PillarConfig.Pillars) != len(expected) {
+		count := 0
+		if cfg.PillarConfig != nil {
+			count = len(cfg.PillarConfig.Pillars)
+		}
+		return fmt.Errorf("expected exactly %d pillars, got %d", len(expected), count)
+	}
+	for i, node := range expected {
+		pillar := cfg.PillarConfig.Pillars[i]
+		if pillar == nil {
+			return fmt.Errorf("pillar %d (%s) is nil", i, node.Role)
+		}
+		producer := addrs[node.ProducerIndex]
+		owner := addrs[node.OwnerIndex]
+		if pillar.BlockProducingAddress != producer {
+			return fmt.Errorf("pillar %d (%s) producer = %s, want index %d address %s", i, node.Role, pillar.BlockProducingAddress, node.ProducerIndex, producer)
+		}
+		if pillar.RewardWithdrawAddress != owner || pillar.StakeAddress != owner {
+			return fmt.Errorf("pillar %d (%s) owner addresses = %s/%s, want index %d address %s", i, node.Role, pillar.RewardWithdrawAddress, pillar.StakeAddress, node.OwnerIndex, owner)
+		}
+	}
 	return nil
 }

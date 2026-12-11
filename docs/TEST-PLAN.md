@@ -45,7 +45,7 @@ What has not been done on this tree, or on any earlier `dev` tree:
 
 - No full mainnet sync of a `dev` binary.
 - One devnet smoke run and one end-to-end driver run of the merged tree (2026-11-18; all driver cases pass on the stock, all-on, mainnet-like and all-off genesis). The smoke run found a skipped pillar slot and reproduced issue #105 on the stock late joiner; the driver showed the halt on an unimplemented spork and that Bridge and Liquidity are live on the stock devnet. Individual fixes were rehearsed earlier on a private devnet on the v0.0.10 line, not on `dev`.
-- No mixed-version run of `dev` against v0.0.10.
+- P13 supplies the twelve-pillar mixed-version tooling. A short rehearsal is not the full six-hour X-1 soak; that long run remains a separate qualification step.
 - CI runs `go build` and `go test -failfast -p 1` on Linux only: no `-race`, no `go vet`, no fuzzing, no `libznn` build tag, no devnet, no Windows or macOS. `govulncheck` runs with `continue-on-error`.
 - About 115 of the pull requests merged before CI existed on `dev` (#80, 2026-11-03).
 - Release binaries are built with Go 1.24.1 through xgo while tests run on the `go.mod` version (1.23).
@@ -76,7 +76,7 @@ Packages with source and no tests: `chain/store`, `cmd/znnd`, `consensus/api`, `
 | L2 | Base functions on a live devnet | docker devnet (5 nodes, 3 pillars, chain id 69) | no |
 | L3 | Spork activation rehearsals | docker devnet with genesis variants | no |
 | L4 | Sync, network and adversarial behaviour | devnet plus fault tools | no |
-| L5 | Mixed-version compatibility | 10 to 20 node devnet, v0.0.10 and `dev` images | not in this repository yet; an earlier v0.0.8/v0.0.10 rehearsal used separate tooling |
+| L5 | Mixed-version compatibility | 12-node devnet, v0.0.10 and `dev` images | P13 tooling; full-duration qualification remains open |
 | L6 | Mainnet history: full sync and state comparison | a host with disk and bandwidth for mainnet | no |
 | L7 | Upgrade, soak, load, platforms | devnet and mainnet host | no |
 
@@ -308,7 +308,7 @@ There is no local mainnet node today, so L6 needs a host (section 10). M-2 needs
 
 ### L5. Mixed-version devnet
 
-Needs tooling that renders a larger devnet, runs timed cycles and drives an overtake and a relay attack, pointed at a `dev` image and a v0.0.10 image. An earlier v0.0.8/v0.0.10 rehearsal had such tooling outside this repository; it has to be brought in or rewritten. Both images need the same devnet constants.
+P13 renders a twelve-pillar all-off devnet, six on `dev` and six on the hash-pinned official v0.0.10 binary, checks both versions over complete election windows, compares selected read-only RPC methods, and drives a twelve-step rolling upgrade. Both images use the same devnet constants. The fault-relay case X-5 remains separate tooling; a six-hour X-1 run is still required for the full duration qualification.
 
 | Id | Case | Pass when |
 |---|---|---|
