@@ -5,19 +5,30 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"math/big"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	eabi "github.com/ethereum/go-ethereum/accounts/abi"
+	ecommon "github.com/ethereum/go-ethereum/common"
+	gethcrypto "github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/crypto/secp256k1"
+
 	"github.com/zenon-network/go-zenon/chain/nom"
+	zcrypto "github.com/zenon-network/go-zenon/common/crypto"
 	"github.com/zenon-network/go-zenon/common/types"
 	"github.com/zenon-network/go-zenon/rpc/api"
 	"github.com/zenon-network/go-zenon/vm/constants"
 	"github.com/zenon-network/go-zenon/vm/embedded/definition"
+	"github.com/zenon-network/go-zenon/vm/embedded/implementation"
 	"github.com/zenon-network/go-zenon/wallet"
 )
 
@@ -1342,6 +1353,731 @@ func TestFastBridgeAdmin(t *testing.T) {
 			t.Errorf("bridge still halted after the administrator's unhalt")
 		}
 	})
+
+	// FB-8..FB-15 stay in this group because the bridge is a singleton:
+	// guardians, TSS bootstrap and rotation, wrap/update, unwrap/redeem/revoke
+	// on locked and owned pairs, the TSS-signed halt and unhalt window, and
+	// emergency recovery, ending with a working bridge again.
+	guardians := make([]*wallet.KeyPair, constants.MinGuardians)
+	guardianAddrs := make([]types.Address, constants.MinGuardians)
+	for i := range guardians {
+		guardians[i] = newAccount(t, uint32(123+i), 0, 0, 500)
+		guardianAddrs[i] = guardians[i].Address
+	}
+	tss1 := bridgeTssKey(t, "bootstrap")
+	tss2 := bridgeTssKey(t, "rotated")
+	tss3 := bridgeTssKey(t, "recovered")
+	tssWrong := bridgeTssKey(t, "wrong")
+	var user *wallet.KeyPair
+	var bowZts types.ZenonTokenStandard
+	var overdrawnTx types.Hash
+
+	// setPairWait opens the administrator's soft-delay challenge for a pair
+	// and applies it once the delay is over. Time challenges are keyed by
+	// method name alone, so two pairs cannot have open challenges at once.
+	setPairWait := func(t *testing.T, nc, cid uint32, zts types.ZenonTokenStandard, tokAddr string, owned bool, fee, delay uint32) {
+		t.Helper()
+		data := pack(definition.SetTokenPairMethod, nc, cid, zts, tokAddr, true, true, owned, coins(1), fee, delay, "{}")
+		opened := callOK(t, admin, bridge, data, znn, units(0))
+		var sec obj
+		get(t, &sec, "embedded.bridge.getSecurityInfo")
+		edge := opened.Receive.MomentumAcknowledged.Height + bigOf(t, sec["softDelay"]).Uint64() + 1
+		if err := net.WaitHeight(edge, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		callOK(t, admin, bridge, data, znn, units(0))
+	}
+
+	t.Run("FB-8_nominate_guardians", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.NominateGuardians")
+		cover(t, "E2", "contract-method", "bridge.NominateGuardians")
+		cover(t, "E3", "contract-method", "bridge.NominateGuardians")
+		cover(t, "E6", "contract-method", "bridge.NominateGuardians")
+		cover(t, "E12", "contract-method", "bridge.NominateGuardians")
+		cover(t, "E4", "contract-method", "bridge.ProposeAdministrator")
+		cover(t, "E2", "error", "vm/constants.ErrInvalidGuardians")
+		cover(t, "E2", "error", "vm/constants.ErrForbiddenParam")
+		nominate := func(list []types.Address) []byte {
+			return pack(definition.NominateGuardiansMethodName, list)
+		}
+		callReject(t, constants.ErrInvalidGuardians.Error(), admin, bridge, nominate(guardianAddrs[:constants.MinGuardians-1]), znn, units(0))
+		tooMany := make([]types.Address, constants.MaxGuardians+1)
+		for i := range tooMany {
+			tooMany[i] = guardianAddrs[i%len(guardianAddrs)]
+		}
+		callReject(t, constants.ErrInvalidGuardians.Error(), admin, bridge, nominate(tooMany), znn, units(0))
+		duplicated := append([]types.Address{}, guardianAddrs...)
+		duplicated[1] = duplicated[0]
+		callReject(t, constants.ErrInvalidGuardians.Error(), admin, bridge, nominate(duplicated), znn, units(0)) // dynamic-plasma send rule
+		withZero := append([]types.Address{}, guardianAddrs...)
+		withZero[2] = types.ZeroAddress
+		callReject(t, constants.ErrForbiddenParam.Error(), admin, bridge, nominate(withZero), znn, units(0))
+		callFail(t, stranger, bridge, nominate(guardianAddrs), znn, units(0), watch("embedded.bridge.getSecurityInfo"))
+		// While an administrator is in place, even a guardian cannot propose one.
+		callFail(t, guardians[0], bridge, pack(definition.ProposeAdministratorMethodName, stranger.Address), znn, units(0), watch("embedded.bridge.getSecurityInfo"))
+
+		good := nominate(guardianAddrs)
+		opened := callOK(t, admin, bridge, good, znn, units(0))
+		var sec, challenges obj
+		get(t, &sec, "embedded.bridge.getSecurityInfo")
+		if got, _ := sec["guardians"].([]interface{}); len(got) != 0 {
+			t.Fatalf("guardians installed without the administrator delay: %v", sec)
+		}
+		delay := bigOf(t, sec["administratorDelay"]).Uint64()
+		if delay != constants.MinAdministratorDelay {
+			t.Fatalf("administrator delay is %d, want the build's minimum %d", delay, constants.MinAdministratorDelay)
+		}
+		start := opened.Receive.MomentumAcknowledged.Height
+		get(t, &challenges, "embedded.bridge.getTimeChallengesInfo")
+		// Completed challenges stay listed with a zero ParamsHash (SetTokenPair
+		// from FB-3), so check the NominateGuardians entry by method name.
+		var nominateChallenge obj
+		for _, entry := range listOf(challenges) {
+			if str(entry.(obj)["MethodName"]) == definition.NominateGuardiansMethodName {
+				nominateChallenge = entry.(obj)
+			}
+		}
+		if nominateChallenge == nil || str(nominateChallenge["ChallengeStartHeight"]) != fmt.Sprint(start) ||
+			str(nominateChallenge["ParamsHash"]) == types.ZeroHash.String() {
+			t.Fatalf("open time challenges after NominateGuardians: %v", challenges)
+		}
+		// Judge every call around start+delay by the momentum height it
+		// executes on: refused through edge, applied from edge+1 (as FB-3).
+		edge := start + delay
+		var sent []*nom.AccountBlock
+		for at := edge - 2; at <= edge; at++ {
+			if err := net.WaitHeight(at, 10*time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			blk, err := net.Send(admin, &nom.AccountBlock{BlockType: nom.BlockTypeUserSend, ToAddress: bridge, Data: good, TokenStandard: znn, Amount: units(0)}, nil)
+			if err != nil {
+				t.Fatalf("publishing NominateGuardians at height %d: %v", at, err)
+			}
+			sent = append(sent, blk)
+		}
+		atEdge, afterEdge, applied := false, false, false
+		var seen []string
+		for _, blk := range sent {
+			res, err := net.WaitContract(blk.Hash, wait)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := res.Receive.MomentumAcknowledged.Height
+			seen = append(seen, fmt.Sprintf("%d:%d", h, res.Status))
+			switch {
+			case applied:
+			case h <= edge && res.Status != StatusFail:
+				t.Fatalf("NominateGuardians executed at height %d succeeded inside the delay from %d", h, start)
+			case h <= edge:
+				atEdge = atEdge || h == edge
+			case res.Status != StatusSuccess:
+				t.Fatalf("NominateGuardians executed at height %d failed after the delay from %d", h, start)
+			default:
+				applied = true
+				afterEdge = h == edge+1
+			}
+		}
+		if !atEdge || !afterEdge {
+			t.Fatalf("inconclusive, run the group again: no call executed exactly on height %d and %d (height:status %v)", edge, edge+1, seen)
+		}
+		get(t, &sec, "embedded.bridge.getSecurityInfo")
+		var wantSorted []string
+		for _, a := range guardianAddrs {
+			wantSorted = append(wantSorted, a.String())
+		}
+		sort.Strings(wantSorted)
+		gotGuardians, _ := sec["guardians"].([]interface{})
+		gotVotes, _ := sec["guardiansVotes"].([]interface{})
+		if len(gotGuardians) != len(wantSorted) || len(gotVotes) != len(wantSorted) {
+			t.Fatalf("security info after the delay: %v", sec)
+		}
+		for i, want := range wantSorted {
+			if str(gotGuardians[i]) != want || str(gotVotes[i]) != types.ZeroAddress.String() {
+				t.Errorf("guardian %d reads %v (vote %v), want %s and an empty vote", i, gotGuardians[i], gotVotes[i], want)
+			}
+		}
+	})
+
+	t.Run("FB-9_tss_key_bootstrap_and_rotation", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E2", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E3", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E4", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E6", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E1", "contract-method", "bridge.SetAllowKeyGen")
+		cover(t, "E3", "contract-method", "bridge.SetAllowKeyGen")
+		cover(t, "E2", "error", "vm/constants.ErrInvalidCompressedECDSAPubKeyLength")
+		cover(t, "E6", "error", "vm/constants.ErrInvalidB64Decode", "vm/constants.ErrInvalidCompressedECDSAPubKey")
+		changeKey := func(pub, oldSig, newSig string) []byte {
+			return pack(definition.ChangeTssECDSAPubKeyMethodName, pub, oldSig, newSig)
+		}
+		bridgeInfo := func() obj {
+			var info obj
+			get(t, &info, "embedded.bridge.getBridgeInfo")
+			return info
+		}
+		callReject(t, constants.ErrInvalidB64Decode.Error(), admin, bridge, changeKey("not base64!", "", ""), znn, units(0))
+		shortKey := base64.StdEncoding.EncodeToString(make([]byte, constants.CompressedECDSAPubKeyLength-1))
+		callReject(t, constants.ErrInvalidCompressedECDSAPubKeyLength.Error(), admin, bridge, changeKey(shortKey, "", ""), znn, units(0))
+		offCurve := append([]byte{2}, bytes.Repeat([]byte{0xff}, 32)...) // x >= secp256k1 field prime
+		callReject(t, constants.ErrInvalidCompressedECDSAPubKey.Error(), admin, bridge, changeKey(base64.StdEncoding.EncodeToString(offCurve), "", ""), znn, units(0))
+
+		// Without AllowKeyGen, even a dual-signed rotation is refused.
+		p1 := compressedTssPub(tss1)
+		digest1 := changeTssKeyDigest(t, 0, p1)
+		if prod, err := implementation.GetChangePubKeyMessage(definition.ChangeTssECDSAPubKeyMethodName, definition.NoMClass, uint64(net.ChainID), 0, p1); err != nil || !bytes.Equal(prod, digest1) {
+			t.Fatalf("change-key digest %x does not match the contract's %x (%v)", digest1, prod, err)
+		}
+		callFail(t, stranger, bridge, changeKey(p1, signTssDigest(t, tssWrong, digest1), signTssDigest(t, tss1, digest1)), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+
+		// The administrator bootstraps the first key through the soft delay;
+		// this path leaves TssNonce at 0.
+		bootstrap := changeKey(p1, "", "")
+		opened := callOK(t, admin, bridge, bootstrap, znn, units(0))
+		if got := str(bridgeInfo()["compressedTssECDSAPubKey"]); got != "" {
+			t.Fatalf("first ChangeTssECDSAPubKey installed the key without waiting: %q", got)
+		}
+		callFail(t, admin, bridge, bootstrap, znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		var sec obj
+		get(t, &sec, "embedded.bridge.getSecurityInfo")
+		if err := net.WaitHeight(opened.Receive.MomentumAcknowledged.Height+bigOf(t, sec["softDelay"]).Uint64()+1, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		callOK(t, admin, bridge, bootstrap, znn, units(0))
+		info := bridgeInfo()
+		if str(info["compressedTssECDSAPubKey"]) != p1 || str(info["decompressedTssECDSAPubKey"]) != decompressedTssPub(tss1) {
+			t.Fatalf("bootstrapped TSS key reads back as %v", info)
+		}
+		if raw, err := base64.StdEncoding.DecodeString(str(info["decompressedTssECDSAPubKey"])); err != nil || len(raw) != constants.DecompressedECDSAPubKeyLength || raw[0] != 4 {
+			t.Fatalf("stored decompressed key is not 65-byte uncompressed form: %x (%v)", raw, err)
+		}
+
+		// Key generation ceremony path: old + new key sign the current nonce.
+		callFail(t, stranger, bridge, changeKey(compressedTssPub(tss2), "", ""), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callFail(t, stranger, bridge, pack(definition.SetAllowKeygenMethodName, true), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callOK(t, admin, bridge, pack(definition.SetAllowKeygenMethodName, true), znn, units(0))
+		var orch obj
+		get(t, &orch, "embedded.bridge.getOrchestratorInfo")
+		if str(bridgeInfo()["allowKeyGen"]) != "true" || bigOf(t, orch["allowKeyGenHeight"]).Sign() <= 0 {
+			t.Fatalf("SetAllowKeyGen(true) state: bridge %v, orchestrator %v", bridgeInfo(), orch)
+		}
+
+		p2 := compressedTssPub(tss2)
+		digest2 := changeTssKeyDigest(t, 0, p2)
+		if prod, err := implementation.GetChangePubKeyMessage(definition.ChangeTssECDSAPubKeyMethodName, definition.NoMClass, uint64(net.ChainID), 0, p2); err != nil || !bytes.Equal(prod, digest2) {
+			t.Fatalf("rotation digest %x does not match the contract's %x (%v)", digest2, prod, err)
+		}
+		oldSig, newSig := signTssDigest(t, tss1, digest2), signTssDigest(t, tss2, digest2)
+		rotated := changeKey(p2, oldSig, newSig)
+		callFail(t, stranger, bridge, changeKey(p2, signTssDigest(t, tssWrong, digest2), newSig), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callFail(t, stranger, bridge, changeKey(p2, oldSig, signTssDigest(t, tss1, digest2)), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callOK(t, stranger, bridge, rotated, znn, units(0))
+		info = bridgeInfo()
+		if str(info["compressedTssECDSAPubKey"]) != p2 || str(info["decompressedTssECDSAPubKey"]) != decompressedTssPub(tss2) ||
+			str(info["allowKeyGen"]) != "false" || str(info["tssNonce"]) != "1" {
+			t.Fatalf("bridge info after key rotation: %v", info)
+		}
+		callFail(t, stranger, bridge, rotated, znn, units(0), watch("embedded.bridge.getBridgeInfo")) // AllowKeyGen cleared, nonce spent
+	})
+
+	t.Run("FB-10_wrap_and_update_locked_pairs", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.WrapToken")
+		cover(t, "E2", "contract-method", "bridge.WrapToken")
+		cover(t, "E5", "contract-method", "bridge.WrapToken")
+		cover(t, "E1", "contract-method", "bridge.UpdateWrapRequest")
+		cover(t, "E3", "contract-method", "bridge.UpdateWrapRequest")
+		cover(t, "E6", "contract-method", "bridge.UpdateWrapRequest")
+		cover(t, "E6", "error", "vm/constants.ErrInvalidECDSASignature")
+		for _, item := range []string{
+			"BridgeApi.GetWrapTokenRequestById", "BridgeApi.GetAllWrapTokenRequests",
+			"BridgeApi.GetAllWrapTokenRequestsByToAddress", "BridgeApi.GetAllWrapTokenRequestsByToAddressNetworkClassAndChainId",
+			"BridgeApi.GetAllUnsignedWrapTokenRequests", "BridgeApi.GetFeeTokenPair",
+		} {
+			cover(t, "E1", "rpc-method", item)
+		}
+		const nomChain = uint32(99)
+		nomContract := "0x" + strings.Repeat("12", 20)
+		nomTokenAddr := "0x" + strings.Repeat("34", 20)
+		callOK(t, admin, bridge, setNetwork(class, chain, "e2e-evm", contract, "{}"), znn, units(0))
+		callOK(t, admin, bridge, setNetwork(definition.NoMClass, nomChain, "e2e-nom", nomContract, "{}"), znn, units(0))
+		setPairWait(t, class, chain, znn, tokenAddr, false, 250, 8)
+		setPairWait(t, definition.NoMClass, nomChain, znn, nomTokenAddr, false, 250, 8)
+
+		user = newAccount(t, 128, 80, 5, 2000)
+		evmDest := "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01"
+		wrap := func(nc, cid uint32, to string) []byte {
+			return pack(definition.WrapTokenMethodName, nc, cid, to)
+		}
+		beforeMin := bal(t, user.Address, znn)
+		callFail(t, user, bridge, wrap(class, chain, evmDest), znn, sub(coins(1), units(1))) // below minAmount
+		receiveAll(t, user, 1)
+		wantBig(t, "user ZNN after the below-minimum refund", bal(t, user.Address, znn), beforeMin)
+
+		amount := coins(10)
+		fee := new(big.Int).Div(new(big.Int).Mul(amount, big.NewInt(250)), big.NewInt(int64(constants.MaximumFee)))
+		netAmount := sub(amount, fee)
+		userBefore := bal(t, user.Address, znn)
+		bridgeBefore := bal(t, bridge, znn)
+		wrapped := callOK(t, user, bridge, wrap(class, chain, evmDest), znn, amount)
+		wantBig(t, "user ZNN locked in the bridge", bal(t, user.Address, znn), sub(userBefore, amount))
+		wantBig(t, "bridge ZNN balance", bal(t, bridge, znn), add(bridgeBefore, amount))
+
+		id := wrapped.Send.Hash
+		var req obj
+		get(t, &req, "embedded.bridge.getWrapTokenRequestById", id)
+		if str(req["id"]) != id.String() || str(req["networkClass"]) != "2" || str(req["chainId"]) != "31337" ||
+			str(req["toAddress"]) != strings.ToLower(evmDest) || str(req["tokenStandard"]) != znn.String() ||
+			!strings.EqualFold(str(req["tokenAddress"]), tokenAddr) || str(req["amount"]) != amount.String() ||
+			str(req["fee"]) != fee.String() || str(req["signature"]) != "" ||
+			str(req["creationMomentumHeight"]) != fmt.Sprint(wrapped.Receive.MomentumAcknowledged.Height) {
+			t.Fatalf("wrap request read back: %v", req)
+		}
+		var all, unsigned, byAddr, byNet obj
+		get(t, &all, "embedded.bridge.getAllWrapTokenRequests", 0, 10)
+		get(t, &unsigned, "embedded.bridge.getAllUnsignedWrapTokenRequests", 0, 10)
+		get(t, &byAddr, "embedded.bridge.getAllWrapTokenRequestsByToAddress", evmDest, 0, 10)
+		get(t, &byNet, "embedded.bridge.getAllWrapTokenRequestsByToAddressNetworkClassAndChainId", evmDest, class, chain, 0, 10)
+		if str(all["count"]) != "1" || str(unsigned["count"]) != "1" || str(byAddr["count"]) != "1" || str(byNet["count"]) != "1" {
+			t.Fatalf("wrap request lists: all %v, unsigned %v, byAddr %v, byNet %v", all["count"], unsigned["count"], byAddr["count"], byNet["count"])
+		}
+		var fees obj
+		get(t, &fees, "embedded.bridge.getFeeTokenPair", znn)
+		if str(fees["accumulatedFee"]) != fee.String() {
+			t.Fatalf("accumulated ZNN fee: %v, want %s", fees["accumulatedFee"], fee)
+		}
+
+		// UpdateWrapRequest: anyone may attach the current TSS key's signature.
+		callReject(t, constants.ErrInvalidECDSASignature.Error(), user, bridge,
+			pack(definition.UpdateWrapRequestMethodName, id, strings.Repeat("A", constants.ECDSASignatureStringMaxLength+1)), znn, units(0))
+		digest := wrapRequestDigest(t, class, chain, contract, id, evmDest, tokenAddr, netAmount)
+		contractAddr := ecommon.HexToAddress(contract)
+		if prod, err := implementation.GetWrapTokenRequestMessage(&definition.WrapTokenRequest{
+			NetworkClass: class, ChainId: chain, Id: id, ToAddress: strings.ToLower(evmDest),
+			TokenAddress: tokenAddr, Amount: amount, Fee: fee,
+		}, &contractAddr); err != nil || !bytes.Equal(prod, digest) {
+			t.Fatalf("wrap digest %x does not match the contract's %x (%v)", digest, prod, err)
+		}
+		callFail(t, user, bridge, pack(definition.UpdateWrapRequestMethodName, id, signTssDigest(t, tss1, digest)), znn, units(0),
+			watch("embedded.bridge.getWrapTokenRequestById", id))
+		sig := signTssDigest(t, tss2, digest)
+		callOK(t, stranger, bridge, pack(definition.UpdateWrapRequestMethodName, id, sig), znn, units(0))
+		get(t, &req, "embedded.bridge.getWrapTokenRequestById", id)
+		get(t, &unsigned, "embedded.bridge.getAllUnsignedWrapTokenRequests", 0, 10)
+		if str(req["signature"]) != sig || str(unsigned["count"]) != "0" {
+			t.Fatalf("wrap request after UpdateWrapRequest: %v, unsigned count %v", req, unsigned["count"])
+		}
+
+		// A second network of NoM class exercises the SHA3-256 digest branch.
+		nomDest := "0x" + strings.Repeat("56", 20)
+		nomAmount := coins(5)
+		nomFee := new(big.Int).Div(new(big.Int).Mul(nomAmount, big.NewInt(250)), big.NewInt(int64(constants.MaximumFee)))
+		wrappedNom := callOK(t, user, bridge, wrap(definition.NoMClass, nomChain, nomDest), znn, nomAmount)
+		nomDigest := wrapRequestDigest(t, definition.NoMClass, nomChain, nomContract, wrappedNom.Send.Hash, nomDest, nomTokenAddr, sub(nomAmount, nomFee))
+		nomSig := signTssDigest(t, tss2, nomDigest)
+		callOK(t, user, bridge, pack(definition.UpdateWrapRequestMethodName, wrappedNom.Send.Hash, nomSig), znn, units(0))
+		get(t, &req, "embedded.bridge.getWrapTokenRequestById", wrappedNom.Send.Hash)
+		get(t, &fees, "embedded.bridge.getFeeTokenPair", znn)
+		if str(req["signature"]) != nomSig || str(fees["accumulatedFee"]) != add(fee, nomFee).String() {
+			t.Fatalf("NoM wrap after update: %v, fees %v", req, fees)
+		}
+	})
+
+	t.Run("FB-11_wrap_owned_pair_burns", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.WrapToken")
+		cover(t, "E5", "contract-method", "bridge.WrapToken")
+		bowTokenAddr := "0x" + strings.Repeat("77", 20)
+		issue := definition.ABIToken.PackMethodPanic(definition.IssueMethodName, "BridgeOwned", "BOW"+runTag, "e2e.test", coins(1000), coins(10000), uint8(8), true, true, false)
+		callOK(t, user, types.TokenContract, issue, znn, constants.TokenIssueAmount)
+		receiveAll(t, user, 1)
+		var ownedTokens obj
+		get(t, &ownedTokens, "embedded.token.getByOwner", user.Address, 0, 10)
+		if len(listOf(ownedTokens)) != 1 {
+			t.Fatalf("tokens issued by the bridge user: %v", ownedTokens)
+		}
+		bowZts = types.ParseZTSPanic(str(listOf(ownedTokens)[0].(obj)["tokenStandard"]))
+		// An owned pair's burn and mint descendants are sent by the bridge,
+		// so the bridge must own the ZTS (as in createZtsOwnedByBridge in the
+		// contract tests). Without this transfer the wrap burn succeeds because
+		// BOW is burnable, but the redeem mint is refused for lack of ownership.
+		callOK(t, user, types.TokenContract,
+			definition.ABIToken.PackMethodPanic(definition.UpdateTokenMethodName, bowZts, bridge, true, true), znn, units(0))
+		setPairWait(t, class, chain, bowZts, bowTokenAddr, true, 100, 4)
+
+		// Wrong asset: QSR has no pair on the network and is refunded.
+		evmDest := "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01"
+		qsrBefore := bal(t, user.Address, qsr)
+		callFail(t, user, bridge, pack(definition.WrapTokenMethodName, class, chain, evmDest), qsr, coins(1))
+		receiveAll(t, user, 1)
+		wantBig(t, "user QSR after the unpaired-token refund", bal(t, user.Address, qsr), qsrBefore)
+
+		var tokBefore obj
+		get(t, &tokBefore, "embedded.token.getByZts", bowZts)
+		supplyBefore := bigOf(t, tokBefore["totalSupply"])
+		amount := coins(50)
+		fee := new(big.Int).Div(new(big.Int).Mul(amount, big.NewInt(100)), big.NewInt(int64(constants.MaximumFee)))
+		netAmount := sub(amount, fee)
+		holderBefore := bal(t, user.Address, bowZts)
+		wrapped := callOK(t, user, bridge, pack(definition.WrapTokenMethodName, class, chain, evmDest), bowZts, amount)
+		wantBig(t, "holder BOW after the wrap", bal(t, user.Address, bowZts), sub(holderBefore, amount))
+		if len(wrapped.Receive.DescendantBlocks) != 1 {
+			t.Fatalf("owned wrap made %d descendants, want the burn: %+v", len(wrapped.Receive.DescendantBlocks), wrapped.Receive.DescendantBlocks)
+		}
+		burn := wrapped.Receive.DescendantBlocks[0]
+		if burn.BlockType != nom.BlockTypeContractSend || burn.ToAddress != types.TokenContract || burn.TokenStandard != bowZts ||
+			burn.Amount == nil || burn.Amount.Cmp(netAmount) != 0 || !bytes.Equal(burn.Data, definition.ABIToken.PackMethodPanic(definition.BurnMethodName)) {
+			t.Fatalf("owned wrap burn block: %+v", burn)
+		}
+		burned, err := net.WaitAnswer(burn, wait)
+		if err != nil || !burned.OK() {
+			t.Fatalf("token contract receive of the wrap burn: %+v, %v", burned, err)
+		}
+		var tokAfter obj
+		get(t, &tokAfter, "embedded.token.getByZts", bowZts)
+		wantBig(t, "BOW supply after the burn", bigOf(t, tokAfter["totalSupply"]), sub(supplyBefore, netAmount))
+
+		digest := wrapRequestDigest(t, class, chain, contract, wrapped.Send.Hash, evmDest, bowTokenAddr, netAmount)
+		callOK(t, stranger, bridge, pack(definition.UpdateWrapRequestMethodName, wrapped.Send.Hash, signTssDigest(t, tss2, digest)), znn, units(0))
+	})
+
+	t.Run("FB-12_unwrap_redeem_and_revoke", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.UnwrapToken")
+		cover(t, "E3", "contract-method", "bridge.UnwrapToken")
+		cover(t, "E4", "contract-method", "bridge.UnwrapToken")
+		cover(t, "E6", "contract-method", "bridge.UnwrapToken")
+		cover(t, "E1", "contract-method", "bridge.Redeem")
+		cover(t, "E4", "contract-method", "bridge.Redeem")
+		cover(t, "E5", "contract-method", "bridge.Redeem")
+		cover(t, "E12", "contract-method", "bridge.Redeem")
+		cover(t, "E1", "contract-method", "bridge.RevokeUnwrapRequest")
+		cover(t, "E3", "contract-method", "bridge.RevokeUnwrapRequest")
+		cover(t, "E4", "contract-method", "bridge.RevokeUnwrapRequest")
+		cover(t, "E1", "rpc-method", "BridgeApi.GetUnwrapTokenRequestByHashAndLog", "BridgeApi.GetAllUnwrapTokenRequests", "BridgeApi.GetAllUnwrapTokenRequestsByToAddress")
+		cover(t, "E6", "error", "vm/constants.ErrInvalidECDSASignature")
+
+		const redeemDelay = uint64(8)
+		unwrap := func(tx types.Hash, logIndex uint32, to types.Address, tokAddr string, amount *big.Int, sig string) []byte {
+			return pack(definition.UnwrapTokenMethodName, class, chain, tx, logIndex, to, tokAddr, amount, sig)
+		}
+		signUnwrap := func(tx types.Hash, logIndex uint32, to types.Address, amount *big.Int) string {
+			return signTssDigest(t, tss2, unwrapRequestDigest(t, class, chain, tx, logIndex, to, tokenAddr, amount))
+		}
+
+		// 1) Register and redeem 3 ZNN to the user, triggered by a stranger.
+		tx1 := types.NewHash([]byte("bridge e2e unwrap 1 " + runTag))
+		amt1 := coins(3)
+		digest1 := unwrapRequestDigest(t, class, chain, tx1, 0, user.Address, tokenAddr, amt1)
+		if prod, err := implementation.GetUnwrapTokenRequestMessage(&definition.UnwrapTokenParam{
+			NetworkClass: class, ChainId: chain, TransactionHash: tx1, LogIndex: 0,
+			ToAddress: user.Address, TokenAddress: tokenAddr, Amount: amt1,
+		}); err != nil || !bytes.Equal(prod, digest1) {
+			t.Fatalf("unwrap digest %x does not match the contract's %x (%v)", digest1, prod, err)
+		}
+		callReject(t, constants.ErrInvalidECDSASignature.Error(), stranger, bridge,
+			unwrap(tx1, 0, user.Address, tokenAddr, amt1, strings.Repeat("B", constants.ECDSASignatureStringMaxLength+1)), znn, units(0))
+		callFail(t, stranger, bridge, unwrap(tx1, 0, user.Address, tokenAddr, amt1, signTssDigest(t, tssWrong, digest1)), znn, units(0),
+			watchMissing(constants.ErrDataNonExistent.Error(), "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0))
+		sig1 := signTssDigest(t, tss2, digest1)
+		registered := callOK(t, stranger, bridge, unwrap(tx1, 0, user.Address, tokenAddr, amt1, sig1), znn, units(0))
+		var req obj
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0)
+		if str(req["registrationMomentumHeight"]) != fmt.Sprint(registered.Receive.MomentumAcknowledged.Height) ||
+			str(req["toAddress"]) != user.Address.String() || str(req["amount"]) != amt1.String() ||
+			str(req["signature"]) != sig1 || str(req["redeemed"]) != "0" || str(req["revoked"]) != "0" {
+			t.Fatalf("unwrap request read back: %v", req)
+		}
+		// While redeemableIn counts down it changes with every momentum, so
+		// these two refusals are checked against the stored fields rather than
+		// the raw getter answer.
+		callFail(t, stranger, bridge, unwrap(tx1, 0, user.Address, tokenAddr, amt1, sig1), znn, units(0)) // duplicate (txHash, logIndex)
+
+		redeem := func(tx types.Hash, logIndex uint32) []byte {
+			return pack(definition.RedeemUnwrapMethodName, tx, logIndex)
+		}
+		regHeight := registered.Receive.MomentumAcknowledged.Height
+		early := callFail(t, stranger, bridge, redeem(tx1, 0), znn, units(0)) // inside RedeemDelay
+		if h := early.Receive.MomentumAcknowledged.Height; h >= regHeight+redeemDelay {
+			t.Fatalf("the early Redeem executed at height %d, not inside the delay from %d", h, regHeight)
+		}
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0)
+		if str(req["registrationMomentumHeight"]) != fmt.Sprint(regHeight) || str(req["signature"]) != sig1 ||
+			str(req["redeemed"]) != "0" || str(req["revoked"]) != "0" {
+			t.Fatalf("unwrap request changed by the refused duplicate or early redeem: %v", req)
+		}
+		if err := net.WaitHeight(regHeight+redeemDelay, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		userBefore := bal(t, user.Address, znn)
+		bridgeBefore := bal(t, bridge, znn)
+		net.Expect(user.Address, bridge, znn, amt1, redeem(tx1, 0), "redeem-locked-1", nil)
+		callOK(t, stranger, bridge, redeem(tx1, 0), znn, units(0))
+		receiveAll(t, user, 1)
+		wantBig(t, "user ZNN after the redeem", bal(t, user.Address, znn), add(userBefore, amt1))
+		wantBig(t, "bridge ZNN after the redeem", bal(t, bridge, znn), sub(bridgeBefore, amt1))
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0)
+		if str(req["redeemed"]) != "1" {
+			t.Fatalf("unwrap request after redeem: %v", req)
+		}
+		callFail(t, stranger, bridge, redeem(tx1, 0), znn, units(0),
+			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx1, 0)) // already redeemed
+
+		// 2) The administrator revokes a second request; it can never be redeemed.
+		tx2 := types.NewHash([]byte("bridge e2e unwrap 2 " + runTag))
+		amt2 := coins(2)
+		registered2 := callOK(t, stranger, bridge, unwrap(tx2, 1, user.Address, tokenAddr, amt2, signUnwrap(tx2, 1, user.Address, amt2)), znn, units(0))
+		revoke := pack(definition.RevokeUnwrapRequestMethodName, tx2, uint32(1))
+		callFail(t, stranger, bridge, revoke, znn, units(0))
+		callOK(t, admin, bridge, revoke, znn, units(0))
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx2, 1)
+		if str(req["revoked"]) != "1" {
+			t.Fatalf("unwrap request after revoke: %v", req)
+		}
+		if err := net.WaitHeight(registered2.Receive.MomentumAcknowledged.Height+redeemDelay, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		callFail(t, stranger, bridge, redeem(tx2, 1), znn, units(0),
+			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", tx2, 1))
+		wantBig(t, "bridge ZNN after the revoked redeem", bal(t, bridge, znn), sub(bridgeBefore, amt1))
+
+		// 3) A request larger than the bridge's locked balance cannot be paid out.
+		overdrawnTx = types.NewHash([]byte("bridge e2e unwrap 3 " + runTag))
+		tooMuch := coins(50)
+		callOK(t, stranger, bridge, unwrap(overdrawnTx, 0, user.Address, tokenAddr, tooMuch, signUnwrap(overdrawnTx, 0, user.Address, tooMuch)), znn, units(0))
+		get(t, &req, "embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0)
+		if err := net.WaitHeight(bigOf(t, req["registrationMomentumHeight"]).Uint64()+redeemDelay, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		callFail(t, stranger, bridge, redeem(overdrawnTx, 0), znn, units(0),
+			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0))
+
+		var mine, all obj
+		get(t, &mine, "embedded.bridge.getAllUnwrapTokenRequestsByToAddress", user.Address.String(), 0, 10)
+		get(t, &all, "embedded.bridge.getAllUnwrapTokenRequests", 0, 10)
+		if str(mine["count"]) != "3" || str(all["count"]) != "3" {
+			t.Fatalf("unwrap request lists: by address %v, all %v", mine["count"], all["count"])
+		}
+	})
+
+	t.Run("FB-13_unwrap_and_redeem_owned_pair_mints", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.UnwrapToken")
+		cover(t, "E1", "contract-method", "bridge.Redeem")
+		if bowZts == types.ZeroTokenStandard {
+			t.Fatal("FB-11 did not issue the owned token")
+		}
+		bowTokenAddr := "0x" + strings.Repeat("77", 20)
+		bowTx := types.NewHash([]byte("bridge e2e unwrap owned " + runTag))
+		amount := coins(7)
+		digest := unwrapRequestDigest(t, class, chain, bowTx, 0, user.Address, bowTokenAddr, amount)
+		sig := signTssDigest(t, tss2, digest)
+		registered := callOK(t, user, bridge,
+			pack(definition.UnwrapTokenMethodName, class, chain, bowTx, uint32(0), user.Address, bowTokenAddr, amount, sig), znn, units(0))
+		if err := net.WaitHeight(registered.Receive.MomentumAcknowledged.Height+4, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		var tokBefore obj
+		get(t, &tokBefore, "embedded.token.getByZts", bowZts)
+		supplyBefore := bigOf(t, tokBefore["totalSupply"])
+		holderBefore := bal(t, user.Address, bowZts)
+
+		redeem := pack(definition.RedeemUnwrapMethodName, bowTx, uint32(0))
+		mintData := definition.ABIToken.PackMethodPanic(definition.MintMethodName, bowZts, amount, user.Address)
+		// The TokenContract -> user mint payout carries no calldata. Its
+		// immediate producing call is Mint on the Bridge -> TokenContract
+		// descendant, not the outer Redeem call: the driver attributes a
+		// second-hop payment to the receive that directly made it.
+		net.Expect(user.Address, types.TokenContract, bowZts, amount, mintData, "redeem-owned", nil)
+		res := callOK(t, stranger, bridge, redeem, znn, units(0))
+		if len(res.Receive.DescendantBlocks) != 1 {
+			t.Fatalf("owned redeem made %d descendants, want the mint: %+v", len(res.Receive.DescendantBlocks), res.Receive.DescendantBlocks)
+		}
+		if hop := res.Receive.DescendantBlocks[0]; hop.ToAddress != types.TokenContract || hop.Amount == nil || hop.Amount.Sign() != 0 || !bytes.Equal(hop.Data, mintData) {
+			t.Fatalf("owned redeem mint hop: %+v, want Mint calldata %x", hop, mintData)
+		}
+		minted, err := net.WaitAnswer(res.Receive.DescendantBlocks[0], wait)
+		if err != nil || !minted.OK() {
+			t.Fatalf("token contract receive of the redeem mint: %+v, %v", minted, err)
+		}
+		receiveAll(t, user, 1)
+		wantBig(t, "user BOW after the mint", bal(t, user.Address, bowZts), add(holderBefore, amount))
+		var tokAfter obj
+		get(t, &tokAfter, "embedded.token.getByZts", bowZts)
+		wantBig(t, "BOW supply after the mint", bigOf(t, tokAfter["totalSupply"]), add(supplyBefore, amount))
+	})
+
+	t.Run("FB-14_tss_signed_halt_and_unhalt_window", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.Halt")
+		cover(t, "E3", "contract-method", "bridge.Halt")
+		cover(t, "E4", "contract-method", "bridge.Halt")
+		cover(t, "E4", "contract-method", "bridge.WrapToken")
+		cover(t, "E4", "contract-method", "bridge.Redeem")
+		cover(t, "E12", "contract-method", "bridge.Unhalt")
+		halt := func(sig string) []byte { return pack(definition.HaltMethodName, sig) }
+		digest := haltDigest(t, 1)
+		if prod, err := implementation.GetBasicMethodMessage(definition.HaltMethodName, 1, definition.NoMClass, uint64(net.ChainID)); err != nil || !bytes.Equal(prod, digest) {
+			t.Fatalf("halt digest %x does not match the contract's %x (%v)", digest, prod, err)
+		}
+		callFail(t, stranger, bridge, halt(signTssDigest(t, tss1, digest)), znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callOK(t, stranger, bridge, halt(signTssDigest(t, tss2, digest)), znn, units(0))
+		var info obj
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		if str(info["halted"]) != "true" || str(info["tssNonce"]) != "2" {
+			t.Fatalf("bridge info after the TSS-signed halt: %v", info)
+		}
+		callFail(t, stranger, bridge, halt(signTssDigest(t, tss2, digest)), znn, units(0), watch("embedded.bridge.getBridgeInfo")) // already halted
+
+		evmDest := "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01"
+		wrap := pack(definition.WrapTokenMethodName, class, chain, evmDest)
+		callFail(t, user, bridge, wrap, znn, coins(1)) // halted, refunded
+		receiveAll(t, user, 1)
+		callFail(t, stranger, bridge, pack(definition.RedeemUnwrapMethodName, overdrawnTx, uint32(0)), znn, units(0),
+			watch("embedded.bridge.getUnwrapTokenRequestByHashAndLog", overdrawnTx, 0))
+
+		unhaltRes := callOK(t, admin, bridge, pack(definition.UnhaltMethodName), znn, units(0))
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		unhaltedAt := bigOf(t, info["unhaltedAt"]).Uint64()
+		window := bigOf(t, info["unhaltDurationInMomentums"]).Uint64()
+		if str(info["halted"]) != "false" || window != constants.MinUnhaltDurationInMomentums || unhaltedAt != unhaltRes.Receive.MomentumAcknowledged.Height {
+			t.Fatalf("bridge info after unhalt: %v (unhalt receive acknowledged height %d)", info, unhaltRes.Receive.MomentumAcknowledged.Height)
+		}
+		// CheckBridgeHalted refuses while UnhaltedAt + window >= frontier
+		// height. Publish around that edge and judge each call by the
+		// momentum height it executes on, then receive every refund owed.
+		edge := unhaltedAt + window
+		beforeWraps := bal(t, user.Address, znn)
+		var sent []*nom.AccountBlock
+		for at := edge - 2; at <= edge; at++ {
+			if err := net.WaitHeight(at, 10*time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			blk, err := net.Send(user, &nom.AccountBlock{BlockType: nom.BlockTypeUserSend, ToAddress: bridge, Data: wrap, TokenStandard: znn, Amount: coins(1)}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent = append(sent, blk)
+		}
+		atEdge, afterEdge, opened := false, false, false
+		refunds, locked := 0, 0
+		var seen []string
+		for _, blk := range sent {
+			r, err := net.WaitContract(blk.Hash, wait)
+			if err != nil {
+				t.Fatal(err)
+			}
+			h := r.Receive.MomentumAcknowledged.Height
+			seen = append(seen, fmt.Sprintf("%d:%d", h, r.Status))
+			switch {
+			case opened:
+				locked++
+			case h <= edge && r.Status != StatusFail:
+				t.Fatalf("WrapToken executed at height %d inside the unhalt window from %d succeeded", h, unhaltedAt)
+			case h <= edge:
+				atEdge = atEdge || h == edge
+				refunds++
+			case r.Status != StatusSuccess:
+				t.Fatalf("WrapToken executed at height %d after the unhalt window from %d failed", h, unhaltedAt)
+			default:
+				opened = true
+				afterEdge = h == edge+1
+				locked++
+			}
+		}
+		receiveAll(t, user, refunds)
+		wantBig(t, "user ZNN after the unhalt-window refunds and wraps", bal(t, user.Address, znn),
+			sub(beforeWraps, new(big.Int).Mul(big.NewInt(int64(locked)), coins(1))))
+		if !atEdge || !afterEdge {
+			t.Fatalf("inconclusive, run the group again: no WrapToken executed exactly on height %d and %d (height:status %v)", edge, edge+1, seen)
+		}
+	})
+
+	t.Run("FB-15_emergency_and_guardian_recovery", func(t *testing.T) {
+		cover(t, "E1", "contract-method", "bridge.Emergency")
+		cover(t, "E3", "contract-method", "bridge.Emergency")
+		cover(t, "E1", "contract-method", "bridge.ProposeAdministrator")
+		cover(t, "E2", "contract-method", "bridge.ProposeAdministrator")
+		cover(t, "E3", "contract-method", "bridge.ProposeAdministrator")
+		cover(t, "E4", "contract-method", "bridge.ProposeAdministrator")
+		cover(t, "E4", "contract-method", "bridge.WrapToken")
+		cover(t, "E1", "contract-method", "bridge.ChangeTssECDSAPubKey")
+		cover(t, "E1", "contract-method", "bridge.Unhalt")
+		cover(t, "E2", "error", "vm/constants.ErrForbiddenParam")
+
+		emergency := pack(definition.EmergencyMethodName)
+		callFail(t, stranger, bridge, emergency, znn, units(0), watch("embedded.bridge.getBridgeInfo"))
+		callOK(t, admin, bridge, emergency, znn, units(0))
+		var info obj
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		if str(info["administrator"]) != types.ZeroAddress.String() || str(info["compressedTssECDSAPubKey"]) != "" ||
+			str(info["decompressedTssECDSAPubKey"]) != "" || str(info["halted"]) != "true" {
+			t.Fatalf("bridge info after Emergency: %v", info)
+		}
+		evmDest := "0xAbCdEf0123456789AbCdEf0123456789AbCdEf01"
+		wrap := pack(definition.WrapTokenMethodName, class, chain, evmDest)
+		callFail(t, user, bridge, wrap, znn, coins(1)) // uninitialized bridge
+		receiveAll(t, user, 1)
+
+		propose := func(to types.Address) []byte { return pack(definition.ProposeAdministratorMethodName, to) }
+		callReject(t, constants.ErrForbiddenParam.Error(), guardians[0], bridge, propose(types.ZeroAddress), znn, units(0))
+		callFail(t, stranger, bridge, propose(stranger.Address), znn, units(0), watch("embedded.bridge.getSecurityInfo"))
+		callFail(t, admin, bridge, propose(admin.Address), znn, units(0), watch("embedded.bridge.getSecurityInfo")) // old admin is not a guardian
+
+		newAdmin := newAccount(t, 129, 0, 0, 1500)
+		for i := 0; i < 2; i++ {
+			callOK(t, guardians[i], bridge, propose(newAdmin.Address), znn, units(0))
+			get(t, &info, "embedded.bridge.getBridgeInfo")
+			if str(info["administrator"]) != types.ZeroAddress.String() {
+				t.Fatalf("%d of %d guardian votes elected an administrator without a majority", i+1, len(guardians))
+			}
+		}
+		callOK(t, guardians[2], bridge, propose(newAdmin.Address), znn, units(0))
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		if str(info["administrator"]) != newAdmin.Address.String() {
+			t.Fatalf("administrator after 3 of 5 guardian votes: %v", info)
+		}
+		var sec obj
+		get(t, &sec, "embedded.bridge.getSecurityInfo")
+		if votes, _ := sec["guardiansVotes"].([]interface{}); len(votes) != len(guardians) {
+			t.Fatalf("guardian votes after the election: %v", sec)
+		} else {
+			for _, vote := range votes {
+				if str(vote) != types.ZeroAddress.String() {
+					t.Errorf("guardian vote not reset after the election: %v", votes)
+					break
+				}
+			}
+		}
+		callFail(t, guardians[3], bridge, propose(stranger.Address), znn, units(0), watch("embedded.bridge.getBridgeInfo")) // no longer in emergency
+
+		// The elected administrator lifts the halt and restores the TSS key.
+		callOK(t, newAdmin, bridge, pack(definition.UnhaltMethodName), znn, units(0))
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		if err := net.WaitHeight(bigOf(t, info["unhaltedAt"]).Uint64()+bigOf(t, info["unhaltDurationInMomentums"]).Uint64()+1, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		p3 := compressedTssPub(tss3)
+		restore := pack(definition.ChangeTssECDSAPubKeyMethodName, p3, "", "")
+		opened := callOK(t, newAdmin, bridge, restore, znn, units(0))
+		if err := net.WaitHeight(opened.Receive.MomentumAcknowledged.Height+constants.MinSoftDelay+1, 5*time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		callOK(t, newAdmin, bridge, restore, znn, units(0))
+		get(t, &info, "embedded.bridge.getBridgeInfo")
+		if str(info["administrator"]) != newAdmin.Address.String() || str(info["compressedTssECDSAPubKey"]) != p3 ||
+			str(info["decompressedTssECDSAPubKey"]) != decompressedTssPub(tss3) {
+			t.Fatalf("bridge info after the guardian recovery: %v", info)
+		}
+
+		// Token movements work again under the recovered key.
+		amount := coins(1)
+		fee := new(big.Int).Div(new(big.Int).Mul(amount, big.NewInt(250)), big.NewInt(int64(constants.MaximumFee)))
+		wrapped := callOK(t, user, bridge, wrap, znn, amount)
+		digest := wrapRequestDigest(t, class, chain, contract, wrapped.Send.Hash, evmDest, tokenAddr, sub(amount, fee))
+		sig := signTssDigest(t, tss3, digest)
+		callOK(t, user, bridge, pack(definition.UpdateWrapRequestMethodName, wrapped.Send.Hash, sig), znn, units(0))
+		var req obj
+		get(t, &req, "embedded.bridge.getWrapTokenRequestById", wrapped.Send.Hash)
+		if str(req["signature"]) != sig {
+			t.Fatalf("wrap request after the guardian recovery: %v", req)
+		}
+	})
 }
 
 // pairAsSet says how a token pair differs from the one FB-3 sets, field by
@@ -1545,4 +2281,101 @@ func lastUpdateBefore(t *testing.T, contract types.Address, receipt *api.Account
 func listOfKey(v obj, key string) []interface{} {
 	list, _ := v[key].([]interface{})
 	return list
+}
+
+// bridgeTssKey derives a deterministic secp256k1 key for the simulated
+// orchestrator. It is used only on a throwaway devnet and locks nothing else.
+func bridgeTssKey(t *testing.T, label string) *ecdsa.PrivateKey {
+	t.Helper()
+	seed := sha256.Sum256([]byte("e2e bridge tss " + label))
+	key, err := gethcrypto.ToECDSA(seed[:])
+	if err != nil {
+		t.Fatalf("tss key %s: %v", label, err)
+	}
+	return key
+}
+
+func compressedTssPub(key *ecdsa.PrivateKey) string {
+	return base64.StdEncoding.EncodeToString(gethcrypto.CompressPubkey(&key.PublicKey))
+}
+
+func decompressedTssPub(key *ecdsa.PrivateKey) string {
+	return base64.StdEncoding.EncodeToString(gethcrypto.FromECDSAPub(&key.PublicKey))
+}
+
+// signTssDigest returns the 65-byte recoverable signature (r || s || v with
+// v in {0, 1}) that CheckECDSASignature recovers, base64-encoded.
+func signTssDigest(t *testing.T, key *ecdsa.PrivateKey, digest []byte) string {
+	t.Helper()
+	sig, err := secp256k1.Sign(digest, gethcrypto.FromECDSA(key))
+	if err != nil {
+		t.Fatalf("sign bridge digest: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(sig)
+}
+
+func u256(v uint64) *big.Int { return new(big.Int).SetUint64(v) }
+
+// evmPersonalDigest packs args the way an EVM network does and wraps the
+// Keccak256 in the "\x19Ethereum Signed Message:\n32" personal-sign envelope.
+func evmPersonalDigest(t *testing.T, args eabi.Arguments, values ...interface{}) []byte {
+	t.Helper()
+	packed, err := args.Pack(values...)
+	if err != nil {
+		t.Fatalf("pack EVM bridge message: %v", err)
+	}
+	inner := gethcrypto.Keccak256(packed)
+	return gethcrypto.Keccak256([]byte(fmt.Sprintf("\x19Ethereum Signed Message:\n32%s", inner)))
+}
+
+// noMMessageDigest packs args and hashes them with SHA3-256 (NoM class).
+func noMMessageDigest(t *testing.T, args eabi.Arguments, values ...interface{}) []byte {
+	t.Helper()
+	packed, err := args.Pack(values...)
+	if err != nil {
+		t.Fatalf("pack NoM bridge message: %v", err)
+	}
+	return zcrypto.Hash(packed)
+}
+
+// wrapRequestDigest builds the digest the TSS signs for a wrap request from
+// the request's own fields, independently of the contract's storage.
+func wrapRequestDigest(t *testing.T, class, chain uint32, contract string, id types.Hash, to, token string, netAmount *big.Int) []byte {
+	t.Helper()
+	args := eabi.Arguments{{Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.AddressTy}, {Type: definition.Uint256Ty}, {Type: definition.AddressTy}, {Type: definition.AddressTy}, {Type: definition.Uint256Ty}}
+	vals := []interface{}{u256(uint64(class)), u256(uint64(chain)), ecommon.HexToAddress(contract), new(big.Int).SetBytes(id.Bytes()), ecommon.HexToAddress(to), ecommon.HexToAddress(token), netAmount}
+	if class == definition.EvmClass {
+		return evmPersonalDigest(t, args, vals...)
+	}
+	return noMMessageDigest(t, args, vals...)
+}
+
+// unwrapRequestDigest builds the digest the TSS signs to authorize an unwrap.
+func unwrapRequestDigest(t *testing.T, class, chain uint32, tx types.Hash, logIndex uint32, to types.Address, token string, amount *big.Int) []byte {
+	t.Helper()
+	args := eabi.Arguments{{Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.AddressTy}, {Type: definition.Uint256Ty}}
+	vals := []interface{}{u256(uint64(class)), u256(uint64(chain)), new(big.Int).SetBytes(tx.Bytes()), u256(uint64(logIndex)), new(big.Int).SetBytes(to.Bytes()), ecommon.HexToAddress(token), amount}
+	if class == definition.EvmClass {
+		return evmPersonalDigest(t, args, vals...)
+	}
+	return noMMessageDigest(t, args, vals...)
+}
+
+// changeTssKeyDigest is the SHA3-256 digest both the old and the new key sign
+// for a non-administrator key rotation.
+func changeTssKeyDigest(t *testing.T, nonce uint64, compressedPub string) []byte {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(compressedPub)
+	if err != nil || len(raw) != constants.CompressedECDSAPubKeyLength {
+		t.Fatalf("compressed TSS key %q: %x (%v)", compressedPub, raw, err)
+	}
+	args := eabi.Arguments{{Type: definition.StringTy}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}}
+	return noMMessageDigest(t, args, definition.ChangeTssECDSAPubKeyMethodName, u256(uint64(definition.NoMClass)), u256(uint64(net.ChainID)), u256(nonce), new(big.Int).SetBytes(raw[1:]))
+}
+
+// haltDigest is the NoM-class digest a non-administrator signs to halt.
+func haltDigest(t *testing.T, nonce uint64) []byte {
+	t.Helper()
+	args := eabi.Arguments{{Type: definition.StringTy}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}, {Type: definition.Uint256Ty}}
+	return noMMessageDigest(t, args, definition.HaltMethodName, u256(uint64(definition.NoMClass)), u256(uint64(net.ChainID)), u256(nonce))
 }

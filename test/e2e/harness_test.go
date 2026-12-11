@@ -864,13 +864,43 @@ var pairFields = map[string]string{"tokenStandard": "zts", "tokenAddress": "stri
 // networkFields are the members of a bridge network (NetworkInfo).
 var networkFields = map[string]string{"networkClass": "uint", "chainId": "uint", "name": "string", "contractAddress": "string", "metadata": "string", "tokenPairs": "pairs"}
 
+// wrapRequestFields and unwrapRequestFields are the scalar members of the
+// bridge's WrapTokenRequest and UnwrapTokenRequest RPC answers (each also
+// carries a "token" object or null, which is not a scalar member).
+// redeemableIn is computed from the frontier height, so an unchanged-state
+// probe on an unwrap request is only stable once redeemableIn has reached 0.
+var wrapRequestFields = map[string]string{"networkClass": "uint", "chainId": "uint", "id": "hash", "toAddress": "string", "tokenStandard": "zts",
+	"tokenAddress": "string", "amount": "digits", "fee": "digits", "signature": "string", "creationMomentumHeight": "uint", "confirmationsToFinality": "uint"}
+var unwrapRequestFields = map[string]string{"registrationMomentumHeight": "uint", "networkClass": "uint", "chainId": "uint", "transactionHash": "hash", "logIndex": "uint",
+	"toAddress": "address", "tokenAddress": "string", "tokenStandard": "zts", "amount": "digits", "signature": "string", "redeemed": "uint", "revoked": "uint", "redeemableIn": "uint"}
+
 var stateSpecs = map[string]stateSpec{
 	"embedded.accelerator.getVoteBreakdown": {fields: map[string]string{"id": "hash", "total": "uint", "yes": "uint", "no": "uint"}, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.bridge.getAllNetworks":        {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1, rows: networkFields, rowIDs: []string{"networkClass", "chainId"}},
+	"embedded.bridge.getAllUnwrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: unwrapRequestFields, rowIDs: []string{"transactionHash", "logIndex"}},
+	"embedded.bridge.getAllUnwrapTokenRequestsByToAddress": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 1, pageSize: 2,
+		rows: unwrapRequestFields, rowKeys: map[string]int{"toAddress": 0}, rowIDs: []string{"transactionHash", "logIndex"}},
+	"embedded.bridge.getAllUnsignedWrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequestsByToAddress": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 1, pageSize: 2,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequestsByToAddressNetworkClassAndChainId": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 3, pageSize: 4,
+		rows: wrapRequestFields, rowKeys: map[string]int{"networkClass": 1, "chainId": 2}, rowID: "id"},
 	"embedded.bridge.getBridgeInfo": {fields: map[string]string{"administrator": "address", "compressedTssECDSAPubKey": "string", "decompressedTssECDSAPubKey": "string",
 		"allowKeyGen": "bool", "halted": "bool", "unhaltedAt": "uint", "unhaltDurationInMomentums": "uint", "tssNonce": "uint", "metadata": "string"}, pageIndex: -1},
+	"embedded.bridge.getFeeTokenPair":     {fields: map[string]string{"tokenStandard": "zts", "accumulatedFee": "digits"}, keys: map[string]int{"tokenStandard": 0}, pageIndex: -1},
 	"embedded.bridge.getNetworkInfo":      {fields: networkFields, keys: map[string]int{"networkClass": 0, "chainId": 1}, pageIndex: -1},
 	"embedded.bridge.getOrchestratorInfo": {fields: map[string]string{"windowSize": "uint", "keyGenThreshold": "uint", "confirmationsToFinality": "uint", "estimatedMomentumTime": "uint", "allowKeyGenHeight": "uint"}, pageIndex: -1},
+	"embedded.bridge.getSecurityInfo":     {fields: map[string]string{"guardians": "addresses", "guardiansVotes": "addresses", "administratorDelay": "uint", "softDelay": "uint"}, pageIndex: -1},
+	// TimeChallengeInfo has no json tags in definition/common.go, so its wire keys are capitalised.
+	"embedded.bridge.getTimeChallengesInfo": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: -1,
+		rows: map[string]string{"MethodName": "string", "ParamsHash": "hash", "ChallengeStartHeight": "uint"}, rowID: "MethodName"},
+	"embedded.bridge.getUnwrapTokenRequestByHashAndLog": {fields: unwrapRequestFields,
+		keys: map[string]int{"transactionHash": 0, "logIndex": 1}, pageIndex: -1},
+	"embedded.bridge.getWrapTokenRequestById": {fields: wrapRequestFields, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.htlc.getById": {fields: map[string]string{"id": "hash", "timeLocked": "address", "hashLocked": "address", "tokenStandard": "zts", "amount": "amount",
 		"expirationTime": "uint", "hashType": "uint", "keyMaxSize": "uint", "hashLock": "string"}, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.pillar.getDelegatedPillar": {fields: map[string]string{"name": "string", "status": "uint", "weight": "amount"}, pageIndex: -1},
@@ -922,6 +952,17 @@ func kindOK(kind string, raw json.RawMessage) bool {
 	case "list":
 		var l []json.RawMessage
 		return json.Unmarshal(raw, &l) == nil && strings.HasPrefix(strings.TrimSpace(string(raw)), "[")
+	case "addresses":
+		var l []json.RawMessage
+		if json.Unmarshal(raw, &l) != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+			return false
+		}
+		for _, e := range l {
+			if !kindOK("address", e) {
+				return false
+			}
+		}
+		return true
 	case "hash":
 		_, err := types.HexToHash(str)
 		return asString && err == nil
