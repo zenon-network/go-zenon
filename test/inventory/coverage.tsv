@@ -5,26 +5,26 @@ contract-method	accelerator.AddPhase	E1:FAZ-2 E3:FAZ-2 E4:AZ-6 E7:LAD-2
 contract-method	accelerator.UpdatePhase	E1:FAZ-2 E7:LAD-2
 contract-method	accelerator.VoteByName	E1:AZ-4 E1:FPI-7 E2:AZ-5 E3:AZ-5 E4:AZ-5 E7:LAD-2
 contract-method	accelerator.VoteByProdAddress	E3:AZ-5 E7:LAD-2
-contract-method	bridge.WrapToken	E7:LAD-2
-contract-method	bridge.UpdateWrapRequest	E7:LAD-2
+contract-method	bridge.WrapToken	E1:FB-10 E1:FB-11 E2:FB-10 E4:FB-14 E4:FB-15 E5:FB-10 E5:FB-11 E7:LAD-2
+contract-method	bridge.UpdateWrapRequest	E1:FB-10 E3:FB-10 E6:FB-10 E7:LAD-2
 contract-method	bridge.SetNetwork	E1:FB-2 E2:FB-2 E3:FB-2 E6:FB-2 E7:LAD-2
 contract-method	bridge.RemoveNetwork	E1:FB-6 E3:FB-6 E7:LAD-2
 contract-method	bridge.SetTokenPair	E1:FB-3 E2:FB-3 E3:FB-3 E7:LAD-2 E12:FB-3
 contract-method	bridge.SetNetworkMetadata	E1:FB-4 E3:FB-4 E7:LAD-2
 contract-method	bridge.RemoveTokenPair	E1:FB-6 E3:FB-6 E7:LAD-2
-contract-method	bridge.Halt	E1:FB-7 E3:FB-7 E4:FB-7 E7:LAD-2
-contract-method	bridge.Unhalt	E1:FB-7 E3:FB-7 E4:FB-7 E7:LAD-2
-contract-method	bridge.Emergency	E7:LAD-2
-contract-method	bridge.ChangeTssECDSAPubKey	E7:LAD-2
+contract-method	bridge.Halt	E1:FB-14 E1:FB-7 E3:FB-14 E3:FB-7 E4:FB-14 E4:FB-7 E7:LAD-2
+contract-method	bridge.Unhalt	E1:FB-15 E1:FB-7 E3:FB-7 E4:FB-7 E7:LAD-2 E12:FB-14
+contract-method	bridge.Emergency	E1:FB-15 E3:FB-15 E7:LAD-2
+contract-method	bridge.ChangeTssECDSAPubKey	E1:FB-15 E1:FB-9 E2:FB-9 E3:FB-9 E4:FB-9 E6:FB-9 E7:LAD-2
 contract-method	bridge.ChangeAdministrator	E7:LAD-2
-contract-method	bridge.ProposeAdministrator	E7:LAD-2
-contract-method	bridge.SetAllowKeyGen	E7:LAD-2
+contract-method	bridge.ProposeAdministrator	E1:FB-15 E2:FB-15 E3:FB-15 E4:FB-15 E4:FB-8 E7:LAD-2
+contract-method	bridge.SetAllowKeyGen	E1:FB-9 E3:FB-9 E7:LAD-2
 contract-method	bridge.SetRedeemDelay	
 contract-method	bridge.SetBridgeMetadata	E1:FB-4 E3:FB-4 E7:LAD-2
-contract-method	bridge.UnwrapToken	E7:LAD-2
-contract-method	bridge.RevokeUnwrapRequest	E7:LAD-2
-contract-method	bridge.Redeem	E7:LAD-2
-contract-method	bridge.NominateGuardians	E7:LAD-2
+contract-method	bridge.UnwrapToken	E1:FB-12 E1:FB-13 E3:FB-12 E4:FB-12 E6:FB-12 E7:LAD-2
+contract-method	bridge.RevokeUnwrapRequest	E1:FB-12 E3:FB-12 E4:FB-12 E7:LAD-2
+contract-method	bridge.Redeem	E1:FB-12 E1:FB-13 E4:FB-12 E4:FB-14 E5:FB-12 E7:LAD-2 E12:FB-12
+contract-method	bridge.NominateGuardians	E1:FB-8 E2:FB-8 E3:FB-8 E6:FB-8 E7:LAD-2 E12:FB-8
 contract-method	bridge.SetOrchestratorInfo	E1:FB-5 E2:FB-5 E3:FB-5 E7:LAD-2
 contract-method	htlc.Create	E1:HT-1 E1:HT-10 E2:HT-2 E5:HT-2 E7:LAD-2 E12:HT-3
 contract-method	htlc.Reclaim	E1:HT-11 E3:HT-7 E7:LAD-2 E12:HT-11 E12:HT-6
@@ -87,21 +87,21 @@ rpc-method	AcceleratorApi.GetProjectById	E1:AZ-2 E1:FAZ-1 E1:FAZ-2 E1:FPI-7 E1:F
 rpc-method	AcceleratorApi.GetPhaseById	E1:FAZ-2
 rpc-method	AcceleratorApi.GetVoteBreakdown	E1:AZ-4 E1:AZ-5 E1:FAZ-2 E1:FPI-7 E1:FPI-8
 rpc-method	AcceleratorApi.GetPillarVotes	E1:AZ-4
-rpc-method	BridgeApi.GetBridgeInfo	E1:FB-1 E1:FB-4 E1:FB-7 E1:SMOKE
-rpc-method	BridgeApi.GetSecurityInfo	E1:FB-3
-rpc-method	BridgeApi.GetOrchestratorInfo	E1:FB-5
-rpc-method	BridgeApi.GetTimeChallengesInfo	E1:FB-3
+rpc-method	BridgeApi.GetBridgeInfo	E1:FB-1 E1:FB-14 E1:FB-15 E1:FB-4 E1:FB-7 E1:FB-9 E1:SMOKE
+rpc-method	BridgeApi.GetSecurityInfo	E1:FB-10 E1:FB-11 E1:FB-15 E1:FB-3 E1:FB-8 E1:FB-9
+rpc-method	BridgeApi.GetOrchestratorInfo	E1:FB-5 E1:FB-9
+rpc-method	BridgeApi.GetTimeChallengesInfo	E1:FB-3 E1:FB-8
 rpc-method	BridgeApi.GetNetworkInfo	E1:FB-2 E1:FB-3 E1:FB-4 E1:FB-6
 rpc-method	BridgeApi.GetAllNetworks	E1:FB-2 E1:FB-6 E1:LAD-3
-rpc-method	BridgeApi.GetWrapTokenRequestById	
-rpc-method	BridgeApi.GetAllWrapTokenRequests	E1:LAD-3
-rpc-method	BridgeApi.GetAllWrapTokenRequestsByToAddress	
-rpc-method	BridgeApi.GetAllWrapTokenRequestsByToAddressNetworkClassAndChainId	
-rpc-method	BridgeApi.GetAllUnsignedWrapTokenRequests	
-rpc-method	BridgeApi.GetUnwrapTokenRequestByHashAndLog	
-rpc-method	BridgeApi.GetAllUnwrapTokenRequests	E1:LAD-3
-rpc-method	BridgeApi.GetAllUnwrapTokenRequestsByToAddress	
-rpc-method	BridgeApi.GetFeeTokenPair	
+rpc-method	BridgeApi.GetWrapTokenRequestById	E1:FB-10 E1:FB-15
+rpc-method	BridgeApi.GetAllWrapTokenRequests	E1:FB-10 E1:LAD-3
+rpc-method	BridgeApi.GetAllWrapTokenRequestsByToAddress	E1:FB-10
+rpc-method	BridgeApi.GetAllWrapTokenRequestsByToAddressNetworkClassAndChainId	E1:FB-10
+rpc-method	BridgeApi.GetAllUnsignedWrapTokenRequests	E1:FB-10
+rpc-method	BridgeApi.GetUnwrapTokenRequestByHashAndLog	E1:FB-12
+rpc-method	BridgeApi.GetAllUnwrapTokenRequests	E1:FB-12 E1:LAD-3
+rpc-method	BridgeApi.GetAllUnwrapTokenRequestsByToAddress	E1:FB-12
+rpc-method	BridgeApi.GetFeeTokenPair	E1:FB-10
 rpc-method	HtlcApi.GetById	E1:HT-1 E1:HT-4
 rpc-method	HtlcApi.GetProxyUnlockStatus	E1:HT-5
 rpc-method	LiquidityApi.GetLiquidityInfo	E1:SMOKE
@@ -140,8 +140,8 @@ rpc-method	SwapApi.GetAssetsByKeyIdHash
 rpc-method	SwapApi.GetAssets	E1:SW-1
 rpc-method	SwapApi.GetLegacyPillars	E1:SMOKE
 rpc-method	TokenAPI.GetAll	E1:SMOKE E1:TK-1
-rpc-method	TokenAPI.GetByOwner	E1:TK-1
-rpc-method	TokenAPI.GetByZts	E1:TK-1 E1:TK-10 E1:TK-3 E1:TK-4 E1:TK-5 E1:TK-7 E1:TK-8 E1:TK-9
+rpc-method	TokenAPI.GetByOwner	E1:FB-11 E1:TK-1
+rpc-method	TokenAPI.GetByZts	E1:FB-11 E1:FB-13 E1:TK-1 E1:TK-10 E1:TK-3 E1:TK-4 E1:TK-5 E1:TK-7 E1:TK-8 E1:TK-9
 rpc-method	LedgerApi.String	
 rpc-method	LedgerApi.PublishRawTransaction	E1:B-1
 rpc-method	LedgerApi.GetUnconfirmedBlocksByAddress	E1:B-9
@@ -383,8 +383,8 @@ error	vm/constants.ErrUnpackError	E6:PL-8
 error	vm/constants.ErrInsufficientBalance	E5:B-5g
 error	vm/constants.ErrPermissionDenied	E3:PL-7
 error	vm/constants.ErrInvalidArguments	
-error	vm/constants.ErrInvalidB64Decode	E6:SW-1
-error	vm/constants.ErrForbiddenParam	
+error	vm/constants.ErrInvalidB64Decode	E6:FB-9 E6:SW-1
+error	vm/constants.ErrForbiddenParam	E2:FB-15 E2:FB-8
 error	vm/constants.ErrNotEnoughSlots	
 error	vm/constants.ReclaimNotDue	
 error	vm/constants.ErrInvalidExpirationTime	
@@ -438,16 +438,16 @@ error	vm/constants.ErrInvalidToken
 error	vm/constants.ErrTokenNotFound	
 error	vm/constants.ErrInvalidEDDSASignature	
 error	vm/constants.ErrInvalidEDDSAPubKey	
-error	vm/constants.ErrInvalidECDSASignature	
+error	vm/constants.ErrInvalidECDSASignature	E6:FB-10 E6:FB-12
 error	vm/constants.ErrInvalidDecompressedECDSAPubKeyLength	
-error	vm/constants.ErrInvalidCompressedECDSAPubKeyLength	
-error	vm/constants.ErrInvalidCompressedECDSAPubKey	
+error	vm/constants.ErrInvalidCompressedECDSAPubKeyLength	E2:FB-9
+error	vm/constants.ErrInvalidCompressedECDSAPubKey	E6:FB-9
 error	vm/constants.ErrNotAllowedToChangeTss	
 error	vm/constants.ErrInvalidJsonContent	
 error	vm/constants.ErrInvalidMinAmount	
 error	vm/constants.ErrTimeChallengeNotDue	
 error	vm/constants.ErrNotEmergency	
-error	vm/constants.ErrInvalidGuardians	
+error	vm/constants.ErrInvalidGuardians	E2:FB-8
 error	vm/constants.ErrSecurityNotInitialized	
 error	vm/constants.ErrBridgeNotHalted	
 error	vm/constants.ErrInvalidPercentages	

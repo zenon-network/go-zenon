@@ -838,8 +838,8 @@ func stateShaped(raw json.RawMessage) bool {
 
 // stateSpec says what a getter that a probe may watch answers: each member
 // with its kind; members that must equal an argument of the call (member ->
-// argument index); and, for a page, the arguments that give its index and
-// size. A getter with no members answers an amount. A getter that is not
+// argument index); and, for a paginated list, the arguments that give its
+// index and size. A getter with no members answers an amount. A getter that is not
 // listed cannot be watched: an answer is only evidence of unchanged state if
 // it is recognisably the getter's own answer about what was asked, not {}, a
 // stray number, or another object's state.
@@ -848,13 +848,13 @@ type stateSpec struct {
 	keys      map[string]int
 	pageIndex int // argument index of the page index, or -1
 	pageSize  int
-	// rows: for a page, each entry's members and kinds; rowKeys: entry
-	// members that must equal an argument (the account asked about); rowID:
-	// the member that must be unique within the page.
+	// rows: each list entry's members and kinds; rowKeys: entry members that
+	// must equal an argument (the account asked about); rowID: the member that
+	// must be unique within the response.
 	rows    map[string]string
 	rowKeys map[string]int
 	rowID   string
-	rowIDs  []string // members that together must be unique within the page
+	rowIDs  []string // members that together must be unique within the response
 }
 
 // pairFields are the members of a bridge token pair (TokenPairMarshall).
@@ -864,13 +864,43 @@ var pairFields = map[string]string{"tokenStandard": "zts", "tokenAddress": "stri
 // networkFields are the members of a bridge network (NetworkInfo).
 var networkFields = map[string]string{"networkClass": "uint", "chainId": "uint", "name": "string", "contractAddress": "string", "metadata": "string", "tokenPairs": "pairs"}
 
+// wrapRequestFields and unwrapRequestFields are the scalar members of the
+// bridge's WrapTokenRequest and UnwrapTokenRequest RPC answers (each also
+// carries a "token" object or null, which is not a scalar member).
+// redeemableIn is computed from the frontier height, so an unchanged-state
+// probe on an unwrap request is only stable once redeemableIn has reached 0.
+var wrapRequestFields = map[string]string{"networkClass": "uint", "chainId": "uint", "id": "hash", "toAddress": "string", "tokenStandard": "zts",
+	"tokenAddress": "string", "amount": "digits", "fee": "digits", "signature": "string", "creationMomentumHeight": "uint", "confirmationsToFinality": "uint"}
+var unwrapRequestFields = map[string]string{"registrationMomentumHeight": "uint", "networkClass": "uint", "chainId": "uint", "transactionHash": "hash", "logIndex": "uint",
+	"toAddress": "address", "tokenAddress": "string", "tokenStandard": "zts", "amount": "digits", "signature": "string", "redeemed": "uint", "revoked": "uint", "redeemableIn": "uint"}
+
 var stateSpecs = map[string]stateSpec{
 	"embedded.accelerator.getVoteBreakdown": {fields: map[string]string{"id": "hash", "total": "uint", "yes": "uint", "no": "uint"}, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.bridge.getAllNetworks":        {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1, rows: networkFields, rowIDs: []string{"networkClass", "chainId"}},
+	"embedded.bridge.getAllUnwrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: unwrapRequestFields, rowIDs: []string{"transactionHash", "logIndex"}},
+	"embedded.bridge.getAllUnwrapTokenRequestsByToAddress": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 1, pageSize: 2,
+		rows: unwrapRequestFields, rowKeys: map[string]int{"toAddress": 0}, rowIDs: []string{"transactionHash", "logIndex"}},
+	"embedded.bridge.getAllUnsignedWrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequests": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 0, pageSize: 1,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequestsByToAddress": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 1, pageSize: 2,
+		rows: wrapRequestFields, rowID: "id"},
+	"embedded.bridge.getAllWrapTokenRequestsByToAddressNetworkClassAndChainId": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: 3, pageSize: 4,
+		rows: wrapRequestFields, rowKeys: map[string]int{"networkClass": 1, "chainId": 2}, rowID: "id"},
 	"embedded.bridge.getBridgeInfo": {fields: map[string]string{"administrator": "address", "compressedTssECDSAPubKey": "string", "decompressedTssECDSAPubKey": "string",
 		"allowKeyGen": "bool", "halted": "bool", "unhaltedAt": "uint", "unhaltDurationInMomentums": "uint", "tssNonce": "uint", "metadata": "string"}, pageIndex: -1},
+	"embedded.bridge.getFeeTokenPair":     {fields: map[string]string{"tokenStandard": "zts", "accumulatedFee": "digits"}, keys: map[string]int{"tokenStandard": 0}, pageIndex: -1},
 	"embedded.bridge.getNetworkInfo":      {fields: networkFields, keys: map[string]int{"networkClass": 0, "chainId": 1}, pageIndex: -1},
 	"embedded.bridge.getOrchestratorInfo": {fields: map[string]string{"windowSize": "uint", "keyGenThreshold": "uint", "confirmationsToFinality": "uint", "estimatedMomentumTime": "uint", "allowKeyGenHeight": "uint"}, pageIndex: -1},
+	"embedded.bridge.getSecurityInfo":     {fields: map[string]string{"guardians": "addresses", "guardiansVotes": "addresses", "administratorDelay": "uint", "softDelay": "uint"}, pageIndex: -1},
+	// TimeChallengeInfo has no json tags in definition/common.go, so its wire keys are capitalised.
+	"embedded.bridge.getTimeChallengesInfo": {fields: map[string]string{"count": "uint", "list": "list"}, pageIndex: -1,
+		rows: map[string]string{"MethodName": "string", "ParamsHash": "hash", "ChallengeStartHeight": "uint"}, rowID: "MethodName"},
+	"embedded.bridge.getUnwrapTokenRequestByHashAndLog": {fields: unwrapRequestFields,
+		keys: map[string]int{"transactionHash": 0, "logIndex": 1}, pageIndex: -1},
+	"embedded.bridge.getWrapTokenRequestById": {fields: wrapRequestFields, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.htlc.getById": {fields: map[string]string{"id": "hash", "timeLocked": "address", "hashLocked": "address", "tokenStandard": "zts", "amount": "amount",
 		"expirationTime": "uint", "hashType": "uint", "keyMaxSize": "uint", "hashLock": "string"}, keys: map[string]int{"id": 0}, pageIndex: -1},
 	"embedded.pillar.getDelegatedPillar": {fields: map[string]string{"name": "string", "status": "uint", "weight": "amount"}, pageIndex: -1},
@@ -922,6 +952,17 @@ func kindOK(kind string, raw json.RawMessage) bool {
 	case "list":
 		var l []json.RawMessage
 		return json.Unmarshal(raw, &l) == nil && strings.HasPrefix(strings.TrimSpace(string(raw)), "[")
+	case "addresses":
+		var l []json.RawMessage
+		if json.Unmarshal(raw, &l) != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+			return false
+		}
+		for _, e := range l {
+			if !kindOK("address", e) {
+				return false
+			}
+		}
+		return true
 	case "hash":
 		_, err := types.HexToHash(str)
 		return asString && err == nil
@@ -984,18 +1025,18 @@ func stateOf(p probe, raw json.RawMessage) string {
 			return fmt.Sprintf("asked about %s %v, the answer is about %v", f, asked, got)
 		}
 	}
+	var list []json.RawMessage
+	json.Unmarshal(m["list"], &list)
 	if spec.pageIndex >= 0 {
 		if spec.pageSize >= len(p.args) {
 			return "the probe has no page index and size"
 		}
 		var index, size, count int
-		var list []json.RawMessage
 		fmt.Sscan(fmt.Sprint(p.args[spec.pageIndex]), &index)
 		fmt.Sscan(fmt.Sprint(p.args[spec.pageSize]), &size)
 		if err := json.Unmarshal(m["count"], &count); err != nil || count < 0 {
 			return fmt.Sprintf("count %s is not a count", m["count"])
 		}
-		json.Unmarshal(m["list"], &list)
 		want := count - index*size
 		if want > size {
 			want = size
@@ -1006,44 +1047,66 @@ func stateOf(p probe, raw json.RawMessage) string {
 		if len(list) != want {
 			return fmt.Sprintf("page %d of size %d with count %d must hold %d entries, it holds %d", index, size, count, want, len(list))
 		}
-		ids := map[string]bool{}
-		for _, e := range list {
-			if spec.rows == nil {
-				return "this getter's page entries have no entry in stateSpecs"
+	}
+	ids := map[string]bool{}
+	for _, e := range list {
+		if spec.rows == nil {
+			return "this getter's list entries have no entry in stateSpecs"
+		}
+		if why := membersOf(e, spec.rows); why != "" {
+			return "list entry: " + why
+		}
+		var o map[string]json.RawMessage
+		json.Unmarshal(e, &o)
+		for f, arg := range spec.rowKeys {
+			want, _ := json.Marshal(p.args[arg])
+			var got, asked interface{}
+			json.Unmarshal(o[f], &got)
+			json.Unmarshal(want, &asked)
+			if fmt.Sprint(got) != fmt.Sprint(asked) {
+				return fmt.Sprintf("a list entry has %s %v, the probe asked about %v", f, got, asked)
 			}
-			if why := membersOf(e, spec.rows); why != "" {
-				return "page entry: " + why
+		}
+		if len(spec.rowIDs) != 0 {
+			key := ""
+			for _, f := range spec.rowIDs {
+				key += string(o[f]) + "/"
 			}
-			var o map[string]json.RawMessage
-			json.Unmarshal(e, &o)
-			for f, arg := range spec.rowKeys {
-				want, _ := json.Marshal(p.args[arg])
-				var got, asked interface{}
-				json.Unmarshal(o[f], &got)
-				json.Unmarshal(want, &asked)
-				if fmt.Sprint(got) != fmt.Sprint(asked) {
-					return fmt.Sprintf("a page entry has %s %v, the probe asked about %v", f, got, asked)
-				}
+			if ids[key] {
+				return fmt.Sprintf("list entries share %v %s", spec.rowIDs, key)
 			}
-			if len(spec.rowIDs) != 0 {
-				key := ""
-				for _, f := range spec.rowIDs {
-					key += string(o[f]) + "/"
-				}
-				if ids[key] {
-					return fmt.Sprintf("page entries share %v %s", spec.rowIDs, key)
-				}
-				ids[key] = true
+			ids[key] = true
+		}
+		if spec.rowID != "" {
+			if ids[string(o[spec.rowID])] {
+				return fmt.Sprintf("list entries share %s %s", spec.rowID, o[spec.rowID])
 			}
-			if spec.rowID != "" {
-				if ids[string(o[spec.rowID])] {
-					return fmt.Sprintf("page entries share %s %s", spec.rowID, o[spec.rowID])
-				}
-				ids[string(o[spec.rowID])] = true
-			}
+			ids[string(o[spec.rowID])] = true
 		}
 	}
 	return ""
+}
+
+func TestStateOfTimeChallengeList(t *testing.T) {
+	p := watch("embedded.bridge.getTimeChallengesInfo")
+	row := func(method string) string {
+		return fmt.Sprintf(`{"MethodName":%q,"ParamsHash":%q,"ChallengeStartHeight":1}`, method, types.ZeroHash.String())
+	}
+	tests := []struct {
+		name, raw, want string
+	}{
+		{name: "valid rows", raw: fmt.Sprintf(`{"count":2,"list":[%s,%s]}`, row("One"), row("Two"))},
+		{name: "missing row field", raw: `{"count":1,"list":[{"MethodName":"One","ChallengeStartHeight":1}]}`, want: `member "ParamsHash"`},
+		{name: "duplicate method names", raw: fmt.Sprintf(`{"count":2,"list":[%s,%s]}`, row("One"), row("One")), want: "list entries share MethodName"},
+	}
+	for _, tc := range tests {
+		why := stateOf(p, json.RawMessage(tc.raw))
+		if tc.want == "" && why != "" {
+			t.Errorf("%s: valid answer rejected: %s", tc.name, why)
+		} else if tc.want != "" && !strings.Contains(why, tc.want) {
+			t.Errorf("%s: stateOf returned %q, want it to contain %q", tc.name, why, tc.want)
+		}
+	}
 }
 
 // callFail sends a call that the contract must refuse while executing, and
