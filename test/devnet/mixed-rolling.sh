@@ -74,11 +74,12 @@ for svc in $NODES; do
   RESTART_NODE="$svc"
   RESTART_START="$(date +%s)"
   old_id="$(docker inspect -f '{{.Id}}' "$c")"
-  old_restarts="$(docker inspect -f '{{.RestartCount}}' "$c")"
   last_before="$(current_height "$c")"
   # Archive and prove the complete old container generation before recreation.
   # On any failure the old stopped container, volume and pin stay in place.
   docker stop "$c" >/dev/null
+  old_restarts="$(docker inspect -f '{{.RestartCount}}' "$c")"
+  [ "$old_restarts" = 0 ] || { echo "mixed-rolling: $c restarted unexpectedly before replacement; preserving it" >&2; exit 1; }
   docker logs "$c" > "$OUT/step$i-$svc.previous.stdout" 2>&1
   docker cp "$c:/root/.znn/log" "$OUT/step$i-$svc.previous-logdir" >/dev/null
   python3 - "$OUT/step$i-$svc.previous-logdir" "$OUT/step$i-$svc.previous.stdout" \
@@ -130,10 +131,10 @@ with open(stdout_path, "rb") as f:
             starts.append(datetime.datetime.strptime(m.group(1) + log_zone, "%Y-%m-%d %H:%M:%S%z"))
 if not starts or raw[0] != pins["start"]:
     sys.exit("the archived output does not begin with the pinned first start")
-if not restarts.isdigit() or len(starts) < int(restarts) + 1:
-    sys.exit("the archived output omits a Docker-recorded restart")
-if len(logstarts) != len(starts):
-    sys.exit("old log/output start counts differ: %d != %d" % (len(logstarts), len(starts)))
+if restarts != "0":
+    sys.exit("the retired generation had an unexpected restart")
+if len(starts) != 1 or len(logstarts) != 1:
+    sys.exit("a normal retired generation must have exactly one reconciled start")
 for index, (printed, logged) in enumerate(zip(starts, logstarts), 1):
     if abs((printed - logged).total_seconds()) > 5:
         sys.exit("old output/log start %d differs by more than five seconds" % index)

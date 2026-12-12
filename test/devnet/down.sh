@@ -27,6 +27,10 @@ for n in $NODES syncnode; do
   c="znnd-devnet-$n"
   if owner=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c" 2>&1); then
     [ -n "$owner" ] || { echo "down.sh: $c has no Compose project label; nothing was removed" >&2; exit 1; }
+    if [ "$owner" = "znnd-devnet-l5" ]; then
+      case " $NODES " in *" pillar10 "*) ;; *) echo "down.sh: $c is L5; use test/devnet/mixed-down.sh so its overlay and twelve-node inventory are present" >&2; exit 1 ;; esac
+      case " ${DEVNET_COMPOSE_EXTRA:-} " in *" test/devnet/compose.mixed.yml "*) ;; *) echo "down.sh: $c is L5 but the mixed overlay is missing; use mixed-down.sh" >&2; exit 1 ;; esac
+    fi
     if [ -n "$PROJECT" ] && [ "$PROJECT" != "$owner" ]; then
       echo "down.sh: $c belongs to project '$owner', expected '$PROJECT'; nothing was stopped or removed" >&2; exit 1
     fi

@@ -10,6 +10,7 @@ import json
 import math
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
 import time
@@ -154,6 +155,12 @@ class ProductionChecks(unittest.TestCase):
         rollback[40]["height"] = 10
         self.assert_window_error(rollback, "exactly contiguous")
 
+    def test_non_object_history_page_is_an_error_not_an_exception(self):
+        with mock.patch.object(mixed, "result", return_value=[1]):
+            rows, errors = mixed.momentum_history(1, 1)
+        self.assertEqual([], rows)
+        self.assertTrue(any("not an object" in e for e in errors))
+
     def test_duplicate_hash_fails(self):
         self.rows[40]["hash"] = self.rows[20]["hash"]
         self.assert_window_error(self.rows, "duplicate momentum hash")
@@ -289,16 +296,24 @@ class CommonWaitChecks(unittest.TestCase):
         args = argparse.Namespace(height=60, deadline=0, exec=False)
         with mock.patch.object(mixed, "frontier",
                                side_effect=lambda node, exec_mode: {"currentHeight": heights[node]}), \
-                mock.patch.object(mixed.time, "time", side_effect=[1000, 1001]), \
+                mock.patch.object(mixed.time, "monotonic", side_effect=[1000, 1000, 1001]), \
                 mock.patch.object(mixed.time, "sleep"), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(1, mixed.cmd_wait(args))
         heights["observer"] = 60
+        args.deadline = 10
         with mock.patch.object(mixed, "frontier",
                                side_effect=lambda node, exec_mode: {"currentHeight": heights[node]}), \
-                mock.patch.object(mixed.time, "time", return_value=1000), \
+                mock.patch.object(mixed.time, "monotonic", side_effect=[1000, 1000, 1000]), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(0, mixed.cmd_wait(args))
+
+    def test_wait_rejects_a_successful_poll_that_finishes_too_late(self):
+        args = argparse.Namespace(height=60, deadline=1, exec=False)
+        with mock.patch.object(mixed, "frontier", return_value={"currentHeight": 60}), \
+                mock.patch.object(mixed.time, "monotonic", side_effect=[1000, 1000, 1002]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, mixed.cmd_wait(args))
 
 
 class NormalizationChecks(unittest.TestCase):
@@ -594,6 +609,28 @@ class SnapshotChecks(unittest.TestCase):
                          {k: snap["producerWindow"][k] for k in ("from", "to", "count")})
         self.assertEqual({"from": 100, "to": 161, "count": 62}, snap["cadenceWindow"])
 
+    def test_previous_hash_linkage_covers_the_cadence_prefix(self):
+        heights = {n: 161 for n in mixed.NODES}
+        rows = momentum_rows(self.expected, first=100, count=62)
+        rows[1]["previousHash"] = "wrong-parent-at-101"
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=100)
+        self.assertFalse(snap["ok"])
+        self.assertFalse(snap["oneChain"])
+        self.assertTrue(any("broken previousHash" in e and "101" in e
+                            for e in snap["errors"]))
+
+    def test_huge_timestamp_gap_is_fatal_without_allocating_all_slots(self):
+        rows = [{"height": 3, "timestamp": 1000},
+                {"height": 4, "timestamp": 1000001000}]
+        for restart in (None, ("pillar3", 0, 2000000000)):
+            with self.subTest(restart=restart):
+                started = time.monotonic()
+                _, _, allowed, fatal, errors = mixed.cadence_gaps(rows, restart_window=restart)
+                self.assertLess(time.monotonic() - started, 1)
+                self.assertEqual([], allowed)
+                self.assertEqual([(3, 1000000000)], fatal)
+                self.assertEqual([], errors)
+
     def test_cadence_history_respects_the_rpc_page_limit(self):
         heights = {n: 1025 for n in mixed.NODES}
         rows = momentum_rows(self.expected, count=1025)
@@ -737,6 +774,20 @@ class DiffChecks(unittest.TestCase):
         self.assertIn("embedded.plasma.getVariables",
                       [d["method"] for d in report["unintendedDiffs"]])
 
+    def test_plasma_comparison_excludes_only_pending_current_plasma(self):
+        dev = {"currentPlasma": 100, "maxPlasma": 1000, "qsrAmount": "7"}
+        old = {"currentPlasma": 90, "maxPlasma": 1000, "qsrAmount": "7"}
+        self.overrides[("rpc", "embedded.plasma.get")] = dev
+        self.overrides[("observer", "embedded.plasma.get")] = old
+        code, report = self.run_diff()
+        self.assertEqual(0, code, report)
+        self.assertEqual("currentPlasma", report["excludedFields"][0]["field"])
+        old["maxPlasma"] = 1001
+        code, report = self.run_diff()
+        self.assertEqual(1, code)
+        self.assertIn("embedded.plasma.get",
+                      [d["method"] for d in report["unintendedDiffs"]])
+
     def test_transport_error_text_containing_32601_is_not_a_method_gap(self):
         self.overrides[("rpc", "embedded.plasma.getVariables")] = {"basePlasma": 21000}
         self.overrides[("observer", "embedded.plasma.getVariables")] = RuntimeError(
@@ -816,10 +867,11 @@ class SoakChecks(unittest.TestCase):
                     n: f"hash-{snap['commonHeight']}" for n in mixed.NODES})
             return snap
 
-        checkpoint_patch = (mock.patch.object(mixed, "checkpoint_errors",
+        checkpoint_patch = (mock.patch.object(mixed, "checkpoint_errors", create=True,
                                               side_effect=checkpoint_results)
                             if checkpoint_results is not None else
-                            mock.patch.object(mixed, "checkpoint_errors", return_value=[]))
+                            mock.patch.object(mixed, "checkpoint_errors", create=True,
+                                              return_value=[]))
         with mock.patch.object(mixed.time, "time", side_effect=clock.time), \
                 mock.patch.object(mixed.time, "sleep", side_effect=clock.sleep), \
                 mock.patch.object(mixed, "snapshot", side_effect=fake_snapshot), \
@@ -857,8 +909,9 @@ class SoakChecks(unittest.TestCase):
             self.assertEqual(0, code)
             with open(out) as f:
                 rounds = [json.loads(line) for line in f]
-            self.assertEqual(2, len(rounds))
+            self.assertEqual(3, len(rounds))
             self.assertTrue(all("driver" not in r for r in rounds))
+            self.assertTrue(rounds[-1]["final"])
 
     def test_complete_combined_driver_output_is_hashed_in_fresh_files(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -869,9 +922,11 @@ class SoakChecks(unittest.TestCase):
             self.assertEqual(0, code)
             with open(out) as f:
                 rounds = [json.loads(line) for line in f]
-            self.assertEqual(2, len(rounds))
+            self.assertEqual(3, len(rounds))
+            self.assertNotIn("driver", rounds[-1])
+            self.assertTrue(rounds[-1]["final"])
             paths = []
-            for record in rounds:
+            for record in rounds[:2]:
                 driver = record["driver"]
                 paths.append(driver["path"])
                 self.assertEqual(directory, os.path.dirname(driver["path"]))
@@ -900,7 +955,9 @@ class SoakChecks(unittest.TestCase):
     def test_failed_snapshot_fails_soak(self):
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
-            code, _ = self.run_soak(self.args(out), snapshots=[{"ok": False}, {"ok": True}])
+            code, _ = self.run_soak(self.args(out), snapshots=[
+                {"ok": False}, {"ok": True, "commonHeight": 60},
+                {"ok": True, "commonHeight": 60}])
             self.assertEqual(1, code)
 
     def test_common_height_stall_fails_without_an_internal_window_gap(self):
@@ -911,7 +968,7 @@ class SoakChecks(unittest.TestCase):
             self.assertEqual(1, code)
             with open(out) as f:
                 rounds = [json.loads(line) for line in f]
-            self.assertEqual(3, len(rounds))
+            self.assertEqual(4, len(rounds))
             self.assertTrue(rounds[0]["ok"])
             self.assertFalse(rounds[1]["ok"])
             self.assertEqual(46, rounds[1]["commonHeightStallSeconds"])
@@ -920,7 +977,7 @@ class SoakChecks(unittest.TestCase):
             self.assertNotIn("gapsOver45s", rounds[1])
 
     def test_common_height_advance_resets_stall_timer(self):
-        snapshots = [{"ok": True, "commonHeight": height} for height in (60, 61, 62)]
+        snapshots = [{"ok": True, "commonHeight": height} for height in (60, 61, 62, 63)]
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
             args = self.args(out, minutes=2, interval=46)
@@ -934,7 +991,8 @@ class SoakChecks(unittest.TestCase):
     def test_stall_timer_starts_on_first_valid_snapshot(self):
         snapshots = [{"ok": False},
                      {"ok": True, "commonHeight": 60},
-                     {"ok": True, "commonHeight": 61}]
+                     {"ok": True, "commonHeight": 61},
+                     {"ok": True, "commonHeight": 62}]
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
             args = self.args(out, minutes=2, interval=46)
@@ -945,28 +1003,56 @@ class SoakChecks(unittest.TestCase):
             self.assertNotIn("commonHeightStallSeconds", rounds[1])
             self.assertNotIn("commonHeightStallSeconds", rounds[2])
 
-    def test_driver_timeout_kills_group_and_preserves_partial_output(self):
+    def test_driver_timeout_has_bounded_drain_with_new_session_descendant(self):
         with tempfile.TemporaryDirectory() as directory:
+            marker = os.path.join(directory, "ready")
             out = os.path.join(directory, "soak.jsonl")
-            command = ("python3 -c 'import subprocess,time; print(\"partial\",flush=True); "
-                       "subprocess.Popen([\"sleep\",\"60\"]); time.sleep(60)'")
-            started = time.monotonic()
-            code, _ = self.run_soak(self.args(
-                out, minutes=0.0001, driver_cmd=command, driver_timeout=0.05))
-            self.assertLess(time.monotonic() - started, 5)
-            self.assertEqual(1, code)
-            with open(out) as f:
-                record = json.loads(f.readline())
-            driver = record["driver"]
-            self.assertEqual(124, driver["exit"])
-            self.assertTrue(driver["timedOut"])
-            self.assertFalse(record["ok"])
-            with open(driver["path"], "rb") as f:
-                self.assertEqual(b"partial\n", f.read())
+            # Start and synchronize the fixture before run_driver starts its
+            # timeout. The descendant escapes into a new session and inherits
+            # stdout, reproducing the blocked post-kill drain without a sleep-
+            # startup race.
+            command = (
+                "python3 -c 'import os,subprocess,time; print(\"partial\",flush=True); "
+                "p=subprocess.Popen([\"python3\",\"-c\",\"import os,time; os.setsid(); time.sleep(60)\"]); "
+                f"open({json.dumps(marker)},\"w\").write(str(p.pid)); time.sleep(60)'")
+            proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+            child = None
+            try:
+                deadline = time.monotonic() + 5
+                while not os.path.exists(marker):
+                    if proc.poll() is not None or time.monotonic() > deadline:
+                        self.fail("driver fixture did not reach its ready marker")
+                    time.sleep(0.01)
+                with open(marker) as f:
+                    child = int(f.read())
+                started = time.monotonic()
+                with mock.patch.object(mixed.subprocess, "Popen", return_value=proc), \
+                        mock.patch.object(mixed, "DRIVER_CLEANUP_TIMEOUT", 0.05):
+                    driver = mixed.run_driver("already-running fixture", out, 0.05)
+                self.assertLess(time.monotonic() - started, 5)
+                self.assertEqual(124, driver["exit"])
+                self.assertTrue(driver["timedOut"])
+                self.assertTrue(driver["cleanupTimedOut"])
+                with open(driver["path"], "rb") as f:
+                    output = f.read()
+                self.assertEqual(b"partial\n", output)
+                self.assertEqual(hashlib.sha256(output).hexdigest(), driver["sha256"])
+            finally:
+                try:
+                    os.killpg(proc.pid, 9)
+                except ProcessLookupError:
+                    pass
+                if child is not None:
+                    try:
+                        os.kill(child, 9)
+                    except ProcessLookupError:
+                        pass
 
     def test_stall_clock_uses_height_read_time_not_validation_completion(self):
         snapshots = [{"ok": True, "commonHeight": 60, "readTime": 1000},
-                     {"ok": True, "commonHeight": 60, "readTime": 1030}]
+                     {"ok": True, "commonHeight": 60, "readTime": 1030},
+                     {"ok": True, "commonHeight": 61, "readTime": 1100}]
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
             # The second read is at t=1030; validation completes at t=1050.
@@ -974,17 +1060,20 @@ class SoakChecks(unittest.TestCase):
             self.assertEqual(0, code)
             with open(out) as f:
                 rounds = [json.loads(line) for line in f]
-            self.assertEqual(2, len(rounds))
+            self.assertEqual(3, len(rounds))
             self.assertTrue(all(r["ok"] for r in rounds))
 
     def test_new_snapshot_must_extend_the_previous_accepted_hash(self):
         snapshots = [{"ok": True, "commonHeight": 60},
+                     {"ok": True, "commonHeight": 61},
                      {"ok": True, "commonHeight": 61}]
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
             code, _ = self.run_soak(
                 self.args(out, minutes=0.9, interval=46), snapshots=snapshots,
-                checkpoint_results=[["rpc no longer serves accepted height 60 hash hash-60"]])
+                checkpoint_results=[
+                    ["rpc no longer serves accepted height 60 hash hash-60"],
+                    ["rpc no longer serves accepted height 60 hash hash-60"]])
             self.assertEqual(1, code)
             with open(out) as f:
                 rounds = [json.loads(line) for line in f]
@@ -1022,18 +1111,35 @@ class SoakChecks(unittest.TestCase):
                     self.assertEqual(2, code)
                     self.assertFalse(os.path.exists(out))
 
-    def test_zero_completed_rounds_fails(self):
+    def test_final_snapshot_failure_fails_soak_without_another_driver(self):
         with tempfile.TemporaryDirectory() as directory:
             out = os.path.join(directory, "soak.jsonl")
-            clock = FakeClock()
+            code, _ = self.run_soak(
+                self.args(out, minutes=0.0001, driver_cmd="python3 -c 'print(\"driver\")'"),
+                snapshots=[{"ok": True, "commonHeight": 60}, {"ok": False}])
+            self.assertEqual(1, code)
+            with open(out) as f:
+                rounds = [json.loads(line) for line in f]
+            self.assertEqual(2, len(rounds))
+            self.assertIn("driver", rounds[0])
+            self.assertNotIn("driver", rounds[1])
+            self.assertTrue(rounds[1]["final"])
+
+    def test_expired_schedule_still_writes_a_final_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            final = {"ok": True, "commonHeight": 60, "readTime": 2000,
+                     "hashes": {n: "hash-60" for n in mixed.NODES}}
             with mock.patch.object(mixed.time, "time", side_effect=[1000.0, 2000.0]), \
-                    mock.patch.object(mixed, "snapshot") as snap, \
+                    mock.patch.object(mixed, "snapshot", return_value=final) as snap, \
                     contextlib.redirect_stdout(io.StringIO()):
                 code = mixed.cmd_soak(self.args(out))
-            self.assertEqual(1, code)
-            snap.assert_not_called()
+            self.assertEqual(0, code)
+            snap.assert_called_once()
             with open(out) as f:
-                self.assertEqual("", f.read())
+                rounds = [json.loads(line) for line in f]
+            self.assertEqual(1, len(rounds))
+            self.assertTrue(rounds[0]["final"])
 
 
 if __name__ == "__main__":

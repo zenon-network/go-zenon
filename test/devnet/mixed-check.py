@@ -55,6 +55,11 @@ GETTERS = [
     ("stats.osInfo", []),
     ("stats.networkInfo", []),
 ]
+EXCLUDED_FIELDS = {
+    "embedded.plasma.get": {
+        "currentPlasma": "available plasma subtracts node-local unconfirmed account blocks",
+    },
+}
 NODE_LOCAL_ROOT_FIELDS = {
     "stats.osInfo": {
         "os", "platform", "platformFamily", "platformVersion",
@@ -62,9 +67,11 @@ NODE_LOCAL_ROOT_FIELDS = {
         "numGoroutine",
     },
     "stats.networkInfo": {"numPeers", "peers", "self"},
+    "embedded.plasma.get": set(EXCLUDED_FIELDS["embedded.plasma.get"]),
 }
 PILLAR_CACHE_FIELDS = {"currentStats", "rank", "weight"}
 MOMENTUM_DEV_FIELDS = {"nextWorkPrice", "nextFusionPrice"}
+DRIVER_CLEANUP_TIMEOUT = 5.0
 METHOD_GAPS = {"embedded.plasma.getVariables": "v0.0.10"}
 EXCLUDED_GETTERS = {
     "ledger.getAccountInfoByAddress":
@@ -138,6 +145,9 @@ def momentum_history(first, last, exec_mode=False):
         except Exception as e:
             errors.append(f"momentum history query at {next_height} failed: {e}")
             break
+        if not isinstance(page, dict):
+            errors.append(f"momentum history page at {next_height} is not an object")
+            break
         part = page.get("list")
         if not isinstance(part, list):
             errors.append(f"momentum history list at {next_height} is not an array")
@@ -170,7 +180,19 @@ def expected_producers():
     return producers
 
 
-def production_errors(rows, expected, first_height=None, last_height=None):
+def linkage_errors(rows):
+    """Check previousHash linkage across every supplied row and page join."""
+    errors = []
+    for previous, current in zip(rows, rows[1:]):
+        if not isinstance(previous, dict) or not isinstance(current, dict):
+            continue
+        if current.get("previousHash") != previous.get("hash"):
+            errors.append(f"broken previousHash linkage at momentum height "
+                          f"{current.get('height')!r}")
+    return errors
+
+
+def production_errors(rows, expected, first_height=None, last_height=None, check_linkage=True):
     """Validate the exact requested history window, not just producer names."""
     expected = set(expected)
     counts = {}
@@ -213,12 +235,8 @@ def production_errors(rows, expected, first_height=None, last_height=None):
             errors.append(f"momentum heights must be exactly contiguous "
                           f"{first_height}..{last_height}; got {heights}")
 
-    for previous, current in zip(rows, rows[1:]):
-        if not isinstance(previous, dict) or not isinstance(current, dict):
-            continue
-        if current.get("previousHash") != previous.get("hash"):
-            errors.append(f"broken previousHash linkage at momentum height "
-                          f"{current.get('height')!r}")
+    if check_linkage:
+        errors.extend(linkage_errors(rows))
 
     actual = set(counts)
     if len(rows) < 30:
@@ -309,14 +327,21 @@ def cadence_gaps(rows, gap_after_height=None, restart_window=None):
             continue
         if gap_after_height is not None and height < gap_after_height:
             continue
-        missed_slots = list(range(a["timestamp"] + 10, b["timestamp"], 10))
-        if (restart_window is not None and seconds % 10 == 0 and missed_slots
-                and all(restart_window[1] <= slot <= restart_window[2]
-                        for slot in missed_slots)):
+        missed_count = (seconds - 1) // 10
+        first_missed = a["timestamp"] + 10
+        last_missed = a["timestamp"] + 10 * (missed_count - 1)
+        # Check coverage arithmetically before allocating details. An absurd
+        # exemption is fatal rather than an unbounded list allocation.
+        if (restart_window is not None and seconds % 10 == 0
+                and 0 < missed_count <= 1000
+                and restart_window[1] <= first_missed
+                and last_missed <= restart_window[2]):
+            missed_slots = list(range(first_missed, b["timestamp"], 10))
             allowed.append({"height": height, "seconds": seconds,
                             "previousTimestamp": a["timestamp"],
                             "nextTimestamp": b["timestamp"],
                             "missedSlots": missed_slots,
+                            "missedSlotCount": missed_count,
                             "restartNode": restart_window[0]})
         else:
             fatal.append((height, seconds))
@@ -376,7 +401,8 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
     raw_rows, history_read_errors = momentum_history(history_first, common, exec_mode)
     rows = raw_rows[first - history_first:]
     counts, missing, extra, producer_errors = production_errors(
-        rows, expected_producers(), first, common)
+        rows, expected_producers(), first, common, check_linkage=False)
+    history_linkage = linkage_errors(raw_rows)
 
     history_errors = []
     common_hashes = {h for h in hashes.values() if h is not None}
@@ -389,7 +415,7 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
             if (not isinstance(last, dict) or last.get("height") != common
                     or last.get("hash") != common_hash):
                 history_errors.append(f"history does not end at agreed height {common} hash {common_hash}")
-    one_chain = not chain_errors and not history_errors
+    one_chain = not chain_errors and not history_errors and not history_linkage
 
     # Genesis and the first two produced momentums include process startup.
     # Afterwards, gaps over 15s fail unless every missed slot belongs to the
@@ -412,8 +438,8 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
             container_errors.append(f"{n}: container status is {r['status']}, want running")
         if r["restartCount"] != 0:
             container_errors.append(f"{n}: container RestartCount is {r['restartCount']}, want 0")
-    errors = (window_errors + history_read_errors + chain_errors + history_errors + producer_errors
-              + cadence_errors + gap_errors + versions_bad + state_errors + container_errors)
+    errors = (window_errors + history_read_errors + chain_errors + history_errors + history_linkage
+              + producer_errors + cadence_errors + gap_errors + versions_bad + state_errors + container_errors)
     return {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "readTime": read_time,
@@ -469,21 +495,29 @@ def cmd_verdict(args):
 
 
 def cmd_wait(args):
-    deadline = time.time() + args.deadline
+    deadline = time.monotonic() + args.deadline
     while True:
+        if time.monotonic() > deadline:
+            print(f"wait --height {args.height}: deadline exceeded", file=sys.stderr)
+            return 1
         try:
             fronts = {n: frontier(n, args.exec) for n in NODES}
             heights = {n: int(f["currentHeight"]) for n, f in fronts.items()}
             common = min(heights.values())
+            # A slow successful poll is still a timeout if it ended too late.
+            if time.monotonic() > deadline:
+                print(f"wait --height {args.height}: deadline exceeded", file=sys.stderr)
+                return 1
             if common >= args.height:
                 print(f"all twelve nodes have common height {common} >= {args.height}")
                 return 0
         except Exception as e:
             print(f"waiting for all twelve nodes: {e}", file=sys.stderr)
-        if time.time() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             print(f"wait --height {args.height}: deadline exceeded", file=sys.stderr)
             return 1
-        time.sleep(5)
+        time.sleep(min(5, remaining))
 
 
 def cmd_wait_sync(args):
@@ -669,6 +703,9 @@ def cmd_diff(args):
         "intendedMethodGaps": gaps,
         "excludedMethods": [{"method": m, "reason": reason}
                             for m, reason in sorted(EXCLUDED_GETTERS.items())],
+        "excludedFields": [{"method": m, "field": field, "reason": reason}
+                           for m, fields in sorted(EXCLUDED_FIELDS.items())
+                           for field, reason in sorted(fields.items())],
         "unintendedDiffs": diffs, "ok": ok,
     }
     print(json.dumps(report, indent=2))
@@ -686,16 +723,31 @@ def run_driver(command, out_file, timeout):
     proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, start_new_session=True)
     timed_out = False
+    cleanup_timed_out = False
+    partial = b""
     try:
         output, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         timed_out = True
+        partial = exc.output or b""
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-        output, _ = proc.communicate()
-    output = output or b""
+        try:
+            output, _ = proc.communicate(timeout=DRIVER_CLEANUP_TIMEOUT)
+        except subprocess.TimeoutExpired as cleanup:
+            # A descendant that created its own session may still hold stdout.
+            # Never let the cleanup drain become another unbounded wait.
+            cleanup_timed_out = True
+            output = cleanup.output or partial
+            if proc.stdout is not None:
+                proc.stdout.close()
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+    output = output or partial or b""
     directory = os.path.dirname(os.path.abspath(out_file))
     prefix = os.path.basename(out_file) + ".driver-"
     fd, path = tempfile.mkstemp(prefix=prefix, suffix=".log", dir=directory)
@@ -705,8 +757,12 @@ def run_driver(command, out_file, timeout):
               "seconds": round(time.time() - started, 3),
               "sha256": hashlib.sha256(output).hexdigest()}
     if timed_out:
-        result.update({"exit": 124, "timedOut": True,
-                       "error": f"driver exceeded {timeout}s; its process group was killed"})
+        message = f"driver exceeded {timeout}s; its process group was killed"
+        if cleanup_timed_out:
+            message += "; an escaped descendant held stdout, so the bounded drain was closed"
+        result.update({"exit": 124, "timedOut": True, "error": message})
+        if cleanup_timed_out:
+            result["cleanupTimedOut"] = True
     return result
 
 
@@ -768,7 +824,8 @@ def cmd_soak(args):
     dev_nodes = parse_node_set(args.dev_nodes)
     v0010_nodes = parse_node_set(args.v0010_nodes)
     with open(args.out, "a") as out:
-        while time.time() < end:
+        def run_round(allow_driver):
+            nonlocal checkpoint, last_advance, rounds, fails, last_driver
             previous = checkpoint
             try:
                 snap = snapshot(args.window, args.exec, dev_nodes, v0010_nodes,
@@ -777,6 +834,8 @@ def cmd_soak(args):
                 snap = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "ok": False, "error": str(e)[-500:]}
             rounds += 1
+            if not allow_driver:
+                snap["final"] = True
             if snap.get("ok") is True:
                 current, checkpoint_error = common_checkpoint(snap)
                 read_time = snap.get("readTime")
@@ -806,7 +865,7 @@ def cmd_soak(args):
                             f"commonHeight has not advanced for {elapsed:.3f}s, over 45s")
             if not snap["ok"]:
                 fails += 1
-            if args.driver_cmd and time.time() - last_driver >= args.driver_every:
+            if allow_driver and args.driver_cmd and time.time() - last_driver >= args.driver_every:
                 last_driver = time.time()
                 snap["driver"] = run_driver(args.driver_cmd, args.out, args.driver_timeout)
                 if snap["driver"]["exit"] != 0:
@@ -820,7 +879,14 @@ def cmd_soak(args):
                               "oneChain": snap.get("oneChain"), "gaps": snap.get("gapsOver15s"),
                               "producerErrors": snap.get("producerWindow", {}).get("errors"),
                               "versionErrors": snap.get("versionErrors"), "error": snap.get("error")}))
-            time.sleep(args.interval)
+            if allow_driver:
+                time.sleep(args.interval)
+
+        while time.time() < end:
+            run_round(True)
+        # Validate the tail after the last driver/sleep, from the last accepted
+        # checkpoint. No new driver can make the final snapshot stale.
+        run_round(False)
     print(f"soak done: {rounds} rounds, {fails} failures")
     return 0 if rounds > 0 and fails == 0 else 1
 
