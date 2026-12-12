@@ -186,7 +186,12 @@ def linkage_errors(rows):
     for previous, current in zip(rows, rows[1:]):
         if not isinstance(previous, dict) or not isinstance(current, dict):
             continue
-        if current.get("previousHash") != previous.get("hash"):
+        previous_hash = previous.get("hash")
+        current_parent = current.get("previousHash")
+        if not isinstance(previous_hash, str) or not previous_hash or not isinstance(current_parent, str) or not current_parent:
+            errors.append(f"missing previousHash linkage at momentum height "
+                          f"{current.get('height')!r}")
+        elif current_parent != previous_hash:
             errors.append(f"broken previousHash linkage at momentum height "
                           f"{current.get('height')!r}")
     return errors
@@ -329,7 +334,7 @@ def cadence_gaps(rows, gap_after_height=None, restart_window=None):
             continue
         missed_count = (seconds - 1) // 10
         first_missed = a["timestamp"] + 10
-        last_missed = a["timestamp"] + 10 * (missed_count - 1)
+        last_missed = a["timestamp"] + 10 * missed_count
         # Check coverage arithmetically before allocating details. An absurd
         # exemption is fatal rather than an unbounded list allocation.
         if (restart_window is not None and seconds % 10 == 0
@@ -349,7 +354,7 @@ def cadence_gaps(rows, gap_after_height=None, restart_window=None):
 
 
 def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
-             gap_after_height=None, restart_window=None):
+             gap_after_height=None, restart_window=None, checkpoint_hash=None):
     dev_nodes = DEFAULT_DEV if dev_nodes is None else dev_nodes
     v0010_nodes = DEFAULT_V0010 if v0010_nodes is None else v0010_nodes
     fronts = {n: frontier(n, exec_mode) for n in NODES}
@@ -405,6 +410,16 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
     history_linkage = linkage_errors(raw_rows)
 
     history_errors = []
+    if checkpoint_hash is not None:
+        if gap_after_height is None:
+            history_errors.append("a checkpoint hash requires its height")
+        else:
+            checkpoint_rows = [m for m in raw_rows if isinstance(m, dict)
+                               and m.get("height") == gap_after_height]
+            if (len(checkpoint_rows) != 1
+                    or checkpoint_rows[0].get("hash") != checkpoint_hash):
+                history_errors.append(f"history does not contain accepted checkpoint "
+                                      f"{gap_after_height} hash {checkpoint_hash}")
     common_hashes = {h for h in hashes.values() if h is not None}
     if len(common_hashes) == 1:
         common_hash = next(iter(common_hashes))
@@ -820,17 +835,18 @@ def cmd_soak(args):
     last_driver = 0.0
     checkpoint = None
     last_advance = None
-    rounds = fails = 0
+    rounds = fails = driver_runs = 0
     dev_nodes = parse_node_set(args.dev_nodes)
     v0010_nodes = parse_node_set(args.v0010_nodes)
     with open(args.out, "a") as out:
         def run_round(allow_driver):
-            nonlocal checkpoint, last_advance, rounds, fails, last_driver
+            nonlocal checkpoint, last_advance, rounds, fails, last_driver, driver_runs
             previous = checkpoint
             gap_after = previous[0] if previous else args.gap_after_height
             try:
                 snap = snapshot(args.window, args.exec, dev_nodes, v0010_nodes,
-                                gap_after_height=gap_after)
+                                gap_after_height=gap_after,
+                                checkpoint_hash=previous[1] if previous else None)
             except Exception as e:
                 snap = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "ok": False, "error": str(e)[-500:]}
@@ -864,9 +880,14 @@ def cmd_soak(args):
                         snap["commonHeightStallSeconds"] = round(elapsed, 3)
                         snap.setdefault("errors", []).append(
                             f"commonHeight has not advanced for {elapsed:.3f}s, over 45s")
+            if not allow_driver and args.require_driver and driver_runs == 0:
+                snap["ok"] = False
+                snap.setdefault("errors", []).append(
+                    "required driver did not run before the final validation")
             if not snap["ok"]:
                 fails += 1
             if allow_driver and args.driver_cmd and time.time() - last_driver >= args.driver_every:
+                driver_runs += 1
                 last_driver = time.time()
                 snap["driver"] = run_driver(args.driver_cmd, args.out, args.driver_timeout)
                 if snap["driver"]["exit"] != 0:

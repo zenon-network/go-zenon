@@ -390,7 +390,8 @@ class SnapshotChecks(unittest.TestCase):
         self.expected = {f"z1producer{i}" for i in range(12)}
 
     def run_snapshot(self, heights=None, hash_overrides=None, rows=None,
-                     restart_counts=None, gap_after_height=None, restart_window=None):
+                     restart_counts=None, gap_after_height=None, restart_window=None,
+                     checkpoint_hash=None):
         heights = heights or {n: 60 for n in mixed.NODES}
         hash_overrides = hash_overrides or {}
         restart_counts = restart_counts or {}
@@ -436,8 +437,9 @@ class SnapshotChecks(unittest.TestCase):
                 mock.patch.object(mixed, "restarts", side_effect=fake_restarts), \
                 mock.patch.object(mixed, "expected_producers", return_value=self.expected), \
                 mock.patch.object(mixed, "dev_commit", return_value="devsha"):
+            options = {"checkpoint_hash": checkpoint_hash} if checkpoint_hash is not None else {}
             snap = mixed.snapshot(60, False, gap_after_height=gap_after_height,
-                                  restart_window=restart_window)
+                                  restart_window=restart_window, **options)
         return snap, momentum_calls
 
     def test_valid_snapshot_has_clear_empty_errors(self):
@@ -608,6 +610,41 @@ class SnapshotChecks(unittest.TestCase):
         self.assertEqual({"from": 102, "to": 161, "count": 60},
                          {k: snap["producerWindow"][k] for k in ("from", "to", "count")})
         self.assertEqual({"from": 100, "to": 161, "count": 62}, snap["cadenceWindow"])
+
+    def test_linkage_rejects_missing_hashes_in_the_cadence_prefix(self):
+        heights = {n: 161 for n in mixed.NODES}
+        rows = momentum_rows(self.expected, first=100, count=62)
+        del rows[0]["hash"]
+        del rows[1]["previousHash"]
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=100)
+        self.assertFalse(snap["ok"])
+        self.assertFalse(snap["oneChain"])
+        self.assertTrue(any("missing previousHash linkage" in e and "101" in e
+                            for e in snap["errors"]))
+
+    def test_snapshot_history_is_bound_to_the_accepted_checkpoint_hash(self):
+        heights = {n: 161 for n in mixed.NODES}
+        rows = momentum_rows(self.expected, first=100, count=62)
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=100,
+                                    checkpoint_hash="wrong-checkpoint")
+        self.assertFalse(snap["ok"])
+        self.assertTrue(any("does not contain accepted checkpoint" in e
+                            for e in snap["errors"]))
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=100,
+                                    checkpoint_hash="hash-100")
+        self.assertTrue(snap["ok"], snap["errors"])
+
+    def test_restart_end_must_cover_the_actual_last_missed_slot(self):
+        rows = [{"height": 3, "timestamp": 1030},
+                {"height": 4, "timestamp": 1050}]
+        _, _, allowed, fatal, _ = mixed.cadence_gaps(
+            rows, restart_window=("pillar3", 1035, 1039))
+        self.assertEqual([], allowed)
+        self.assertEqual([(3, 20)], fatal)
+        _, _, allowed, fatal, _ = mixed.cadence_gaps(
+            rows, restart_window=("pillar3", 1035, 1040))
+        self.assertEqual([1040], allowed[0]["missedSlots"])
+        self.assertEqual([], fatal)
 
     def test_previous_hash_linkage_covers_the_cadence_prefix(self):
         heights = {n: 161 for n in mixed.NODES}
@@ -1015,8 +1052,9 @@ class SoakChecks(unittest.TestCase):
             # startup race.
             command = (
                 "python3 -c 'import os,subprocess,time; print(\"partial\",flush=True); "
-                "p=subprocess.Popen([\"python3\",\"-c\",\"import os,time; os.setsid(); time.sleep(60)\"]); "
-                f"open({json.dumps(marker)},\"w\").write(str(p.pid)); time.sleep(60)'")
+                "p=subprocess.Popen([\"python3\",\"-c\",\"import time; time.sleep(60)\"],start_new_session=True); "
+                f"f=open({json.dumps(marker + '.tmp')},\"w\"); f.write(str(p.pid)); f.close(); "
+                f"os.replace({json.dumps(marker + '.tmp')},{json.dumps(marker)}); time.sleep(60)'")
             proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, start_new_session=True)
             child = None
@@ -1123,6 +1161,7 @@ class SoakChecks(unittest.TestCase):
             self.assertEqual(0, code)
             self.assertEqual(5, self.snapshot_calls[0]["gap_after_height"])
             self.assertEqual(60, self.snapshot_calls[1]["gap_after_height"])
+            self.assertEqual("hash-60", self.snapshot_calls[1]["checkpoint_hash"])
 
     def test_final_snapshot_failure_fails_soak_without_another_driver(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1137,6 +1176,24 @@ class SoakChecks(unittest.TestCase):
             self.assertIn("driver", rounds[0])
             self.assertNotIn("driver", rounds[1])
             self.assertTrue(rounds[1]["final"])
+
+    def test_required_driver_must_run_before_the_final_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            final = {"ok": True, "commonHeight": 60, "readTime": 2000,
+                     "hashes": {n: "hash-60" for n in mixed.NODES}}
+            with mock.patch.object(mixed.time, "time", side_effect=[1000.0, 2000.0]), \
+                    mock.patch.object(mixed, "snapshot", return_value=final) as snap, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                code = mixed.cmd_soak(self.args(
+                    out, driver_cmd="python3 -c 'print(\"never ran\")'", require_driver=True))
+            self.assertEqual(1, code)
+            snap.assert_called_once()
+            with open(out) as f:
+                record = json.loads(f.readline())
+            self.assertTrue(record["final"])
+            self.assertNotIn("driver", record)
+            self.assertTrue(any("required driver did not run" in e for e in record["errors"]))
 
     def test_expired_schedule_still_writes_a_final_validation(self):
         with tempfile.TemporaryDirectory() as directory:
