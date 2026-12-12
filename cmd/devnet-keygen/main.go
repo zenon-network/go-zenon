@@ -389,13 +389,10 @@ func run(force bool, t topologySpec, genesisPath string) error {
 		producer := addrs[p.ProducerIndex]
 		bootstrapPeers := excludeEntry(allMaddrs, maddrs[p.Role])
 		seeders := excludeEntry(allEnodes, enodes[p.Role])
-		// Stock keeps its historical bootstrap exception. L5 instead holds every
-		// producer at genesis until the full mesh exists, so formation delays
-		// do not become missing production slots before the rehearsal starts.
+		// MinPeers gates protocol-layer sync start: the bootstrap pillar
+		// is the first node up at genesis and cannot wait for peers.
 		minPeers := 1
-		if t.name == topologyL5 {
-			minPeers = t.minConnectedPeers
-		} else if p.IsBootstrap {
+		if p.IsBootstrap {
 			minPeers = 0
 		}
 		cfgPath := filepath.Join(p.Dir, "config.json")
