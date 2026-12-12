@@ -5,6 +5,9 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+# L5 never inherits the checkout's stock Compose project.
+COMPOSE_PROJECT_NAME=znnd-devnet-l5
+export COMPOSE_PROJECT_NAME
 NODES="pillar rpc pillar2 pillar3 observer pillar4 pillar5 pillar6 pillar7 pillar8 pillar9 pillar10"
 DEV_NODES="pillar rpc pillar3 pillar4 pillar5 pillar6"
 V0010_NODES="pillar2 observer pillar7 pillar8 pillar9 pillar10"
@@ -49,25 +52,41 @@ V10_IMAGE_SHA="$(docker run --rm --entrypoint sha256sum "$V0010_IMAGE" /usr/loca
 [ "$DEV_IMAGE_SHA" = "$DEV_SHA" ] || { echo "mixed-up: dev image znnd does not match build/linux/znnd" >&2; exit 1; }
 [ "$V10_IMAGE_SHA" = "$V0010_SHA256" ] || { echo "mixed-up: v0.0.10 image is not the official release binary" >&2; exit 1; }
 GENESIS_SHA="$(sha256sum "$DEVNET_GENESIS" | cut -d' ' -f1)"
-# genesis construction emits account-block logs on stdout; the last line is the hash.
-GENESIS_MOMENTUM="$(go run ./test/devnet/genesishash "$DEVNET_GENESIS" | tail -1)"
+# Genesis construction emits account-block logs on stdout; the last line is the
+# hash. Check the generator separately from tail, and validate before any chain
+# operation, so a failed helper can never authorize a fresh start.
+GENESIS_OUTPUT="$(go run ./test/devnet/genesishash "$DEVNET_GENESIS")"
+GENESIS_MOMENTUM="$(printf '%s\n' "$GENESIS_OUTPUT" | tail -1)"
+case "$GENESIS_MOMENTUM" in
+  ''|*[!0-9a-f]*) echo "mixed-up: genesishash returned no lowercase-hex hash" >&2; exit 1 ;;
+esac
+[ "${#GENESIS_MOMENTUM}" -eq 64 ] || { echo "mixed-up: genesis hash has ${#GENESIS_MOMENTUM} characters, want 64" >&2; exit 1; }
+[ "$GENESIS_MOMENTUM" != "0000000000000000000000000000000000000000000000000000000000000000" ] || { echo "mixed-up: genesis hash is zero" >&2; exit 1; }
 
-# Compose's fixed znnd-devnet-* names are a deliberate single-devnet lock.
-# Never remove an unknown project's containers from here.
-if ! docker compose -f docker-compose.yml -f test/devnet/compose.mixed.yml --profile sync down -v >/dev/null 2>&1; then
-  echo "mixed-up: previous L5 teardown failed; refusing to reuse its state" >&2
-  exit 1
-fi
-for n in $NODES; do
-  if docker inspect "znnd-devnet-$n" >/dev/null 2>&1; then
-    echo "mixed-up: znnd-devnet-$n belongs to another run; tear it down with its own project first" >&2
+# Fixed znnd-devnet-* names are a deliberate single-devnet lock. Startup is
+# intentionally non-destructive: an old L5 run must go through mixed-down.sh,
+# and a stock/foreign run is never stopped or removed by this script.
+for n in $NODES syncnode explorer; do
+  c="znnd-devnet-$n"
+  if owner="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c" 2>&1)"; then
+    if [ "$owner" != "$COMPOSE_PROJECT_NAME" ]; then
+      echo "mixed-up: $c belongs to project '$owner', not '$COMPOSE_PROJECT_NAME'; leaving it untouched" >&2
+      exit 1
+    fi
+    echo "mixed-up: $c is an existing L5 container; collect it with test/devnet/mixed-down.sh first" >&2
     exit 1
+  else
+    case "$owner" in
+      *"No such object"*|*"No such container"*|*"no such object"*|*"no such container"*) ;;
+      *) echo "mixed-up: cannot inspect $c: $owner" >&2; exit 1 ;;
+    esac
   fi
 done
 PROJECT="$(docker compose -f docker-compose.yml -f test/devnet/compose.mixed.yml config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+[ "$PROJECT" = "$COMPOSE_PROJECT_NAME" ] || { echo "mixed-up: Compose resolved project $PROJECT, want $COMPOSE_PROJECT_NAME" >&2; exit 1; }
 for n in $NODES; do
   if docker volume inspect "${PROJECT}_${n}-data" >/dev/null 2>&1; then
-    echo "mixed-up: volume ${PROJECT}_${n}-data survived teardown; refusing an old chain" >&2
+    echo "mixed-up: volume ${PROJECT}_${n}-data survives; preserve its evidence or remove it explicitly before a fresh run" >&2
     exit 1
   fi
 done

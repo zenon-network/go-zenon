@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/big"
@@ -177,6 +178,56 @@ func testToken(t *testing.T, cfg *genesis.GenesisConfig, zts types.ZenonTokenSta
 	}
 	t.Fatalf("token %s not found", zts)
 	return nil
+}
+
+func TestL5OutputDefaultsAndStockGuard(t *testing.T) {
+	if got := outputDir(topologyStock, ""); got != devnetDir {
+		t.Fatalf("stock default = %q, want %q", got, devnetDir)
+	}
+	if got := outputDir(topologyL5, ""); got != l5DevnetDir {
+		t.Fatalf("L5 default = %q, want %q", got, l5DevnetDir)
+	}
+	if got := outputDir(topologyL5, "custom"); got != "custom" {
+		t.Fatalf("explicit L5 output = %q, want custom", got)
+	}
+	for _, out := range []string{devnetDir, filepath.Join(".", devnetDir)} {
+		if _, err := makeTopology(topologyL5, out); err == nil {
+			t.Fatalf("L5 accepted stock output directory %q", out)
+		}
+	}
+	if _, err := makeTopology(topologyStock, devnetDir); err != nil {
+		t.Fatalf("stock rejected its own output directory: %v", err)
+	}
+}
+
+func TestWriteFileAtomicFailurePreservesExistingGenesis(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "genesis.json")
+	original := []byte("known-good-genesis\n")
+	if err := os.WriteFile(path, original, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := writeFileAtomic(path, 0o644, func(f *os.File) error {
+		_, _ = f.Write([]byte("partial replacement"))
+		return errors.New("injected disk-full failure")
+	})
+	if err == nil {
+		t.Fatal("atomic write accepted an injected partial write")
+	}
+	got, readErr := os.ReadFile(path)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if !bytes.Equal(got, original) {
+		t.Fatalf("failed write changed destination to %q", got)
+	}
+	entries, readDirErr := os.ReadDir(dir)
+	if readDirErr != nil {
+		t.Fatal(readDirErr)
+	}
+	if len(entries) != 1 || entries[0].Name() != "genesis.json" {
+		t.Fatalf("failed write left temporary files: %v", entries)
+	}
 }
 
 func TestL5Genesis(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -34,6 +35,7 @@ const (
 	devPassword = "devnet"
 
 	devnetDir   = "docker/devnet"
+	l5DevnetDir = "build/l5-devnet"
 	genesisFile = "docker/devnet/genesis.json"
 
 	topologyStock = "stock"
@@ -145,6 +147,25 @@ func makeTopology(name, out string) (topologySpec, error) {
 		// Preserve the stock value exactly, including its committed configs.
 		t.minConnectedPeers = len(pillars)
 	case topologyL5:
+		outAbs, err := filepath.Abs(out)
+		stockAbs, stockErr := filepath.Abs(devnetDir)
+		if err != nil || stockErr != nil {
+			return topologySpec{}, fmt.Errorf("resolve L5 output directory: %v/%v", err, stockErr)
+		}
+		if outAbs == stockAbs {
+			return topologySpec{}, fmt.Errorf("L5 output must not be the stock asset directory %s", devnetDir)
+		}
+		outInfo, outStatErr := os.Stat(out)
+		stockInfo, stockStatErr := os.Stat(devnetDir)
+		if outStatErr != nil && !os.IsNotExist(outStatErr) {
+			return topologySpec{}, fmt.Errorf("inspect L5 output: %w", outStatErr)
+		}
+		if stockStatErr != nil && !os.IsNotExist(stockStatErr) {
+			return topologySpec{}, fmt.Errorf("inspect stock output: %w", stockStatErr)
+		}
+		if outStatErr == nil && stockStatErr == nil && os.SameFile(outInfo, stockInfo) {
+			return topologySpec{}, fmt.Errorf("L5 output resolves to the stock asset directory %s", devnetDir)
+		}
 		t.pillars = append([]pillarSpec(nil), l5Pillars...)
 		t.derivationCount = l5DerivationCount
 		t.minConnectedPeers = len(l5Pillars) - 1
@@ -163,14 +184,25 @@ func makeTopology(name, out string) (topologySpec, error) {
 	return t, nil
 }
 
+func outputDir(topology, out string) string {
+	if out != "" {
+		return out
+	}
+	if topology == topologyL5 {
+		return l5DevnetDir
+	}
+	return devnetDir
+}
+
 func main() {
 	force := flag.Bool("force", false, "overwrite existing keystores and network-private-keys")
 	verifyGenesis := flag.String("verify-genesis", "", "path to genesis.json to validate (skips key generation)")
 	topology := flag.String("topology", topologyStock, "devnet topology: stock or l5")
-	out := flag.String("out", devnetDir, "asset output directory")
+	out := flag.String("out", "", "asset output directory (default docker/devnet for stock, build/l5-devnet for l5)")
 	flag.Parse()
 
-	t, err := makeTopology(*topology, *out)
+	outDir := outputDir(*topology, *out)
+	t, err := makeTopology(*topology, outDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "devnet-keygen failed: %v\n", err)
 		os.Exit(1)
@@ -183,7 +215,7 @@ func main() {
 		return
 	}
 
-	if err := run(*force, t, filepath.Join(*out, "genesis.json")); err != nil {
+	if err := run(*force, t, filepath.Join(outDir, "genesis.json")); err != nil {
 		fmt.Fprintf(os.Stderr, "devnet-keygen failed: %v\n", err)
 		os.Exit(1)
 	}
@@ -667,10 +699,56 @@ func writeGenesis(path string, cfg *genesis.GenesisConfig) error {
 	if err != nil {
 		return fmt.Errorf("marshal genesis: %w", err)
 	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := writeFileAtomic(path, 0o644, func(f *os.File) error {
+		n, err := f.Write(b)
+		if err != nil {
+			return err
+		}
+		if n != len(b) {
+			return io.ErrShortWrite
+		}
+		return nil
+	}); err != nil {
 		return fmt.Errorf("write genesis: %w", err)
 	}
 	fmt.Printf("wrote genesis: %s\n", path)
+	return nil
+}
+
+// writeFileAtomic leaves an existing destination untouched until the complete
+// new contents have been written, synced and closed in the same directory.
+func writeFileAtomic(path string, mode os.FileMode, write func(*os.File) error) (err error) {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".genesis-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+		if err != nil {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err = f.Chmod(mode); err != nil {
+		return err
+	}
+	if err = write(f); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	closeErr := f.Close()
+	f = nil
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
 	return nil
 }
 

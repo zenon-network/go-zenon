@@ -3,6 +3,9 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
+COMPOSE_PROJECT_NAME=znnd-devnet-l5
+DEVNET_EXPECT_PROJECT=znnd-devnet-l5
+export COMPOSE_PROJECT_NAME DEVNET_EXPECT_PROJECT
 L5_ASSETS="${L5_ASSETS:-$ROOT/build/l5-devnet}"
 case "$L5_ASSETS" in /*) ;; *) L5_ASSETS="$ROOT/$L5_ASSETS" ;; esac
 export L5_ASSETS

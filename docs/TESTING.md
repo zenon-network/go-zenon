@@ -406,7 +406,10 @@ This is the twelve-pillar topology from the plan, not the stock five-node net: s
 ```sh
 export L5_ASSETS="$PWD/build/l5-devnet"
 export DEV_IMAGE=go-zenon-devnet:l5 V0010_IMAGE=go-zenon-devnet:v0.0.10
-export DEVNET_HTTP_PORT=37997 DEVNET_WS_PORT=37998 DEVNET_PILLAR_HTTP_PORT=37991  # if the stock ports are occupied
+# These are unconditional: Compose and both driver invocations share them.
+export DEVNET_HTTP_PORT=37997 DEVNET_WS_PORT=37998 DEVNET_PILLAR_HTTP_PORT=37991
+export E2E_RPC="http://localhost:${DEVNET_HTTP_PORT},http://localhost:${DEVNET_PILLAR_HTTP_PORT}"
+export E2E_GENESIS="$L5_ASSETS/genesis.json"
 IMAGE="$DEV_IMAGE" test/devnet/build-image.sh
 test/devnet/build-image-v0010.sh /path/to/official-v0.0.10-znnd \
   8c6c2bad66a632be9ae67d53c4cceffab5b2422ae800bd9cfe1ee4315beacd66
@@ -415,21 +418,22 @@ test/devnet/mixed-up.sh /path/to/l5-evidence/start.json
 python3 test/devnet/mixed-check.py --exec wait --height 60 --deadline 1200
 python3 test/devnet/mixed-check.py --exec check --window 60 > /path/to/l5-evidence/check.json
 python3 test/devnet/mixed-check.py --exec diff > /path/to/l5-evidence/diff.json
-E2E_RPC=http://localhost:37997,http://localhost:37991 E2E_GENESIS="$L5_ASSETS/genesis.json" \
-  go test -count=1 -tags e2e ./test/e2e/ -run '^TestLedger$' -v -timeout 20m > /path/to/l5-evidence/ledger.log 2>&1
+go test -count=1 -tags e2e ./test/e2e/ -run '^TestLedger$' -v -timeout 20m > /path/to/l5-evidence/ledger.log 2>&1
 ```
 
-`mixed-up.sh` checks that no old containers or volumes survive, then checks every new container's image, binary, genesis file, genesis momentum and linked fresh frontier, and records the version and commit of all twelve nodes. `check` additionally requires agreement at every reachable frontier, sync state 2 everywhere, no container restart, exactly the twelve expected producers in a complete linked 60-momentum window, and the exact six-plus-six version mapping. `diff` compares twelve selected read-only methods at a common historical anchor before and after the reads; it is not complete RPC coverage. The Dynamic Plasma variables getter is the one intended v0.0.10 method gap. The driver uses the two dev endpoints and its normal same-version guard remains intact; the mixed checker covers the v0.0.10 nodes separately.
+`mixed-up.sh` uses the dedicated `znnd-devnet-l5` Compose project and network. It refuses any existing fixed-name container or L5 volume rather than removing a chain automatically; collect an old L5 run with `mixed-down.sh`, and use the stock teardown for a stock run. It then checks every new container's image, binary, genesis file, genesis momentum and linked fresh frontier, and records the version and commit of all twelve nodes. `wait --height 60` waits for the common height of all twelve. `check` requires agreement at every reachable frontier, sync state 2 everywhere, no container restart, exactly the twelve expected producers in a complete linked 60-momentum window, and the exact six-plus-six version mapping. Its history must end at the same common-height hash that passed agreement. Cadence paging includes the previous checkpoint and only missing slots inside a recorded restart interval are exempt.
 
-For the full X-1 soak, keep that network up and run the command below. The driver command is one quoted argument; its exit status and every failed snapshot count against the run.
+`diff` compares eleven selected read-only methods at a common historical anchor before and after the reads; it is not complete RPC coverage. The traffic address's `ledger.getAccountInfoByAddress` is deliberately excluded because it includes uncommitted account-pool state. The Dynamic Plasma variables getter is the one intended v0.0.10 method gap, recognized only by its exact JSON-RPC error code. The driver uses the two dev endpoints and its normal same-version guard remains intact; the mixed checker covers the v0.0.10 nodes separately.
+
+For the full X-1 soak, keep that network up and run the command below. The driver inherits the exported RPC and genesis environment, so no path is interpolated into its nested shell command. Its default 1500-second timeout kills and reaps the whole driver process group while preserving partial output. Its exit status and every failed snapshot count against the run. Every accepted snapshot must also extend the preceding accepted height/hash, and the stall clock uses the times at which heights were read, not validation-completion times.
 
 ```sh
 python3 test/devnet/mixed-check.py --exec soak --minutes 360 --interval 30 --window 60 \
-  --require-driver --driver-every 1800 --out /path/to/l5-evidence/x1.jsonl \
-  --driver-cmd 'E2E_RPC=http://localhost:37997,http://localhost:37991 E2E_GENESIS='"$L5_ASSETS"'/genesis.json go test -count=1 -tags e2e ./test/e2e/ -run "^TestLedger$" -v -timeout 20m'
+  --require-driver --driver-every 1800 --driver-timeout 1500 --out /path/to/l5-evidence/x1.jsonl \
+  --driver-cmd 'go test -count=1 -tags e2e ./test/e2e/ -run "^TestLedger$" -v -timeout 20m'
 ```
 
-X-3 starts a fresh chain entirely on v0.0.10 and upgrades all twelve roles, retaining each role's volume. It fails unless the baseline, every intermediate step and the final all-dev check pass. Use a new empty evidence directory; teardown uses the same generated assets and the evidence-preserving `down.sh` checks.
+X-3 starts a fresh chain entirely on v0.0.10 and upgrades all twelve roles, retaining each role's volume. It fails unless the baseline, every intermediate step and the final all-dev check pass. Each old generation's stdout, pin and rotated logs are reconciled before any old log is removed; cleanup uses the already digest-verified dev image with no network. The replacement-production boundary is taken only after a reference reaches the stopped node's last reported height, and delayed old-generation production is also filtered out by its pre-restart slot timestamp. Use a new empty evidence directory; teardown uses the same generated assets and the evidence-preserving `down.sh` checks.
 
 ```sh
 test/devnet/mixed-rolling.sh /path/to/l5-rolling-evidence

@@ -24,6 +24,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -48,7 +49,8 @@ GETTERS = [
     ("embedded.sentinel.getAllActive", [0, 10]),
     ("embedded.stake.getEntriesByAddress", ["z1qp3yph55qgresyytz83anynr2f4z39x2z3ej3e", 0, 10]),
     ("embedded.spork.getAll", [0, 20]),
-    ("ledger.getAccountInfoByAddress", ["z1qp3yph55qgresyytz83anynr2f4z39x2z3ej3e"]),
+    # getAccountInfoByAddress includes uncommitted account-pool state. Do not
+    # compare the traffic address while a driver may be sending from it.
     ("ledger.getMomentumsByHeight", None),  # fixed common-height range in cmd_diff
     ("stats.osInfo", []),
     ("stats.networkInfo", []),
@@ -64,6 +66,10 @@ NODE_LOCAL_ROOT_FIELDS = {
 PILLAR_CACHE_FIELDS = {"currentStats", "rank", "weight"}
 MOMENTUM_DEV_FIELDS = {"nextWorkPrice", "nextFusionPrice"}
 METHOD_GAPS = {"embedded.plasma.getVariables": "v0.0.10"}
+EXCLUDED_GETTERS = {
+    "ledger.getAccountInfoByAddress":
+        "frontier account state includes node-local uncommitted account-pool blocks",
+}
 
 
 def rpc_url(node):
@@ -90,10 +96,20 @@ def call(node, method, params=None, exec_mode=False, timeout=15):
     return json.load(urllib.request.urlopen(req, timeout=timeout))
 
 
+class RPCError(RuntimeError):
+    """A JSON-RPC error whose structured code survives exception rendering."""
+    def __init__(self, node, method, error):
+        self.node = node
+        self.method = method
+        self.error = error
+        self.code = error.get("code") if isinstance(error, dict) else None
+        super().__init__(f"{node} {method}: {error}")
+
+
 def result(node, method, params=None, exec_mode=False):
     answer = call(node, method, params, exec_mode)
-    if answer.get("error"):
-        raise RuntimeError(f"{node} {method}: {answer['error']}")
+    if answer.get("error") is not None:
+        raise RPCError(node, method, answer["error"])
     if "result" not in answer:
         raise RuntimeError(f"{node} {method}: no result in {answer}")
     return answer["result"]
@@ -107,6 +123,31 @@ def momentum_at(node, height, exec_mode=False):
     page = result(node, "ledger.getMomentumsByHeight", [height, 1], exec_mode) or {}
     rows = page.get("list") or []
     return rows[0] if rows else None
+
+
+def momentum_history(first, last, exec_mode=False):
+    """Read an inclusive range within the RPC's 1024-row page limit."""
+    rows = []
+    errors = []
+    next_height = first
+    while next_height <= last:
+        count = min(1024, last - next_height + 1)
+        try:
+            page = result("rpc", "ledger.getMomentumsByHeight",
+                          [next_height, count], exec_mode) or {}
+        except Exception as e:
+            errors.append(f"momentum history query at {next_height} failed: {e}")
+            break
+        part = page.get("list")
+        if not isinstance(part, list):
+            errors.append(f"momentum history list at {next_height} is not an array")
+            break
+        rows.extend(part)
+        if len(part) != count:
+            errors.append(f"momentum history page at {next_height} has {len(part)} rows, want {count}")
+            break
+        next_height += count
+    return rows, errors
 
 
 def restarts(node):
@@ -229,30 +270,57 @@ def parse_node_set(value):
 
 
 def cadence_gaps(rows, gap_after_height=None, restart_window=None):
-    """Classify cadence gaps; restart_window is (node, start, end)."""
-    gaps = [(a["height"], b["timestamp"] - a["timestamp"])
-            for a, b in zip(rows, rows[1:])]
+    """Classify valid rows; restart_window is (node, start, end).
+
+    A restart excuses only the scheduled ten-second slots missing inside its
+    own interval, never an entire momentum interval that merely overlaps it.
+    """
+    pairs = []
+    errors = []
+    for index, (a, b) in enumerate(zip(rows, rows[1:])):
+        valid = True
+        for side, row in (("previous", a), ("next", b)):
+            if not isinstance(row, dict):
+                errors.append(f"cadence pair {index} {side} row is not an object")
+                valid = False
+                continue
+            if type(row.get("height")) is not int or row["height"] < 1:
+                errors.append(f"cadence pair {index} {side} height is invalid: {row.get('height')!r}")
+                valid = False
+            if type(row.get("timestamp")) is not int:
+                errors.append(f"cadence pair {index} {side} timestamp is invalid: {row.get('timestamp')!r}")
+                valid = False
+        if valid:
+            if b["height"] != a["height"] + 1:
+                errors.append(f"cadence pair {index} is not height-contiguous")
+            elif b["timestamp"] < a["timestamp"]:
+                errors.append(f"cadence pair {index} moves time backwards")
+            else:
+                pairs.append((a, b))
+    gaps = [(a["height"], b["timestamp"] - a["timestamp"]) for a, b in pairs]
     over15 = [g for g in gaps if g[1] > 15]
     over45 = [g for g in gaps if g[0] > 2 and g[1] > 45]
     allowed = []
     fatal = []
-    for a, b in zip(rows, rows[1:]):
+    for a, b in pairs:
         height = a["height"]
         seconds = b["timestamp"] - a["timestamp"]
         if height <= 2 or seconds <= 15:
             continue
         if gap_after_height is not None and height < gap_after_height:
             continue
-        if (restart_window is not None
-                and a["timestamp"] <= restart_window[2]
-                and b["timestamp"] >= restart_window[1]):
+        missed_slots = list(range(a["timestamp"] + 10, b["timestamp"], 10))
+        if (restart_window is not None and seconds % 10 == 0 and missed_slots
+                and all(restart_window[1] <= slot <= restart_window[2]
+                        for slot in missed_slots)):
             allowed.append({"height": height, "seconds": seconds,
                             "previousTimestamp": a["timestamp"],
                             "nextTimestamp": b["timestamp"],
+                            "missedSlots": missed_slots,
                             "restartNode": restart_window[0]})
         else:
             fatal.append((height, seconds))
-    return over15, over45, allowed, fatal
+    return over15, over45, allowed, fatal, errors
 
 
 def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
@@ -261,6 +329,8 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
     v0010_nodes = DEFAULT_V0010 if v0010_nodes is None else v0010_nodes
     fronts = {n: frontier(n, exec_mode) for n in NODES}
     heights = {n: int(f["currentHeight"]) for n, f in fronts.items()}
+    # The common heights are now observed; later validation is not clock time.
+    read_time = time.time()
     common = min(heights.values())
 
     # Comparing only the lowest frontier misses a fork among nodes that have
@@ -287,18 +357,45 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
         if len(present) > 1:
             chain_errors.append(f"height {height}: contradictory momentum hashes: {served}")
     hashes = hashes_by_height[str(common)]
-    one_chain = not chain_errors
+
+    window_errors = []
+    if window < 1:
+        window_errors.append(f"history window must be positive, got {window}")
+    if common < window:
+        window_errors.append(f"common height {common} is below requested full window {window}")
+    if gap_after_height is not None and gap_after_height < 0:
+        window_errors.append(f"cadence checkpoint must be nonnegative, got {gap_after_height}")
+    if gap_after_height is not None and gap_after_height > common:
+        window_errors.append(f"cadence checkpoint {gap_after_height} exceeds common height {common}")
 
     first = max(1, common - window + 1)
-    page = result("rpc", "ledger.getMomentumsByHeight", [first, common - first + 1], exec_mode) or {}
-    rows = page.get("list") or []
+    history_first = first
+    if gap_after_height is not None and 1 <= gap_after_height < first:
+        # Include the pair crossing the last accepted checkpoint.
+        history_first = gap_after_height
+    raw_rows, history_read_errors = momentum_history(history_first, common, exec_mode)
+    rows = raw_rows[first - history_first:]
     counts, missing, extra, producer_errors = production_errors(
         rows, expected_producers(), first, common)
+
+    history_errors = []
+    common_hashes = {h for h in hashes.values() if h is not None}
+    if len(common_hashes) == 1:
+        common_hash = next(iter(common_hashes))
+        if not raw_rows:
+            history_errors.append(f"history has no row for agreed height {common} hash {common_hash}")
+        else:
+            last = raw_rows[-1]
+            if (not isinstance(last, dict) or last.get("height") != common
+                    or last.get("hash") != common_hash):
+                history_errors.append(f"history does not end at agreed height {common} hash {common_hash}")
+    one_chain = not chain_errors and not history_errors
+
     # Genesis and the first two produced momentums include process startup.
-    # Afterwards, gaps over 15s fail unless scoped out or explicitly tied to
-    # the one recorded rolling restart window.
-    big_gaps, over45_gaps, allowed_restart_gaps, fatal_gaps = cadence_gaps(
-        rows, gap_after_height, restart_window)
+    # Afterwards, gaps over 15s fail unless every missed slot belongs to the
+    # recorded rolling restart interval. Cadence starts at the last checkpoint.
+    big_gaps, over45_gaps, allowed_restart_gaps, fatal_gaps, cadence_errors = cadence_gaps(
+        raw_rows, gap_after_height, restart_window)
     gap_errors = [f"momentum gap at height {h} is {seconds}s, over 15s"
                   for h, seconds in fatal_gaps]
     containers = {n: restarts(n) for n in NODES}
@@ -315,15 +412,18 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
             container_errors.append(f"{n}: container status is {r['status']}, want running")
         if r["restartCount"] != 0:
             container_errors.append(f"{n}: container RestartCount is {r['restartCount']}, want 0")
-    errors = (chain_errors + producer_errors + gap_errors + versions_bad
-              + state_errors + container_errors)
+    errors = (window_errors + history_read_errors + chain_errors + history_errors + producer_errors
+              + cadence_errors + gap_errors + versions_bad + state_errors + container_errors)
     return {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "readTime": read_time,
         "commonHeight": common, "heights": heights, "hashes": hashes,
+        "commonHash": next(iter(common_hashes)) if len(common_hashes) == 1 else None,
         "hashesByHeight": hashes_by_height, "oneChain": one_chain,
         "syncStates": states, "producers": counts,
         "producerWindow": {"from": first, "to": common, "count": len(rows),
                            "missing": missing, "extra": extra, "errors": producer_errors},
+        "cadenceWindow": {"from": history_first, "to": common, "count": len(raw_rows)},
         "versions": infos, "versionKinds": kinds, "versionErrors": versions_bad,
         "expectedVersionSplit": {"dev": dev_nodes, "v0.0.10": v0010_nodes},
         "gapsOver15s": big_gaps, "gapsOver45s": over45_gaps,
@@ -336,6 +436,9 @@ def snapshot(window, exec_mode, dev_nodes=None, v0010_nodes=None,
 
 
 def cmd_check(args):
+    if args.window < 1:
+        print("check: --window must be positive", file=sys.stderr)
+        return 2
     restart_values = (args.restart_start, args.restart_end, args.restart_node)
     if any(v is not None for v in restart_values) and not all(v is not None for v in restart_values):
         print("check: --restart-start, --restart-end and --restart-node must be used together",
@@ -369,12 +472,14 @@ def cmd_wait(args):
     deadline = time.time() + args.deadline
     while True:
         try:
-            f = frontier("rpc", args.exec)
-            if int(f["currentHeight"]) >= args.height:
-                print(f"rpc frontier {f['currentHeight']} >= {args.height}")
+            fronts = {n: frontier(n, args.exec) for n in NODES}
+            heights = {n: int(f["currentHeight"]) for n, f in fronts.items()}
+            common = min(heights.values())
+            if common >= args.height:
+                print(f"all twelve nodes have common height {common} >= {args.height}")
                 return 0
         except Exception as e:
-            print(f"waiting for rpc: {e}", file=sys.stderr)
+            print(f"waiting for all twelve nodes: {e}", file=sys.stderr)
         if time.time() > deadline:
             print(f"wait --height {args.height}: deadline exceeded", file=sys.stderr)
             return 1
@@ -398,11 +503,16 @@ def cmd_wait_sync(args):
         time.sleep(5)
 
 
-def find_producer_momentum(rows, address, after_height):
-    """Return the first matching momentum strictly after the boundary."""
+def find_producer_momentum(rows, address, after_height, after_timestamp=None):
+    """Return matching production after both generation boundaries."""
     for m in rows:
-        if m.get("height", 0) > after_height and m.get("producer") == address:
-            return m
+        if m.get("height", 0) <= after_height or m.get("producer") != address:
+            continue
+        if after_timestamp is not None:
+            timestamp = m.get("timestamp")
+            if type(timestamp) is not int or timestamp < after_timestamp:
+                continue
+        return m
     return None
 
 
@@ -436,7 +546,8 @@ def cmd_wait_producer(args):
                 rows = page.get("list") or []
                 if [m.get("height") for m in rows] != list(range(next_height, end + 1)):
                     raise RuntimeError(f"noncontiguous canonical page at {next_height}..{end}")
-                found = find_producer_momentum(rows, address, args.after_height)
+                found = find_producer_momentum(rows, address, args.after_height,
+                                               getattr(args, "after_timestamp", None))
                 if found:
                     print(f"{args.node} produced height {found['height']} hash {found.get('hash')}")
                     return 0
@@ -468,6 +579,17 @@ def normalize(obj, method=None, dev=False, path=()):
     if isinstance(obj, list):
         return [normalize(v, method, dev, path + (i,)) for i, v in enumerate(obj)]
     return obj
+
+
+def json_equal(a, b):
+    """Compare JSON values without Python's bool/int numeric coercion."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    return a == b
 
 
 def diff_frontiers(exec_mode):
@@ -509,22 +631,25 @@ def cmd_diff(args):
         if method == "ledger.getMomentumsByHeight":
             params = [fixed_from, common - fixed_from + 1]
         a_err = b_err = None
+        a_exc = b_exc = None
         try:
             a = normalize(result("rpc", method, params, args.exec), method, dev=True)
         except Exception as e:
-            a, a_err = None, str(e)
+            a, a_err, a_exc = None, str(e), e
         try:
             b = normalize(result("observer", method, params, args.exec), method, dev=False)
         except Exception as e:
-            b, b_err = None, str(e)
+            b, b_err, b_exc = None, str(e), e
         if a_err or b_err:
             missing = "v0.0.10" if b_err and not a_err else ("dev" if a_err and not b_err else None)
-            if missing and METHOD_GAPS.get(method) == missing and "-32601" in (a_err or b_err):
+            exception = b_exc if missing == "v0.0.10" else a_exc
+            if (missing and METHOD_GAPS.get(method) == missing
+                    and isinstance(exception, RPCError) and exception.code == -32601):
                 gaps.append({"method": method, "missingOn": missing})
             else:
                 diffs.append({"method": method, "devError": a_err, "v0010Error": b_err})
             continue
-        if a != b:
+        if not json_equal(a, b):
             diffs.append({"method": method, "dev": a, "v0010": b})
 
     after, after_errors = diff_frontiers(args.exec)
@@ -541,7 +666,10 @@ def cmd_diff(args):
         "selectedMethods": [method for method, _ in GETTERS],
         "anchor": {"height": common, "before": before, "after": after,
                    "errors": anchor_errors},
-        "intendedMethodGaps": gaps, "unintendedDiffs": diffs, "ok": ok,
+        "intendedMethodGaps": gaps,
+        "excludedMethods": [{"method": m, "reason": reason}
+                            for m, reason in sorted(EXCLUDED_GETTERS.items())],
+        "unintendedDiffs": diffs, "ok": ok,
     }
     print(json.dumps(report, indent=2))
     return 0 if ok else 1
@@ -552,20 +680,65 @@ def common_height_stalled(last_advance, now):
     return last_advance is not None and now - last_advance > 45
 
 
-def run_driver(command, out_file):
-    """Run once and preserve the complete combined stdout/stderr stream."""
+def run_driver(command, out_file, timeout):
+    """Run once with a hard bound and preserve all combined output."""
     started = time.time()
-    proc = subprocess.run(command, shell=True, stdout=subprocess.PIPE,
-                          stderr=subprocess.STDOUT)
-    output = proc.stdout or b""
+    proc = subprocess.Popen(command, shell=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, start_new_session=True)
+    timed_out = False
+    try:
+        output, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        output, _ = proc.communicate()
+    output = output or b""
     directory = os.path.dirname(os.path.abspath(out_file))
     prefix = os.path.basename(out_file) + ".driver-"
     fd, path = tempfile.mkstemp(prefix=prefix, suffix=".log", dir=directory)
     with os.fdopen(fd, "wb") as f:
         f.write(output)
-    return {"cmd": command, "path": path, "exit": proc.returncode,
-            "seconds": round(time.time() - started, 3),
-            "sha256": hashlib.sha256(output).hexdigest()}
+    result = {"cmd": command, "path": path, "exit": proc.returncode,
+              "seconds": round(time.time() - started, 3),
+              "sha256": hashlib.sha256(output).hexdigest()}
+    if timed_out:
+        result.update({"exit": 124, "timedOut": True,
+                       "error": f"driver exceeded {timeout}s; its process group was killed"})
+    return result
+
+
+def common_checkpoint(snap):
+    """Return the agreed (height, hash), or why a snapshot has none."""
+    common = snap.get("commonHeight")
+    if type(common) is not int or common < 1:
+        return None, f"invalid common height {common!r}"
+    hashes = snap.get("hashes")
+    if not isinstance(hashes, dict):
+        return None, "snapshot has no common-height hash map"
+    values = {h for h in hashes.values() if isinstance(h, str) and h}
+    if (len(values) != 1 or len(hashes) != len(NODES)
+            or any(not isinstance(h, str) or not h for h in hashes.values())):
+        return None, "snapshot has no single common-height hash on every node"
+    return (common, next(iter(values))), None
+
+
+def checkpoint_errors(previous, current_height, exec_mode):
+    """Require every node still to serve the last accepted canonical point."""
+    height, hash_ = previous
+    if current_height < height:
+        return [f"common height regressed from {height} to {current_height}"]
+    errors = []
+    for node in NODES:
+        try:
+            m = momentum_at(node, height, exec_mode)
+            if not isinstance(m, dict) or m.get("height") != height or m.get("hash") != hash_:
+                errors.append(f"{node} no longer serves accepted height {height} hash {hash_}")
+        except Exception as e:
+            errors.append(f"{node} cannot confirm accepted height {height} hash {hash_}: {e}")
+    return errors
 
 
 def cmd_soak(args):
@@ -575,44 +748,72 @@ def cmd_soak(args):
     if not math.isfinite(args.interval) or args.interval <= 0:
         print("soak: --interval must be finite and positive", file=sys.stderr)
         return 2
+    if args.window < 1:
+        print("soak: --window must be positive", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.driver_timeout) or args.driver_timeout <= 0:
+        print("soak: --driver-timeout must be finite and positive", file=sys.stderr)
+        return 2
+    if not math.isfinite(args.driver_every) or args.driver_every < 0:
+        print("soak: --driver-every must be finite and nonnegative", file=sys.stderr)
+        return 2
     if args.require_driver and not args.driver_cmd:
         print("soak: --require-driver needs a non-empty --driver-cmd", file=sys.stderr)
         return 2
     end = time.time() + args.minutes * 60
     last_driver = 0.0
-    highest_common = None
+    checkpoint = None
     last_advance = None
     rounds = fails = 0
     dev_nodes = parse_node_set(args.dev_nodes)
     v0010_nodes = parse_node_set(args.v0010_nodes)
     with open(args.out, "a") as out:
         while time.time() < end:
+            previous = checkpoint
             try:
-                snap = snapshot(args.window, args.exec, dev_nodes, v0010_nodes)
+                snap = snapshot(args.window, args.exec, dev_nodes, v0010_nodes,
+                                gap_after_height=previous[0] if previous else None)
             except Exception as e:
                 snap = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "ok": False, "error": str(e)[-500:]}
             rounds += 1
-            now = time.time()
-            common = snap.get("commonHeight")
-            valid_common = isinstance(common, int) and not isinstance(common, bool)
-            if snap.get("ok") is True and valid_common:
-                if highest_common is None or common > highest_common:
-                    highest_common = common
-                    last_advance = now
-                if common_height_stalled(last_advance, now):
-                    elapsed = now - last_advance
+            if snap.get("ok") is True:
+                current, checkpoint_error = common_checkpoint(snap)
+                read_time = snap.get("readTime")
+                if checkpoint_error:
                     snap["ok"] = False
-                    snap["commonHeightStallSeconds"] = round(elapsed, 3)
-                    snap.setdefault("errors", []).append(
-                        f"commonHeight has not advanced for {elapsed:.3f}s, over 45s")
+                    snap.setdefault("errors", []).append(checkpoint_error)
+                elif (type(read_time) not in (int, float)
+                      or not math.isfinite(read_time)):
+                    snap["ok"] = False
+                    snap.setdefault("errors", []).append("snapshot has no finite readTime")
+                else:
+                    continuity = (checkpoint_errors(previous, current[0], args.exec)
+                                  if previous else [])
+                    if continuity:
+                        snap["ok"] = False
+                        snap["oneChain"] = False
+                        snap.setdefault("errors", []).extend(continuity)
+                    else:
+                        if previous is None or current[0] > previous[0]:
+                            last_advance = read_time
+                        checkpoint = current
+                    if common_height_stalled(last_advance, read_time):
+                        elapsed = read_time - last_advance
+                        snap["ok"] = False
+                        snap["commonHeightStallSeconds"] = round(elapsed, 3)
+                        snap.setdefault("errors", []).append(
+                            f"commonHeight has not advanced for {elapsed:.3f}s, over 45s")
             if not snap["ok"]:
                 fails += 1
             if args.driver_cmd and time.time() - last_driver >= args.driver_every:
                 last_driver = time.time()
-                snap["driver"] = run_driver(args.driver_cmd, args.out)
+                snap["driver"] = run_driver(args.driver_cmd, args.out, args.driver_timeout)
                 if snap["driver"]["exit"] != 0:
                     fails += 1
+                    snap["ok"] = False
+                    snap.setdefault("errors", []).append(
+                        snap["driver"].get("error", f"driver exited {snap['driver']['exit']}"))
             out.write(json.dumps(snap) + "\n")
             out.flush()
             print(json.dumps({"round": rounds, "fails": fails, "height": snap.get("commonHeight"),
@@ -639,6 +840,8 @@ def main():
     p = sub.add_parser("wait-producer")
     p.add_argument("--node", required=True)
     p.add_argument("--after-height", type=int, required=True)
+    p.add_argument("--after-timestamp", type=int,
+                   help="ignore delayed old-generation momentums with earlier slots")
     p.add_argument("--deadline", type=float, default=600)
     p.set_defaults(fn=cmd_wait_producer)
     for name, fn in (("check", cmd_check), ("soak", cmd_soak)):
@@ -657,6 +860,8 @@ def main():
             p.add_argument("--interval", type=float, default=30)
             p.add_argument("--out", required=True)
             p.add_argument("--driver-every", type=float, default=1800)
+            p.add_argument("--driver-timeout", type=float, default=1500,
+                           help="kill the driver process group after this many seconds")
             p.add_argument("--driver-cmd", default="")
             p.add_argument("--require-driver", action="store_true",
                            help="fail argument validation unless --driver-cmd is set")

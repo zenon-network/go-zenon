@@ -12,6 +12,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -204,6 +205,15 @@ class ProducerWaitChecks(unittest.TestCase):
         self.assertEqual(62, found["height"])
         self.assertEqual("hash-62", found["hash"])
 
+    def test_generation_timestamp_excludes_delayed_old_production(self):
+        rows = [{"height": 61, "producer": self.address, "timestamp": 999},
+                {"height": 62, "producer": self.address, "timestamp": 1000}]
+        found = mixed.find_producer_momentum(rows, self.address, 60, after_timestamp=1000)
+        self.assertEqual(62, found["height"])
+        rows[1]["timestamp"] = None
+        self.assertIsNone(mixed.find_producer_momentum(
+            rows, self.address, 60, after_timestamp=1000))
+
     def test_pure_helper_not_found(self):
         rows = [{"height": height, "producer": "z1other"} for height in range(61, 91)]
         self.assertIsNone(mixed.find_producer_momentum(rows, self.address, 60))
@@ -270,6 +280,25 @@ class ProducerWaitChecks(unittest.TestCase):
                 code = mixed.cmd_wait_producer(args)
         self.assertEqual(1, code)
         sleep.assert_not_called()
+
+
+class CommonWaitChecks(unittest.TestCase):
+    def test_wait_requires_every_node_not_only_rpc(self):
+        heights = {n: 60 for n in mixed.NODES}
+        heights["observer"] = 59
+        args = argparse.Namespace(height=60, deadline=0, exec=False)
+        with mock.patch.object(mixed, "frontier",
+                               side_effect=lambda node, exec_mode: {"currentHeight": heights[node]}), \
+                mock.patch.object(mixed.time, "time", side_effect=[1000, 1001]), \
+                mock.patch.object(mixed.time, "sleep"), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(1, mixed.cmd_wait(args))
+        heights["observer"] = 60
+        with mock.patch.object(mixed, "frontier",
+                               side_effect=lambda node, exec_mode: {"currentHeight": heights[node]}), \
+                mock.patch.object(mixed.time, "time", return_value=1000), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(0, mixed.cmd_wait(args))
 
 
 class NormalizationChecks(unittest.TestCase):
@@ -358,17 +387,24 @@ class SnapshotChecks(unittest.TestCase):
 
         def fake_momentum(node, height, exec_mode=False):
             momentum_calls.append((node, height))
-            value = hash_overrides.get((node, height), f"chain-{height}")
+            value = hash_overrides.get((node, height), f"hash-{height}")
             if isinstance(value, Exception):
                 raise value
             if value is None:
                 return None
             return {"height": height, "hash": value}
 
+        self.history_calls = []
+        history_origin = next((r.get("height") for r in rows
+                               if isinstance(r, dict) and type(r.get("height")) is int), 1)
+
         def fake_result(node, method, params=None, exec_mode=False):
             if method == "ledger.getMomentumsByHeight":
                 self.assertEqual("rpc", node)
-                return {"list": rows}
+                self.history_calls.append(params)
+                first, count = params
+                offset = first - history_origin
+                return {"list": rows[offset:offset + count] if offset >= 0 else []}
             if method == "stats.processInfo":
                 if node in mixed.DEFAULT_DEV:
                     return {"version": "v0.0.10-alphanet-1-gabc", "commit": "devsha"}
@@ -457,18 +493,29 @@ class SnapshotChecks(unittest.TestCase):
         self.assertFalse(snap["ok"])
         self.assertTrue(any("over 15s" in e for e in snap["errors"]))
 
-    def test_restart_overlapping_gap_is_allowed_and_reported_separately(self):
+    def test_restart_covering_the_missed_slot_is_allowed_and_reported(self):
+        rows = momentum_rows(self.expected)
+        for row in rows[3:]:
+            row["timestamp"] += 10
+        snap, _ = self.run_snapshot(
+            rows=rows, restart_window=("pillar3", 1035, 1045))
+        self.assertTrue(snap["ok"], snap["errors"])
+        self.assertEqual([], snap["fatalGaps"])
+        self.assertEqual([3], [g["height"] for g in snap["allowedRestartGaps"]])
+        self.assertEqual([1040], snap["allowedRestartGaps"][0]["missedSlots"])
+        self.assertEqual("pillar3", snap["allowedRestartGaps"][0]["restartNode"])
+        self.assertEqual({"node": "pillar3", "start": 1035, "end": 1045},
+                         snap["restartWindow"])
+
+    def test_restart_starting_after_the_missed_slot_does_not_excuse_it(self):
         rows = momentum_rows(self.expected)
         for row in rows[3:]:
             row["timestamp"] += 10
         snap, _ = self.run_snapshot(
             rows=rows, restart_window=("pillar3", 1045, 1055))
-        self.assertTrue(snap["ok"], snap["errors"])
-        self.assertEqual([], snap["fatalGaps"])
-        self.assertEqual([3], [g["height"] for g in snap["allowedRestartGaps"]])
-        self.assertEqual("pillar3", snap["allowedRestartGaps"][0]["restartNode"])
-        self.assertEqual({"node": "pillar3", "start": 1045, "end": 1055},
-                         snap["restartWindow"])
+        self.assertFalse(snap["ok"])
+        self.assertEqual([], snap["allowedRestartGaps"])
+        self.assertEqual([(3, 20)], snap["fatalGaps"])
 
     def test_restart_nonoverlapping_gap_still_fails(self):
         rows = momentum_rows(self.expected)
@@ -504,6 +551,57 @@ class SnapshotChecks(unittest.TestCase):
         snap, _ = self.run_snapshot(rows=rows)
         self.assertEqual([], snap["gapsOver45s"])
         self.assertTrue(snap["ok"], snap["errors"])
+
+    def test_history_must_end_at_the_hash_that_passed_agreement(self):
+        snap, _ = self.run_snapshot(
+            hash_overrides={(n, 60): "chain-60" for n in mixed.NODES})
+        self.assertFalse(snap["ok"])
+        self.assertTrue(any("history does not end at agreed height 60" in e
+                            for e in snap["errors"]))
+
+    def test_null_history_row_fails_without_cadence_exception(self):
+        rows = momentum_rows(self.expected)
+        rows[10] = None
+        snap, _ = self.run_snapshot(rows=rows)
+        self.assertFalse(snap["ok"])
+        self.assertTrue(any("row 10 is not an object" in e for e in snap["errors"]))
+        self.assertTrue(any("cadence pair" in e and "not an object" in e
+                            for e in snap["errors"]))
+
+    def test_restart_exemption_rejects_non_slot_aligned_and_partly_outside_gaps(self):
+        for last_advance, restart in ((25, (1035, 1055)), (40, (1045, 1055))):
+            rows = momentum_rows(self.expected)
+            for row in rows[3:]:
+                row["timestamp"] += last_advance - 10
+            snap, _ = self.run_snapshot(rows=rows, restart_window=("pillar3", *restart))
+            self.assertFalse(snap["ok"])
+            self.assertEqual([], snap["allowedRestartGaps"])
+            self.assertEqual([(3, last_advance)], snap["fatalGaps"])
+
+    def test_short_common_history_does_not_claim_a_full_sixty_rows(self):
+        heights = {n: 59 for n in mixed.NODES}
+        snap, _ = self.run_snapshot(heights=heights, rows=momentum_rows(self.expected, count=59))
+        self.assertFalse(snap["ok"])
+        self.assertTrue(any("below requested full window 60" in e for e in snap["errors"]))
+
+    def test_cadence_pages_from_the_previous_checkpoint(self):
+        heights = {n: 161 for n in mixed.NODES}
+        rows = momentum_rows(self.expected, first=100, count=62)
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=100)
+        self.assertTrue(snap["ok"], snap["errors"])
+        self.assertEqual([[100, 62]], self.history_calls)
+        self.assertEqual({"from": 102, "to": 161, "count": 60},
+                         {k: snap["producerWindow"][k] for k in ("from", "to", "count")})
+        self.assertEqual({"from": 100, "to": 161, "count": 62}, snap["cadenceWindow"])
+
+    def test_cadence_history_respects_the_rpc_page_limit(self):
+        heights = {n: 1025 for n in mixed.NODES}
+        rows = momentum_rows(self.expected, count=1025)
+        snap, _ = self.run_snapshot(heights=heights, rows=rows, gap_after_height=1)
+        self.assertTrue(snap["ok"], snap["errors"])
+        self.assertEqual([[1, 1024], [1025, 1]], self.history_calls)
+        self.assertEqual(60, snap["producerWindow"]["count"])
+        self.assertEqual(1025, snap["cadenceWindow"]["count"])
 
     def test_exact_version_mapping_is_retained(self):
         snap, _ = self.run_snapshot()
@@ -558,14 +656,17 @@ class DiffChecks(unittest.TestCase):
 
     def test_selected_scope_fixed_height_and_intended_plasma_gap(self):
         self.overrides[("rpc", "embedded.plasma.getVariables")] = {"basePlasma": 21000}
-        self.overrides[("observer", "embedded.plasma.getVariables")] = RuntimeError(
-            "observer embedded.plasma.getVariables: {'code': -32601, 'message': 'missing'}")
+        self.overrides[("observer", "embedded.plasma.getVariables")] = mixed.RPCError(
+            "observer", "embedded.plasma.getVariables", {"code": -32601, "message": "missing"})
         code, report = self.run_diff()
         self.assertEqual(0, code, report)
         self.assertTrue(report["ok"])
         self.assertEqual("selected read-only methods; not complete RPC coverage",
                          report["scope"])
-        self.assertEqual(12, len(report["selectedMethods"]))
+        self.assertEqual(11, len(report["selectedMethods"]))
+        self.assertNotIn("ledger.getAccountInfoByAddress", report["selectedMethods"])
+        self.assertEqual("ledger.getAccountInfoByAddress", report["excludedMethods"][0]["method"])
+        self.assertFalse(any(m == "ledger.getAccountInfoByAddress" for _, m, _ in self.params))
         self.assertEqual([{"method": "embedded.plasma.getVariables", "missingOn": "v0.0.10"}],
                          report["intendedMethodGaps"])
         ledger_params = [p for n, m, p in self.params
@@ -625,6 +726,37 @@ class DiffChecks(unittest.TestCase):
         self.assertIn("embedded.token.getAll",
                       [d["method"] for d in report["unintendedDiffs"]])
 
+    def test_error_diagnostic_containing_32601_is_not_a_method_gap(self):
+        self.overrides[("rpc", "embedded.plasma.getVariables")] = {"basePlasma": 21000}
+        self.overrides[("observer", "embedded.plasma.getVariables")] = mixed.RPCError(
+            "observer", "embedded.plasma.getVariables",
+            {"code": -32603, "message": "internal error", "data": "wrapped -32601"})
+        code, report = self.run_diff()
+        self.assertEqual(1, code)
+        self.assertEqual([], report["intendedMethodGaps"])
+        self.assertIn("embedded.plasma.getVariables",
+                      [d["method"] for d in report["unintendedDiffs"]])
+
+    def test_transport_error_text_containing_32601_is_not_a_method_gap(self):
+        self.overrides[("rpc", "embedded.plasma.getVariables")] = {"basePlasma": 21000}
+        self.overrides[("observer", "embedded.plasma.getVariables")] = RuntimeError(
+            "transport diagnostic mentions -32601")
+        code, report = self.run_diff()
+        self.assertEqual(1, code)
+        self.assertEqual([], report["intendedMethodGaps"])
+
+    def test_boolean_and_integer_wire_types_differ_even_nested(self):
+        self.assertFalse(mixed.json_equal({"list": [{"version": 1}]},
+                                         {"list": [{"version": True}]}))
+        self.assertTrue(mixed.json_equal({"list": [{"version": 1}]},
+                                        {"list": [{"version": 1}]}))
+        self.overrides[("rpc", "ledger.getMomentumsByHeight")] = {"list": [{"version": 1}]}
+        self.overrides[("observer", "ledger.getMomentumsByHeight")] = {"list": [{"version": True}]}
+        code, report = self.run_diff()
+        self.assertEqual(1, code)
+        self.assertIn("ledger.getMomentumsByHeight",
+                      [d["method"] for d in report["unintendedDiffs"]])
+
     def test_only_dev_momentum_price_additions_are_ignored(self):
         dev = {"list": [{"height": 55, "version": 1, "publicKey": "key",
                          "nextWorkPrice": 100, "nextFusionPrice": 200}]}
@@ -665,22 +797,33 @@ class SoakChecks(unittest.TestCase):
             "dev_nodes": ",".join(mixed.DEFAULT_DEV),
             "v0010_nodes": ",".join(mixed.DEFAULT_V0010),
             "minutes": 0.0002, "interval": 0.01,
-            "out": out, "driver_every": 0.0,
+            "out": out, "driver_every": 0.0, "driver_timeout": 5.0,
             "driver_cmd": "", "require_driver": False,
         }
         values.update(changes)
         return argparse.Namespace(**values)
 
-    def run_soak(self, args, clock=None, snapshots=None):
+    def run_soak(self, args, clock=None, snapshots=None, checkpoint_results=None):
         clock = clock or FakeClock()
         stdout = io.StringIO()
-        snapshot_patch = (mock.patch.object(mixed, "snapshot",
-                                            return_value={"ok": True, "commonHeight": 60})
-                          if snapshots is None else
-                          mock.patch.object(mixed, "snapshot", side_effect=snapshots))
+        supplied = iter(copy.deepcopy(snapshots)) if snapshots is not None else None
+
+        def fake_snapshot(*unused, **kwargs):
+            snap = {"ok": True, "commonHeight": 60} if supplied is None else next(supplied)
+            if snap.get("ok") is True and "commonHeight" in snap:
+                snap.setdefault("readTime", clock.time())
+                snap.setdefault("hashes", {
+                    n: f"hash-{snap['commonHeight']}" for n in mixed.NODES})
+            return snap
+
+        checkpoint_patch = (mock.patch.object(mixed, "checkpoint_errors",
+                                              side_effect=checkpoint_results)
+                            if checkpoint_results is not None else
+                            mock.patch.object(mixed, "checkpoint_errors", return_value=[]))
         with mock.patch.object(mixed.time, "time", side_effect=clock.time), \
                 mock.patch.object(mixed.time, "sleep", side_effect=clock.sleep), \
-                snapshot_patch, contextlib.redirect_stdout(stdout):
+                mock.patch.object(mixed, "snapshot", side_effect=fake_snapshot), \
+                checkpoint_patch, contextlib.redirect_stdout(stdout):
             code = mixed.cmd_soak(args)
         return code, stdout.getvalue()
 
@@ -752,6 +895,7 @@ class SoakChecks(unittest.TestCase):
             with open(out) as f:
                 record = json.loads(f.readline())
             self.assertEqual(7, record["driver"]["exit"])
+            self.assertFalse(record["ok"])
 
     def test_failed_snapshot_fails_soak(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -800,6 +944,83 @@ class SoakChecks(unittest.TestCase):
                 rounds = [json.loads(line) for line in f]
             self.assertNotIn("commonHeightStallSeconds", rounds[1])
             self.assertNotIn("commonHeightStallSeconds", rounds[2])
+
+    def test_driver_timeout_kills_group_and_preserves_partial_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            command = ("python3 -c 'import subprocess,time; print(\"partial\",flush=True); "
+                       "subprocess.Popen([\"sleep\",\"60\"]); time.sleep(60)'")
+            started = time.monotonic()
+            code, _ = self.run_soak(self.args(
+                out, minutes=0.0001, driver_cmd=command, driver_timeout=0.05))
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual(1, code)
+            with open(out) as f:
+                record = json.loads(f.readline())
+            driver = record["driver"]
+            self.assertEqual(124, driver["exit"])
+            self.assertTrue(driver["timedOut"])
+            self.assertFalse(record["ok"])
+            with open(driver["path"], "rb") as f:
+                self.assertEqual(b"partial\n", f.read())
+
+    def test_stall_clock_uses_height_read_time_not_validation_completion(self):
+        snapshots = [{"ok": True, "commonHeight": 60, "readTime": 1000},
+                     {"ok": True, "commonHeight": 60, "readTime": 1030}]
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            # The second read is at t=1030; validation completes at t=1050.
+            code, _ = self.run_soak(self.args(out, minutes=1, interval=50), snapshots=snapshots)
+            self.assertEqual(0, code)
+            with open(out) as f:
+                rounds = [json.loads(line) for line in f]
+            self.assertEqual(2, len(rounds))
+            self.assertTrue(all(r["ok"] for r in rounds))
+
+    def test_new_snapshot_must_extend_the_previous_accepted_hash(self):
+        snapshots = [{"ok": True, "commonHeight": 60},
+                     {"ok": True, "commonHeight": 61}]
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            code, _ = self.run_soak(
+                self.args(out, minutes=0.9, interval=46), snapshots=snapshots,
+                checkpoint_results=[["rpc no longer serves accepted height 60 hash hash-60"]])
+            self.assertEqual(1, code)
+            with open(out) as f:
+                rounds = [json.loads(line) for line in f]
+            self.assertTrue(rounds[0]["ok"])
+            self.assertFalse(rounds[1]["ok"])
+            self.assertFalse(rounds[1]["oneChain"])
+            self.assertIn("no longer serves accepted height 60", rounds[1]["errors"][0])
+
+    def test_checkpoint_helper_detects_replacement_and_regression(self):
+        with mock.patch.object(mixed, "momentum_at",
+                               return_value={"height": 60, "hash": "accepted"}) as at:
+            self.assertEqual([], mixed.checkpoint_errors((60, "accepted"), 61, False))
+        with mock.patch.object(mixed, "momentum_at",
+                               return_value={"height": 60, "hash": "replacement"}):
+            errors = mixed.checkpoint_errors((60, "accepted"), 61, False)
+            self.assertEqual(12, len(errors))
+        with mock.patch.object(mixed, "momentum_at") as at:
+            errors = mixed.checkpoint_errors((60, "accepted"), 59, False)
+            self.assertTrue(any("regressed" in e for e in errors))
+            at.assert_not_called()
+
+    def test_invalid_driver_timeout_and_window_fail_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            for value in (0, -1, math.nan, math.inf, -math.inf):
+                with self.subTest(field="driver_timeout", value=value):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        code, _ = self.run_soak(self.args(out, driver_timeout=value))
+                    self.assertEqual(2, code)
+                    self.assertFalse(os.path.exists(out))
+            for value in (0, -1):
+                with self.subTest(field="window", value=value):
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        code, _ = self.run_soak(self.args(out, window=value))
+                    self.assertEqual(2, code)
+                    self.assertFalse(os.path.exists(out))
 
     def test_zero_completed_rounds_fails(self):
         with tempfile.TemporaryDirectory() as directory:

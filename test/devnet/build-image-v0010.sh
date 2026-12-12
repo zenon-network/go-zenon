@@ -16,11 +16,12 @@ BIN="${1:?usage: build-image-v0010.sh <znnd-binary> <expected-sha256>}"
 WANT="${2:?usage: build-image-v0010.sh <znnd-binary> <expected-sha256>}"
 IMAGE="${IMAGE:-go-zenon-devnet:v0.0.10}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-GOT="$(sha256sum "$BIN" | awk '{print $1}')"
-[ "$GOT" = "$WANT" ] || { echo "sha256 mismatch: got $GOT, want $WANT" >&2; exit 1; }
 CTX="$(mktemp -d)"
 trap 'rm -rf "$CTX"' EXIT
+# Check the exact staged bytes Docker will copy, not a replaceable source path.
 cp "$BIN" "$CTX/znnd"
+GOT="$(sha256sum "$CTX/znnd" | awk '{print $1}')"
+[ "$GOT" = "$WANT" ] || { echo "sha256 mismatch in staged binary: got $GOT, want $WANT" >&2; exit 1; }
 cp -R "$ROOT/docker/devnet" "$CTX/devnet"
 cat > "$CTX/Dockerfile" <<'DOCKER'
 FROM debian:trixie-slim
@@ -37,5 +38,5 @@ ENTRYPOINT ["/entrypoint.sh"]
 DOCKER
 docker build -q -t "$IMAGE" "$CTX"
 echo "image $IMAGE built from $BIN"
-sha256sum "$BIN"
+sha256sum "$CTX/znnd"
 docker run --rm --entrypoint znnd "$IMAGE" version | grep -E 'Version|Commit'

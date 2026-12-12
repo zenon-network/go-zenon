@@ -19,6 +19,25 @@ set -eu
 cd "$(dirname "$0")/../.."
 # DEVNET_NODES and DEVNET_COMPOSE_EXTRA extend the stock five-node teardown.
 NODES="${DEVNET_NODES:-pillar pillar2 pillar3 rpc observer}"
+# Fixed container names are global, while Compose projects are not. Resolve the
+# owner before any checkpoint/stop and use that exact project for removal. An
+# expected project (L5) additionally refuses to collect a stock/foreign chain.
+PROJECT="${DEVNET_EXPECT_PROJECT:-}"
+for n in $NODES syncnode; do
+  c="znnd-devnet-$n"
+  if owner=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c" 2>&1); then
+    [ -n "$owner" ] || { echo "down.sh: $c has no Compose project label; nothing was removed" >&2; exit 1; }
+    if [ -n "$PROJECT" ] && [ "$PROJECT" != "$owner" ]; then
+      echo "down.sh: $c belongs to project '$owner', expected '$PROJECT'; nothing was stopped or removed" >&2; exit 1
+    fi
+    PROJECT="$owner"
+  else
+    case "$owner" in
+      *"No such object"*|*"No such container"*|*"no such object"*|*"no such container"*) ;;
+      *) echo "down.sh: cannot ask docker about $c ($owner); nothing was removed" >&2; exit 1 ;;
+    esac
+  fi
+done
 if [ -n "${1:-}" ]; then
   D="$1"; mkdir -p "$D"
   [ -z "$(ls -A "$D")" ] || { echo "down.sh: $D is not empty; use a new directory for each run" >&2; exit 1; }
@@ -302,8 +321,13 @@ JOIN
   echo "error and critical lines: $(wc -l < "$D/error-lines.txt" | tr -d ' ') in $(ls "$D"/*.log | wc -l | tr -d ' ') logs; by message in $D/error-histogram.txt"
 fi
 # The nodes were stopped above, after the checkpoint; compose removes them
-# with their volumes. Mixed L5 passes its overlay through DEVNET_COMPOSE_EXTRA.
+# with their volumes from the project proven by their labels. Mixed L5 passes
+# its overlay through DEVNET_COMPOSE_EXTRA.
 EXTRA=""
 for f in ${DEVNET_COMPOSE_EXTRA:-}; do EXTRA="$EXTRA -f $f"; done
 # shellcheck disable=SC2086
-docker compose -f docker-compose.yml $EXTRA --profile sync down -v
+if [ -n "$PROJECT" ]; then
+  docker compose -p "$PROJECT" -f docker-compose.yml $EXTRA --profile sync down -v
+else
+  docker compose -f docker-compose.yml $EXTRA --profile sync down -v
+fi
