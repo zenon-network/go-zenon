@@ -180,8 +180,3 @@ volumes:
     driver: local
   pillar10-data:
     driver: local
-
-# Keep the dedicated L5 network distinct from a stock checkout's network too.
-networks:
-  devnet:
-    name: znnd-devnet-l5
