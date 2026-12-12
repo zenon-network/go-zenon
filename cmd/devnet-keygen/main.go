@@ -389,16 +389,14 @@ func run(force bool, t topologySpec, genesisPath string) error {
 		producer := addrs[p.ProducerIndex]
 		bootstrapPeers := excludeEntry(allMaddrs, maddrs[p.Role])
 		seeders := excludeEntry(allEnodes, enodes[p.Role])
-		// Stock keeps its historical bootstrap exception. L5 instead holds the
-		// bootstrap at genesis until the full mesh exists, so formation delays
+		// Stock keeps its historical bootstrap exception. L5 instead holds every
+		// producer at genesis until the full mesh exists, so formation delays
 		// do not become missing production slots before the rehearsal starts.
 		minPeers := 1
-		if p.IsBootstrap {
-			if t.name == topologyL5 {
-				minPeers = t.minConnectedPeers
-			} else {
-				minPeers = 0
-			}
+		if t.name == topologyL5 {
+			minPeers = t.minConnectedPeers
+		} else if p.IsBootstrap {
+			minPeers = 0
 		}
 		cfgPath := filepath.Join(p.Dir, "config.json")
 		if err := writePillarConfig(cfgPath, p.Role, producer, p.ProducerIndex, seeders, bootstrapPeers, minPeers, t.minConnectedPeers); err != nil {

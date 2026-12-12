@@ -419,10 +419,7 @@ func TestL5RunGeneratesFullMesh(t *testing.T) {
 			cfg.Producer.Index != node.ProducerIndex || cfg.Producer.KeyFilePath != producer.String() {
 			t.Errorf("%s has wrong producer config: %+v", node.Role, cfg)
 		}
-		wantMinPeers := 1
-		if node.Role == "pillar" {
-			wantMinPeers = 11
-		}
+		wantMinPeers := 11
 		if cfg.Net.MinPeers != wantMinPeers || cfg.Net.MinConnectedPeers != 11 {
 			t.Errorf("%s MinPeers/MinConnectedPeers = %d/%d, want %d/11", node.Role, cfg.Net.MinPeers, cfg.Net.MinConnectedPeers, wantMinPeers)
 		}
