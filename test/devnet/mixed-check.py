@@ -827,9 +827,10 @@ def cmd_soak(args):
         def run_round(allow_driver):
             nonlocal checkpoint, last_advance, rounds, fails, last_driver
             previous = checkpoint
+            gap_after = previous[0] if previous else args.gap_after_height
             try:
                 snap = snapshot(args.window, args.exec, dev_nodes, v0010_nodes,
-                                gap_after_height=previous[0] if previous else None)
+                                gap_after_height=gap_after)
             except Exception as e:
                 snap = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         "ok": False, "error": str(e)[-500:]}
@@ -916,8 +917,8 @@ def main():
         p.add_argument("--dev-nodes", default=",".join(DEFAULT_DEV))
         p.add_argument("--v0010-nodes", default=",".join(DEFAULT_V0010))
         p.set_defaults(fn=fn)
+        p.add_argument("--gap-after-height", type=int)
         if name == "check":
-            p.add_argument("--gap-after-height", type=int)
             p.add_argument("--restart-start", type=int)
             p.add_argument("--restart-end", type=int)
             p.add_argument("--restart-node", choices=NODES)

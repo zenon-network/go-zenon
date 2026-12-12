@@ -844,7 +844,7 @@ class FakeClock:
 class SoakChecks(unittest.TestCase):
     def args(self, out, **changes):
         values = {
-            "window": 60, "exec": False,
+            "window": 60, "exec": False, "gap_after_height": None,
             "dev_nodes": ",".join(mixed.DEFAULT_DEV),
             "v0010_nodes": ",".join(mixed.DEFAULT_V0010),
             "minutes": 0.0002, "interval": 0.01,
@@ -858,8 +858,10 @@ class SoakChecks(unittest.TestCase):
         clock = clock or FakeClock()
         stdout = io.StringIO()
         supplied = iter(copy.deepcopy(snapshots)) if snapshots is not None else None
+        self.snapshot_calls = []
 
         def fake_snapshot(*unused, **kwargs):
+            self.snapshot_calls.append(kwargs)
             snap = {"ok": True, "commonHeight": 60} if supplied is None else next(supplied)
             if snap.get("ok") is True and "commonHeight" in snap:
                 snap.setdefault("readTime", clock.time())
@@ -1110,6 +1112,17 @@ class SoakChecks(unittest.TestCase):
                         code, _ = self.run_soak(self.args(out, window=value))
                     self.assertEqual(2, code)
                     self.assertFalse(os.path.exists(out))
+
+    def test_initial_cadence_exemption_then_uses_accepted_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            out = os.path.join(directory, "soak.jsonl")
+            code, _ = self.run_soak(
+                self.args(out, minutes=0.0001, gap_after_height=5),
+                snapshots=[{"ok": True, "commonHeight": 60},
+                           {"ok": True, "commonHeight": 61}])
+            self.assertEqual(0, code)
+            self.assertEqual(5, self.snapshot_calls[0]["gap_after_height"])
+            self.assertEqual(60, self.snapshot_calls[1]["gap_after_height"])
 
     def test_final_snapshot_failure_fails_soak_without_another_driver(self):
         with tempfile.TemporaryDirectory() as directory:
