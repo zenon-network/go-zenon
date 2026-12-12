@@ -1,0 +1,182 @@
+# L5 mixed-version devnet: twelve elected pillars, six on current dev and six
+# on the official v0.0.10 release. mixed-up.sh generates the external assets
+# and sets every per-service image variable; mixed-rolling.sh changes those
+# variables one service at a time while retaining each service's data volume.
+#
+# The all-off genesis is the common compatibility point: v0.0.10 does not know
+# the later sporks. Generated keys and configs stay outside the committed tree.
+x-genesis-volume: &genesis-volume ${DEVNET_GENESIS:?set DEVNET_GENESIS to the generated L5 genesis}:/devnet/genesis.json:ro
+
+services:
+  pillar:
+    image: ${PILLAR_IMAGE:-go-zenon-devnet:latest}
+    volumes:
+      - pillar-data:/root/.znn
+      - ${L5_ASSETS:?set L5_ASSETS to the generated L5 assets}/pillar:/devnet/pillar:ro
+      - *genesis-volume
+  rpc:
+    image: ${RPC_IMAGE:-go-zenon-devnet:latest}
+    volumes:
+      - rpc-data:/root/.znn
+      - ${L5_ASSETS}/rpc:/devnet/rpc:ro
+      - *genesis-volume
+  pillar2:
+    image: ${PILLAR2_IMAGE:-go-zenon-devnet:v0.0.10}
+    volumes:
+      - pillar2-data:/root/.znn
+      - ${L5_ASSETS}/pillar2:/devnet/pillar2:ro
+      - *genesis-volume
+  pillar3:
+    image: ${PILLAR3_IMAGE:-go-zenon-devnet:latest}
+    volumes:
+      - pillar3-data:/root/.znn
+      - ${L5_ASSETS}/pillar3:/devnet/pillar3:ro
+      - *genesis-volume
+  observer:
+    image: ${OBSERVER_IMAGE:-go-zenon-devnet:v0.0.10}
+    volumes:
+      - observer-data:/root/.znn
+      - ${L5_ASSETS}/observer:/devnet/observer:ro
+      - *genesis-volume
+  syncnode:
+    image: ${SYNCNODE_IMAGE:-go-zenon-devnet:latest}
+    volumes:
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.22
+  pillar4:
+    image: ${PILLAR4_IMAGE:-go-zenon-devnet:latest}
+    container_name: znnd-devnet-pillar4
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar4
+    expose:
+      - "35995"
+    volumes:
+      - pillar4-data:/root/.znn
+      - ${L5_ASSETS}/pillar4:/devnet/pillar4:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.15
+  pillar5:
+    image: ${PILLAR5_IMAGE:-go-zenon-devnet:latest}
+    container_name: znnd-devnet-pillar5
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar5
+    expose:
+      - "35995"
+    volumes:
+      - pillar5-data:/root/.znn
+      - ${L5_ASSETS}/pillar5:/devnet/pillar5:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.16
+  pillar6:
+    image: ${PILLAR6_IMAGE:-go-zenon-devnet:latest}
+    container_name: znnd-devnet-pillar6
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar6
+    expose:
+      - "35995"
+    volumes:
+      - pillar6-data:/root/.znn
+      - ${L5_ASSETS}/pillar6:/devnet/pillar6:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.17
+  pillar7:
+    image: ${PILLAR7_IMAGE:-go-zenon-devnet:v0.0.10}
+    container_name: znnd-devnet-pillar7
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar7
+    expose:
+      - "35995"
+    volumes:
+      - pillar7-data:/root/.znn
+      - ${L5_ASSETS}/pillar7:/devnet/pillar7:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.18
+  pillar8:
+    image: ${PILLAR8_IMAGE:-go-zenon-devnet:v0.0.10}
+    container_name: znnd-devnet-pillar8
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar8
+    expose:
+      - "35995"
+    volumes:
+      - pillar8-data:/root/.znn
+      - ${L5_ASSETS}/pillar8:/devnet/pillar8:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.19
+  pillar9:
+    image: ${PILLAR9_IMAGE:-go-zenon-devnet:v0.0.10}
+    container_name: znnd-devnet-pillar9
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar9
+    expose:
+      - "35995"
+    volumes:
+      - pillar9-data:/root/.znn
+      - ${L5_ASSETS}/pillar9:/devnet/pillar9:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.20
+  pillar10:
+    image: ${PILLAR10_IMAGE:-go-zenon-devnet:v0.0.10}
+    container_name: znnd-devnet-pillar10
+    restart: unless-stopped
+    depends_on:
+      - pillar
+    environment:
+      ZNND_ROLE: pillar10
+    expose:
+      - "35995"
+    volumes:
+      - pillar10-data:/root/.znn
+      - ${L5_ASSETS}/pillar10:/devnet/pillar10:ro
+      - *genesis-volume
+    networks:
+      devnet:
+        ipv4_address: 172.30.0.21
+
+volumes:
+  pillar4-data:
+    driver: local
+  pillar5-data:
+    driver: local
+  pillar6-data:
+    driver: local
+  pillar7-data:
+    driver: local
+  pillar8-data:
+    driver: local
+  pillar9-data:
+    driver: local
+  pillar10-data:
+    driver: local
