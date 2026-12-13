@@ -411,6 +411,12 @@ func checkSporkGatedSendRules(method embedded.Method, block *nom.AccountBlock) e
 			return constants.ErrUnpackError
 		}
 		return implementation.CheckCompressedECDSAPubKey(param.PubKey)
+	case *implementation.RemoveTokenPairMethod:
+		param := new(definition.TokenPairParam)
+		if err := definition.ABIBridge.UnpackMethod(param, definition.RemoveTokenPairMethodName, block.Data); err != nil {
+			return constants.ErrUnpackError
+		}
+		return implementation.CheckRemoveTokenPair(param)
 	}
 	return nil
 }

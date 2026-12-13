@@ -99,6 +99,15 @@ func CheckCompressedECDSAPubKey(pubKeyB64 string) error {
 	return nil
 }
 
+// CheckRemoveTokenPair is the consensus-hardening send/receive rule for
+// RemoveTokenPair (#151): rejecting ZeroTokenStandard to match SetTokenPair.
+func CheckRemoveTokenPair(param *definition.TokenPairParam) error {
+	if param == nil || param.TokenStandard == types.ZeroTokenStandard {
+		return constants.ErrForbiddenParam
+	}
+	return nil
+}
+
 // CanPerformAction is the combined gate in front of every
 // token-moving bridge call (WrapToken, UpdateWrapRequest, UnwrapToken
 // and Redeem): the bridge must be initialized
@@ -436,6 +445,11 @@ func (p *UpdateWrapRequestMethod) ReceiveBlock(context vm_context.AccountVmConte
 	if err := definition.ABIBridge.UnpackMethod(param, p.MethodName, sendBlock.Data); err != nil {
 		return nil, err
 	}
+	if vm_context.IsConsensusHardeningEnforced(context) {
+		if err := CheckSignatureStringLength(param.Signature); err != nil {
+			return nil, err
+		}
+	}
 
 	bridgeInfo, _, err := CanPerformAction(context)
 	if err != nil {
@@ -585,13 +599,19 @@ func (p *UnwrapTokenMethod) ReceiveBlock(context vm_context.AccountVmContext, se
 	if err := p.ValidateSendBlock(sendBlock); err != nil {
 		return nil, err
 	}
-	bridgeInfo, _, err := CanPerformAction(context)
+
+	param := new(definition.UnwrapTokenParam)
+	err := definition.ABIBridge.UnpackMethod(param, p.MethodName, sendBlock.Data)
 	if err != nil {
 		return nil, err
 	}
+	if vm_context.IsConsensusHardeningEnforced(context) {
+		if err := CheckSignatureStringLength(param.Signature); err != nil {
+			return nil, err
+		}
+	}
 
-	param := new(definition.UnwrapTokenParam)
-	err = definition.ABIBridge.UnpackMethod(param, p.MethodName, sendBlock.Data)
+	bridgeInfo, _, err := CanPerformAction(context)
 	if err != nil {
 		return nil, err
 	}
@@ -1110,6 +1130,11 @@ func (p *RemoveTokenPairMethod) ReceiveBlock(context vm_context.AccountVmContext
 	err := definition.ABIBridge.UnpackMethod(param, p.MethodName, sendBlock.Data)
 	if err != nil {
 		return nil, err
+	}
+	if vm_context.IsConsensusHardeningEnforced(context) {
+		if err := CheckRemoveTokenPair(param); err != nil {
+			return nil, err
+		}
 	}
 
 	bridgeInfo, err := definition.GetBridgeInfoVariable(context.Storage())
@@ -2068,11 +2093,18 @@ func (p *RedeemMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlo
 		return nil, constants.ErrUnknownNetwork
 	}
 
+	hardened := vm_context.IsConsensusHardeningEnforced(context)
 	foundIndex := -1
 	for i := 0; i < len(network.TokenPairs); i++ {
 		zts := network.TokenPairs[i].TokenStandard
 		token := network.TokenPairs[i].TokenAddress
-		if reflect.DeepEqual(request.TokenStandard.Bytes(), zts.Bytes()) || request.TokenAddress == token {
+		var matches bool
+		if hardened {
+			matches = reflect.DeepEqual(request.TokenStandard.Bytes(), zts.Bytes()) && request.TokenAddress == token
+		} else {
+			matches = reflect.DeepEqual(request.TokenStandard.Bytes(), zts.Bytes()) || request.TokenAddress == token
+		}
+		if matches {
 			foundIndex = i
 			break
 		}
@@ -2080,10 +2112,16 @@ func (p *RedeemMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlo
 	if foundIndex == -1 {
 		return nil, constants.ErrTokenNotFound
 	}
+	if hardened && !network.TokenPairs[foundIndex].Redeemable {
+		return nil, constants.ErrTokenNotRedeemable
+	}
 
 	momentum, err := context.GetFrontierMomentum()
 	if err != nil {
 		return nil, err
+	}
+	if hardened && momentum.Height < request.RegistrationMomentumHeight {
+		return nil, constants.ErrInvalidRedeemPeriod
 	}
 	if momentum.Height-request.RegistrationMomentumHeight < uint64(network.TokenPairs[foundIndex].RedeemDelay) {
 		return nil, constants.ErrInvalidRedeemPeriod
@@ -2092,6 +2130,11 @@ func (p *RedeemMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlo
 	request.Redeemed = 1
 	common.DealWithErr(request.Save(context.Storage()))
 
+	payoutZTS := network.TokenPairs[foundIndex].TokenStandard
+	if hardened {
+		payoutZTS = request.TokenStandard
+	}
+
 	var block *nom.AccountBlock
 	if network.TokenPairs[foundIndex].Owned {
 		block = &nom.AccountBlock{
@@ -2099,11 +2142,11 @@ func (p *RedeemMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlo
 			ToAddress:     types.TokenContract,
 			BlockType:     nom.BlockTypeContractSend,
 			Amount:        big.NewInt(0),
-			TokenStandard: network.TokenPairs[foundIndex].TokenStandard,
-			Data:          definition.ABIToken.PackMethodPanic(definition.MintMethodName, network.TokenPairs[foundIndex].TokenStandard, request.Amount, request.ToAddress),
+			TokenStandard: payoutZTS,
+			Data:          definition.ABIToken.PackMethodPanic(definition.MintMethodName, payoutZTS, request.Amount, request.ToAddress),
 		}
 	} else {
-		balance, err := context.GetBalance(network.TokenPairs[foundIndex].TokenStandard)
+		balance, err := context.GetBalance(payoutZTS)
 		if err != nil {
 			return nil, err
 		}
@@ -2115,7 +2158,7 @@ func (p *RedeemMethod) ReceiveBlock(context vm_context.AccountVmContext, sendBlo
 			ToAddress:     request.ToAddress,
 			BlockType:     nom.BlockTypeContractSend,
 			Amount:        request.Amount,
-			TokenStandard: network.TokenPairs[foundIndex].TokenStandard,
+			TokenStandard: payoutZTS,
 			Data:          []byte{},
 		}
 	}

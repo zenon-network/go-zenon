@@ -362,6 +362,9 @@ type reverifyCacheStore struct {
 }
 
 func (c *reverifyCacheStore) IsSporkActive(spork *types.ImplementedSpork) (bool, error) {
+	if spork == types.BridgeAndLiquiditySpork {
+		return true, nil
+	}
 	return spork == types.DynamicPlasmaSpork && c.dynamicPlasma, nil
 }
 
@@ -478,5 +481,46 @@ func TestApplyBlock_RejectsRePackedEmbeddedData(t *testing.T) {
 		if tx == nil || tx.Block.ComputeHash() != tx.Block.Hash {
 			t.Fatalf("expected valid transaction with matching hash, got %+v", tx)
 		}
+	})
+
+	t.Run("remove_token_pair_zero_zts_spork_gated", func(t *testing.T) {
+		removeData := definition.ABIBridge.PackMethodPanic(
+			definition.RemoveTokenPairMethodName,
+			uint32(1),
+			uint32(1),
+			types.ZeroTokenStandard,
+			"0x1111111111111111111111111111111111111111",
+		)
+		makeRemoveBlock := func() *nom.AccountBlock {
+			b := &nom.AccountBlock{
+				Version:              1,
+				ChainIdentifier:      1,
+				BlockType:            nom.BlockTypeUserSend,
+				Address:              userAddr,
+				ToAddress:            types.BridgeContract,
+				Amount:               big.NewInt(0),
+				TokenStandard:        types.ZnnTokenStandard,
+				MomentumAcknowledged: frontier.Identifier(),
+				Height:               1,
+				Data:                 append([]byte{}, removeData...),
+				FusedPlasma:          constants.EmbeddedSimplePlasma + uint64(len(removeData))*constants.ABByteDataPlasma,
+			}
+			b.Hash = b.ComputeHash()
+			b.PublicKey = append([]byte{}, pub...)
+			b.Signature = ed25519.Sign(priv, b.Hash.Bytes())
+			return b
+		}
+
+		// Pre-spork: send admission accepts ZeroTokenStandard on RemoveTokenPair.
+		tx, err := newSupervisor(false).ApplyBlock(makeRemoveBlock())
+		common.FailIfErr(t, err)
+		if tx == nil {
+			t.Fatalf("expected pre-spork RemoveTokenPair send to pass admission")
+		}
+
+		// Post-spork: send admission rejects ZeroTokenStandard with ErrForbiddenParam.
+		tx, err = newSupervisor(true).ApplyBlock(makeRemoveBlock())
+		common.ExpectError(t, err, constants.ErrForbiddenParam)
+		common.Expect(t, tx, nil)
 	})
 }
