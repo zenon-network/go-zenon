@@ -11,13 +11,18 @@ import (
 	"github.com/zenon-network/go-zenon/vm/embedded/definition"
 )
 
-// filterExpiredMultisigBlocks drops multisig account-blocks that would never pass
-// rawMomentumVerifier.content() for the momentum being built (height = previousHeight+1): either
-// their MomentumAcknowledged is too old (stale-MA backlog-hygiene bound), or their signatures no
-// longer satisfy the policy active at that height (live authorisation, checked against the same
-// registry snapshot content() uses). The block-selectors don't re-apply either check, so an
-// honest producer must exclude such blocks itself or content() will reject the whole momentum
-// every attempt, permanently stalling production on the same poison block.
+// filterExpiredMultisigBlocks drops multisig account-blocks that would fail verification of the
+// momentum being built (height = previousHeight+1). A block is dropped when its
+// MomentumAcknowledged is too old (stale-MA backlog-hygiene bound), or when its signatures do not
+// satisfy both of these policies, read from the same registry snapshot:
+//   - the policy active at the momentum height, which rawMomentumVerifier.content() checks;
+//   - the policy active at the frontier height previousHeight, which per-block verification
+//     checks when a node without the block in its pool inserts the momentum.
+//
+// A block valid under only one of the two policies would be accepted by some nodes and rejected
+// by others. The block-selectors don't re-apply these checks, so an honest producer must exclude
+// such blocks itself, or the momentum is rejected every attempt (permanently stalling production
+// on the same poison block) or by syncing nodes only (splitting the chain).
 //
 // Dropping is contiguous per account: once one of an account's blocks is removed, every higher
 // block on that account is removed too. Momentum content for an account is a contiguous height
@@ -29,7 +34,8 @@ func filterExpiredMultisigBlocks(blocks []*nom.AccountBlock, previousHeight uint
 	momentumHeight := previousHeight + 1
 	filtered := make([]*nom.AccountBlock, 0, len(blocks))
 	dropped := make(map[types.Address]bool)
-	policyCache := make(map[types.Address]*definition.MultisigPolicy)
+	type policyPair struct{ atMomentum, atFrontier *definition.MultisigPolicy }
+	policyCache := make(map[types.Address]policyPair)
 	for _, block := range blocks {
 		if types.IsMultisigAddress(block.Address) {
 			var sigs [][]byte
@@ -37,14 +43,20 @@ func filterExpiredMultisigBlocks(blocks []*nom.AccountBlock, previousHeight uint
 				sigs = block.MultisigAuth.Signatures
 			}
 			staleMA := definition.IsMultisigMAStale(block.MomentumAcknowledged.Height, momentumHeight)
-			policy, ok := policyCache[block.Address]
+			policies, ok := policyCache[block.Address]
 			if !ok {
 				rec, err := definition.GetMultisigRecord(registry, block.Address)
 				common.DealWithErr(err)
-				policy = definition.ActivePolicyAtHeight(rec, momentumHeight)
-				policyCache[block.Address] = policy
+				policies = policyPair{
+					atMomentum: definition.ActivePolicyAtHeight(rec, momentumHeight),
+					atFrontier: definition.ActivePolicyAtHeight(rec, previousHeight),
+				}
+				policyCache[block.Address] = policies
 			}
-			if dropped[block.Address] || staleMA || !definition.VerifyThresholdSignatures(policy, block.Hash.Bytes(), sigs) {
+			hash := block.Hash.Bytes()
+			if dropped[block.Address] || staleMA ||
+				!definition.VerifyThresholdSignatures(policies.atMomentum, hash, sigs) ||
+				!definition.VerifyThresholdSignatures(policies.atFrontier, hash, sigs) {
 				dropped[block.Address] = true
 				continue
 			}

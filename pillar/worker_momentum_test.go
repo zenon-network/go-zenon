@@ -182,3 +182,59 @@ func TestFilterExpiredMultisigBlocks_LiveAuth_Cascade(t *testing.T) {
 	common.Expect(t, len(got), 1)
 	common.Expect(t, got[0].Address, msB)
 }
+
+// TestFilterExpiredMultisigBlocks_RequiresPreInclusionPolicy covers a pending policy that matures
+// exactly at the momentum being built. A block signed only under the maturing policy satisfies the
+// policy at the momentum height but not the policy at the frontier height, which per-block
+// verification of the momentum uses on syncing nodes. The filter must drop it, and every later
+// block on that account, while a block valid under both policies survives.
+func TestFilterExpiredMultisigBlocks_RequiresPreInclusionPolicy(t *testing.T) {
+	const previousHeight = uint64(100)
+	const momentumHeight = previousHeight + 1
+	freshMA := uint64(100)
+
+	msA := multisigAddr(0xAA)
+	msB := multisigAddr(0xBB)
+	ma := func(h uint64) types.HashHeight { return types.HashHeight{Height: h} }
+
+	registry := db.DisableNotFound(db.NewMemDB())
+	activePolicy, activeKeys := genPolicy(t, 3, 2)
+	pendingPolicy, pendingKeys := genPolicy(t, 3, 2)
+	// msA's pending policy matures at momentumHeight: active at the momentum height, not yet
+	// active at the frontier height previousHeight.
+	recA := &definition.MultisigRecord{
+		Active:        activePolicy,
+		Pending:       &pendingPolicy,
+		PendingHeight: momentumHeight - constants.MultisigPolicyMaturityDelay,
+	}
+	if err := definition.SaveMultisigRecord(registry, msA, recA); err != nil {
+		t.Fatal(err)
+	}
+	policyB, keysB := genPolicy(t, 3, 2)
+	if err := definition.SaveMultisigRecord(registry, msB, &definition.MultisigRecord{Active: policyB}); err != nil {
+		t.Fatal(err)
+	}
+
+	// blockA1 is signed under the maturing policy only.
+	blockA1 := &nom.AccountBlock{Address: msA, Height: 1, MomentumAcknowledged: ma(freshMA)}
+	signBlock(t, blockA1, pendingPolicy, pendingKeys)
+	common.Expect(t, definition.VerifyThresholdSignatures(definition.ActivePolicyAtHeight(recA, momentumHeight), blockA1.Hash.Bytes(), blockA1.MultisigAuth.Signatures), true)
+	common.Expect(t, definition.VerifyThresholdSignatures(definition.ActivePolicyAtHeight(recA, previousHeight), blockA1.Hash.Bytes(), blockA1.MultisigAuth.Signatures), false)
+
+	// blockA2 is also signed under the maturing policy, and descends from the dropped blockA1.
+	blockA2 := &nom.AccountBlock{Address: msA, Height: 2, MomentumAcknowledged: ma(freshMA)}
+	signBlock(t, blockA2, pendingPolicy, pendingKeys)
+
+	blockB := &nom.AccountBlock{Address: msB, Height: 1, MomentumAcknowledged: ma(freshMA)}
+	signBlock(t, blockB, policyB, keysB)
+
+	got := filterExpiredMultisigBlocks([]*nom.AccountBlock{blockA1, blockB, blockA2}, previousHeight, registry)
+	common.Expect(t, len(got), 1)
+	common.Expect(t, got[0].Address, msB)
+
+	// A block signed under the outgoing active policy satisfies the frontier policy but not the
+	// momentum-height policy, so it is dropped as well.
+	blockOld := &nom.AccountBlock{Address: msA, Height: 1, MomentumAcknowledged: ma(freshMA)}
+	signBlock(t, blockOld, activePolicy, activeKeys)
+	common.Expect(t, len(filterExpiredMultisigBlocks([]*nom.AccountBlock{blockOld}, previousHeight, registry)), 0)
+}
