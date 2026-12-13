@@ -45,12 +45,12 @@ func addTickOffset(base time.Time, intervalSec, ticks uint64) time.Time {
 	}
 	baseSec := base.Unix()
 	var sec int64
-	if hi != 0 || lo > uint64(maxSafeUnixSec) {
+	if baseSec >= maxSafeUnixSec {
 		sec = maxSafeUnixSec
-	} else if delta := int64(lo); baseSec >= maxSafeUnixSec || (baseSec > 0 && delta > maxSafeUnixSec-baseSec) {
+	} else if headroom := uint64(maxSafeUnixSec) - uint64(baseSec); hi != 0 || lo > headroom {
 		sec = maxSafeUnixSec
 	} else {
-		sec = baseSec + delta
+		sec = int64(uint64(baseSec) + lo)
 	}
 	return unixInBaseLocation(base, sec)
 }

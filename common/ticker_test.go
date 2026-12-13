@@ -85,3 +85,29 @@ func TestTicker_Beyond292YearDurationLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestTicker_NegativeStartNearCeiling(t *testing.T) {
+	start := time.Unix(-10, 0).UTC()
+	tk := NewTicker(start, time.Second)
+
+	// Offset maxSafeUnixSec+1 from base -10 is representable (maxSafeUnixSec-9)
+	// and must not prematurely saturate at maxSafeUnixSec.
+	tick := uint64(maxSafeUnixSec) + 1
+	sTime, eTime := tk.ToTime(tick)
+	if sTime.Unix() != maxSafeUnixSec-9 {
+		t.Fatalf("ToTime(%d) start = %d, want %d", tick, sTime.Unix(), maxSafeUnixSec-9)
+	}
+	if eTime.Unix() != maxSafeUnixSec-8 {
+		t.Fatalf("ToTime(%d) end = %d, want %d", tick, eTime.Unix(), maxSafeUnixSec-8)
+	}
+
+	// Exact ceiling boundary: -10 + (maxSafeUnixSec + 10) == maxSafeUnixSec.
+	exactTick := uint64(maxSafeUnixSec) + 10
+	exactStart, exactEnd := tk.ToTime(exactTick)
+	if exactStart.Unix() != maxSafeUnixSec || exactEnd.Unix() != maxSafeUnixSec {
+		t.Fatalf("ToTime(%d) = (%d, %d), want (%d, %d)", exactTick, exactStart.Unix(), exactEnd.Unix(), maxSafeUnixSec, maxSafeUnixSec)
+	}
+	if !exactStart.After(start) || !exactEnd.After(start) {
+		t.Fatalf("ToTime(%d) = (%v, %v) must compare strictly after start=%v", exactTick, exactStart, exactEnd, start)
+	}
+}

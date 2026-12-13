@@ -1,7 +1,9 @@
 package implementation
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"math"
 	"math/big"
@@ -705,14 +707,33 @@ func TestConsensusHardening_PillarMissingDelegationDetailAndNilEpochStats(t *tes
 
 					common.FailIfErr(t, computeDetailedPillarReward(h.ctx, 1))
 					dep, err := definition.GetRewardDeposit(h.ctx.Storage(), &termsRewardAddr)
+					common.FailIfErr(t, err)
 					hist, histErr := definition.GetRewardDepositHistory(h.ctx.Storage(), 1, &termsRewardAddr)
+					common.FailIfErr(t, histErr)
 					if !enforced {
-						if err == nil && dep.Znn.Sign() != 0 {
-							t.Fatalf("pre-spork expected 0 ZNN reward when detail is %s, got %v", tc.name, dep.Znn)
+						if dep.Znn.Sign() != 0 || dep.Qsr.Sign() != 0 || hist.Znn.Sign() != 0 || hist.Qsr.Sign() != 0 {
+							t.Fatalf("pre-spork expected 0 reward when detail is %s, got dep=(%v,%v) hist=(%v,%v)",
+								tc.name, dep.Znn, dep.Qsr, hist.Znn, hist.Qsr)
+						}
+						// Verify the underlying 64-byte zero ABI records were actually written
+						// (not merely synthesized by GetRewardDeposit/GetRewardDepositHistory),
+						// since record presence affects ChangesHash parity.
+						zeroRec := make([]byte, 64)
+						depKey := append([]byte{128}, termsRewardAddr.Bytes()...)
+						depRaw, rawErr := h.ctx.Storage().Get(depKey)
+						common.FailIfErr(t, rawErr)
+						if !bytes.Equal(depRaw, zeroRec) {
+							t.Fatalf("pre-spork (%s) expected 64 zero bytes written for RewardDeposit, got len=%d (%x)", tc.name, len(depRaw), depRaw)
+						}
+						var epBuf [8]byte
+						binary.LittleEndian.PutUint64(epBuf[:], 1)
+						histKey := common.JoinBytes([]byte{132}, termsRewardAddr.Bytes(), epBuf[:])
+						histRaw, rawHistErr := h.ctx.Storage().Get(histKey)
+						common.FailIfErr(t, rawHistErr)
+						if !bytes.Equal(histRaw, zeroRec) {
+							t.Fatalf("pre-spork (%s) expected 64 zero bytes written for RewardDepositHistory, got len=%d (%x)", tc.name, len(histRaw), histRaw)
 						}
 					} else {
-						common.FailIfErr(t, err)
-						common.FailIfErr(t, histErr)
 						// BlockReward (833333330) + DelegationReward (400000000) = 1233333330
 						wantTotal := big.NewInt(1233333330)
 						if dep.Znn.Cmp(wantTotal) != 0 || hist.Znn.Cmp(wantTotal) != 0 {
