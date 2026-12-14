@@ -191,7 +191,7 @@ func TestMultisigApi_GetPolicy(t *testing.T) {
 	multisigAddr := wallet.DeriveMultisigAddress(g.User1.Public, nonce)
 	multisigApi := embedded.NewMultisigApi(z)
 
-	info, err := multisigApi.GetPolicy(multisigAddr, nil)
+	info, err := multisigApi.GetPolicy(multisigAddr)
 	common.FailIfErr(t, err)
 	if info == nil || info.Active == nil {
 		t.Fatalf("expected an active policy, got %+v", info)
@@ -221,8 +221,7 @@ func TestMultisigApi_GetPolicy(t *testing.T) {
 
 	pendingHeight := z.Chain().GetFrontierMomentumStore().Identifier().Height
 
-	beforeMaturity := pendingHeight
-	info, err = multisigApi.GetPolicy(multisigAddr, &beforeMaturity)
+	info, err = multisigApi.GetPolicy(multisigAddr)
 	common.FailIfErr(t, err)
 	if info.Active.Threshold != threshold || len(info.Active.Signers) != len(signers) {
 		t.Fatalf("expected Active to still be the old policy before maturity, got %+v", info.Active)
@@ -235,8 +234,7 @@ func TestMultisigApi_GetPolicy(t *testing.T) {
 	}
 
 	z.InsertMomentumsTo(pendingHeight + 60)
-	afterMaturity := pendingHeight + 60
-	info, err = multisigApi.GetPolicy(multisigAddr, &afterMaturity)
+	info, err = multisigApi.GetPolicy(multisigAddr)
 	common.FailIfErr(t, err)
 	if info.Active.Threshold != 2 || len(info.Active.Signers) != len(newSigners) {
 		t.Fatalf("expected Active to be the matured policy, got %+v", info.Active)

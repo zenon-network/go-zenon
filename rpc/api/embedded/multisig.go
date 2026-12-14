@@ -2,7 +2,6 @@ package embedded
 
 import (
 	"github.com/inconshreveable/log15"
-	"github.com/pkg/errors"
 
 	"github.com/zenon-network/go-zenon/chain"
 	"github.com/zenon-network/go-zenon/common"
@@ -50,7 +49,7 @@ func toMultisigPolicyInfo(p *definition.MultisigPolicy) *MultisigPolicyInfo {
 }
 
 // MultisigRecordInfo is the JSON-friendly, maturity-aware view of a multisig account's registry
-// record at a given height: Active is the effective policy at that height (a matured Pending is
+// record at the frontier height: Active is the effective policy at that height (a matured Pending is
 // already promoted into it, via Promote()); Pending/PendingHeight describe a still-unmatured
 // staged change, nil/0 if none.
 type MultisigRecordInfo struct {
@@ -59,38 +58,20 @@ type MultisigRecordInfo struct {
 	PendingHeight uint64              `json:"pendingHeight"`
 }
 
-// GetPolicy reads the multisig registry record for address at height (or the current frontier
-// momentum height if height is nil), returning the maturity-aware effective view via Promote(),
-// the SAME single source of truth the verifier and ChangePolicy.ReceiveBlock use. Returns nil if
-// no record exists for address at that height.
-func (a *MultisigApi) GetPolicy(address types.Address, height *uint64) (*MultisigRecordInfo, error) {
+// GetPolicy reads the multisig registry record for address at the current frontier momentum,
+// returning the maturity-aware effective view via Promote(), the SAME single source of truth the
+// verifier and ChangePolicy.ReceiveBlock use. Returns nil if no record exists for address.
+// Only the frontier is readable: clients compute the policy that applies at upcoming heights from
+// Active, Pending and PendingHeight, and historical policies are left to indexers.
+func (a *MultisigApi) GetPolicy(address types.Address) (*MultisigRecordInfo, error) {
 	frontierStore := a.chain.GetFrontierMomentumStore()
-
-	H := uint64(0)
-	if height != nil {
-		H = *height
-	} else {
-		frontier, err := frontierStore.GetFrontierMomentum()
-		if err != nil {
-			return nil, err
-		}
-		H = frontier.Height
-	}
-
-	momentum, err := frontierStore.GetMomentumByHeight(H)
+	frontier, err := frontierStore.GetFrontierMomentum()
 	if err != nil {
 		return nil, err
 	}
-	if momentum == nil {
-		return nil, errors.Errorf("momentum at height %v not found", H)
-	}
+	H := frontier.Height
 
-	momentumStore := a.chain.GetMomentumStore(momentum.Identifier())
-	if momentumStore == nil {
-		return nil, errors.Errorf("momentum store at height %v not found", H)
-	}
-
-	rec, err := definition.GetMultisigRecord(momentumStore.GetAccountStore(types.MultisigContract).Storage(), address)
+	rec, err := definition.GetMultisigRecord(frontierStore.GetAccountStore(types.MultisigContract).Storage(), address)
 	if err != nil {
 		return nil, err
 	}
