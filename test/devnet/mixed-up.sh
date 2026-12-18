@@ -64,8 +64,9 @@ esac
 [ "$GENESIS_MOMENTUM" != "0000000000000000000000000000000000000000000000000000000000000000" ] || { echo "mixed-up: genesis hash is zero" >&2; exit 1; }
 
 # Fixed znnd-devnet-* names are a deliberate single-devnet lock. Startup is
-# intentionally non-destructive: an old L5 run must go through mixed-down.sh,
-# and a stock/foreign run is never stopped or removed by this script.
+# intentionally non-destructive: a complete old L5 run must go through
+# mixed-down.sh, while --partial preserves and clears a failed initial start.
+# A stock/foreign run is never stopped or removed by this script.
 for n in $NODES syncnode explorer; do
   c="znnd-devnet-$n"
   if owner="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$c" 2>&1)"; then
@@ -73,7 +74,7 @@ for n in $NODES syncnode explorer; do
       echo "mixed-up: $c belongs to project '$owner', not '$COMPOSE_PROJECT_NAME'; leaving it untouched" >&2
       exit 1
     fi
-    echo "mixed-up: $c is an existing L5 container; collect it with test/devnet/mixed-down.sh first" >&2
+    echo "mixed-up: $c is an existing L5 container; use mixed-down.sh <dir>, or mixed-down.sh --partial <dir> after failed initial provisioning" >&2
     exit 1
   else
     case "$owner" in
@@ -86,7 +87,7 @@ PROJECT="$(docker compose -f docker-compose.yml -f test/devnet/compose.mixed.yml
 [ "$PROJECT" = "$COMPOSE_PROJECT_NAME" ] || { echo "mixed-up: Compose resolved project $PROJECT, want $COMPOSE_PROJECT_NAME" >&2; exit 1; }
 for n in $NODES; do
   if docker volume inspect "${PROJECT}_${n}-data" >/dev/null 2>&1; then
-    echo "mixed-up: volume ${PROJECT}_${n}-data survives; preserve its evidence or remove it explicitly before a fresh run" >&2
+    echo "mixed-up: volume ${PROJECT}_${n}-data survives; use mixed-down.sh <dir>, or mixed-down.sh --partial <dir> after failed initial provisioning" >&2
     exit 1
   fi
 done

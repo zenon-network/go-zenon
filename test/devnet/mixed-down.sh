@@ -1,5 +1,7 @@
 #!/bin/sh
-# Collect evidence and remove the L5 chain. Usage: mixed-down.sh <new-log-dir>
+# Collect evidence and remove the L5 chain.
+#   mixed-down.sh <new-log-dir>             complete, live chain
+#   mixed-down.sh --partial <new-log-dir>   failed initial provisioning only
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -15,4 +17,9 @@ DEVNET_NODES="pillar rpc pillar2 pillar3 observer pillar4 pillar5 pillar6 pillar
 DEVNET_PINS="${DEVNET_PINS:-$ROOT/build/devnet-pins-l5}"
 DEVNET_COMPOSE_EXTRA="test/devnet/compose.mixed.yml"
 export DEVNET_NODES DEVNET_PINS DEVNET_COMPOSE_EXTRA
-exec test/devnet/down.sh "$@"
+if [ "${1:-}" = "--partial" ]; then
+  [ "$#" -eq 2 ] || { echo "usage: mixed-down.sh --partial <new-log-dir>" >&2; exit 2; }
+  exec python3 test/devnet/mixed-partial-down.py "$2"
+fi
+[ "$#" -eq 1 ] || { echo "usage: mixed-down.sh <new-log-dir> (or --partial <new-log-dir> after failed initial provisioning)" >&2; exit 2; }
+exec test/devnet/down.sh "$1"
