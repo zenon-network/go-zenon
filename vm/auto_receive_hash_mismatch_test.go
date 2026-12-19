@@ -185,3 +185,122 @@ func TestApplyBlock_AutoReceiveHashMismatchEqualPatch(t *testing.T) {
 		t.Fatalf("control: %v", err)
 	}
 }
+
+// The changes-hash arm has the same fail-closed storage control: an injected
+// read error must not become a candidate verdict merely because the served
+// ChangesHash differs.
+func TestApplyBlock_AutoReceiveChangesMismatchReadFailureStaysUnclassified(t *testing.T) {
+	served := generateSuccessfulEqualPatchReceive(t)
+	served.ChangesHash = types.NewHash([]byte("tampered changes under read failure"))
+	ctx, _ := equalPatchSetup()
+	err := NewVM(failingStorageContext{ctx}, nil).applyBlock(served)
+	var failedMismatch *AutoReceiveFailedGenerationMismatchError
+	if !errors.As(err, &failedMismatch) || !errors.Is(failedMismatch.ExecutionErr, errInjectedRead) {
+		t.Fatalf("expected the raw-read failed-generation mismatch, got %v", err)
+	}
+	if errors.Is(err, constants.ErrAutoReceiveChangesHashMismatch) {
+		t.Fatalf("raw read failure must not carry the changes-hash verdict: %v", err)
+	}
+}
+
+// deniedEqualPatchSetup uses the same zero-amount liquidity call as
+// equalPatchSetup, but from an address other than the administrator. Local
+// generation therefore rolls back with the deterministic contract refusal
+// ErrPermissionDenied. The send's fixed test hash is intentional: these fixtures
+// compare receive execution directly and do not pass the send through a verifier.
+func deniedEqualPatchSetup() (vm_context.AccountVmContext, *nom.AccountBlock) {
+	ctx, sendBlock := equalPatchSetup()
+	sendBlock.Address = types.ParseAddressPanic("z1qzuej4d8292sstg38qpnca9tfpfmglqjryffpv")
+	return ctx, sendBlock
+}
+
+func generateSuccessfulEqualPatchReceive(t *testing.T) *nom.AccountBlock {
+	t.Helper()
+	ctx, sendBlock := equalPatchSetup()
+	generated, executionErr, processErr := NewVM(ctx, nil).generateEmbeddedReceive(sendBlock.Hash)
+	common.FailIfErr(t, processErr)
+	if executionErr != nil || generated == nil {
+		t.Fatalf("expected successful equal-patch generation, got block=%v err=%v", generated, executionErr)
+	}
+	return generated
+}
+
+func generateDeniedReceive(t *testing.T) *nom.AccountBlock {
+	t.Helper()
+	ctx, sendBlock := deniedEqualPatchSetup()
+	generated, executionErr, processErr := NewVM(ctx, nil).generateEmbeddedReceive(sendBlock.Hash)
+	common.FailIfErr(t, processErr)
+	if !errors.Is(executionErr, constants.ErrPermissionDenied) {
+		t.Fatalf("expected deterministic ErrPermissionDenied, got %v", executionErr)
+	}
+	if generated == nil {
+		t.Fatal("no failed receive generated")
+	}
+	return generated
+}
+
+// A deterministic contract refusal is provenance, not a local storage fault.
+// Both mismatch arms must therefore carry their existing candidate verdicts.
+// Before the fix these assertions fail with the unclassified
+// AutoReceiveFailedGenerationMismatchError.
+func TestApplyBlock_AutoReceiveDeterministicFailureMismatch(t *testing.T) {
+	tests := []struct {
+		name             string
+		successfulServed bool
+		tamper           func(*nom.AccountBlock)
+		want             error
+	}{
+		{
+			name: "changes hash",
+			tamper: func(block *nom.AccountBlock) {
+				block.ChangesHash = types.NewHash([]byte("tampered denied changes hash"))
+			},
+			want: constants.ErrAutoReceiveChangesHashMismatch,
+		},
+		{
+			name:             "equal patch block hash",
+			successfulServed: true,
+			want:             constants.ErrAutoReceiveHashMismatch,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			served := generateDeniedReceive(t)
+			if test.successfulServed {
+				// The motivating case: foreign generation succeeded, while the
+				// local method deterministically refuses the same send. With no
+				// writes, success and refusal leave the same rollback patch and
+				// differ only in the receive status/hash.
+				served = generateSuccessfulEqualPatchReceive(t)
+				local := generateDeniedReceive(t)
+				if local.ChangesHash != served.ChangesHash || local.Hash == served.Hash {
+					t.Fatalf("equal-patch premise does not hold: local %v/%v served %v/%v", local.ChangesHash, local.Hash, served.ChangesHash, served.Hash)
+				}
+			}
+			if test.tamper != nil {
+				test.tamper(served)
+			}
+			ctx, _ := deniedEqualPatchSetup()
+			err := NewVM(ctx, nil).applyBlock(served)
+			if !errors.Is(err, test.want) {
+				t.Fatalf("deterministic failed-generation mismatch: got %v, want %v", err, test.want)
+			}
+		})
+	}
+}
+
+// Classification applies only to a mismatch. The genuine failed receipt still
+// applies cleanly, preserving generated status bytes and rollback patches.
+func TestApplyBlock_AutoReceiveDeterministicFailureGenuineReceipt(t *testing.T) {
+	served := generateDeniedReceive(t)
+	ctx, _ := deniedEqualPatchSetup()
+	methodFailed, err := NewVM(ctx, nil).applyBlockOutcome(served)
+	if err != nil || !methodFailed {
+		t.Fatalf("genuine deterministic failure receipt must apply as a method failure: methodFailed=%v err=%v", methodFailed, err)
+	}
+	changes, err := ctx.Changes()
+	common.FailIfErr(t, err)
+	if db.PatchHash(changes) != served.ChangesHash {
+		t.Fatalf("genuine receipt changed the rollback patch: got %v want %v", db.PatchHash(changes), served.ChangesHash)
+	}
+}

@@ -205,6 +205,22 @@ func TestInsertChain_ExtensionRejectedBranchIsRefusedOnReconnectWithoutRollback(
 	expectChainEquals(t, z.Chain(), before)
 }
 
+var errInjectedExtensionRead = errors.New("leveldb: injected extension read failure")
+
+type extensionFailingDB struct{ db.DB }
+
+func (extensionFailingDB) Get([]byte) ([]byte, error) { return nil, errInjectedExtensionRead }
+
+type extensionFailingAccountStore struct{ store.Account }
+
+func (s extensionFailingAccountStore) Storage() db.DB {
+	return extensionFailingDB{s.Account.Storage()}
+}
+
+func (s extensionFailingAccountStore) Snapshot() store.Account {
+	return extensionFailingAccountStore{s.Account.Snapshot()}
+}
+
 type extensionGuardChain struct {
 	chain.Chain
 	getMomentumStoreCalls int
@@ -212,6 +228,7 @@ type extensionGuardChain struct {
 	forceAddCalls         int
 	snapshotCalls         int
 	panicAccountStoreAt   *types.HashHeight
+	failStorageFor        *types.Address
 }
 
 func (c *extensionGuardChain) GetMomentumStore(identifier types.HashHeight) store.Momentum {
@@ -227,7 +244,11 @@ func (c *extensionGuardChain) GetAccountStore(address types.Address, identifier 
 	if c.panicAccountStoreAt != nil && identifier == *c.panicAccountStoreAt {
 		panic("injected storage read failure")
 	}
-	return c.Chain.GetAccountStore(address, identifier)
+	accountStore := c.Chain.GetAccountStore(address, identifier)
+	if c.failStorageFor != nil && address == *c.failStorageFor {
+		return extensionFailingAccountStore{accountStore}
+	}
+	return accountStore
 }
 
 func (c *extensionGuardChain) resetCounts() {
@@ -793,10 +814,10 @@ func TestInsertChain_FarEmbeddedPatchReuseMislabeledSiblingAndPanicRecovery(t *t
 // Covers the retry bounds for non-patch-cacheable far embedded receives:
 //  1. Oversized patches exceeding the memory cutoff are bounded by cooldown
 //     when a later sibling fails, then import cleanly once cooldown elapses.
-//  2. Valid contract failure receipts (executionErr != nil, e.g. CollectReward
-//     with zero rewards returning ErrNothingToWithdraw) bound mismatched retries
-//     without quarantining, remain eligible to retry after cooldown for
-//     transient storage errors, and allow the genuine matching receipt immediately.
+//  2. A valid contract failure receipt (executionErr != nil, e.g. CollectReward
+//     with zero rewards returning ErrNothingToWithdraw) supplies deterministic
+//     provenance. Tampered copies are classified and remembered, while the
+//     genuine matching receipt still imports.
 func TestInsertChain_FarEmbeddedOversizedPatchAndFailureReceiptRetryBounds(t *testing.T) {
 	t.Run("oversized patch cooldown", func(t *testing.T) {
 		z := mock.NewMockZenon(t)
@@ -1114,7 +1135,7 @@ func TestInsertChain_FarEmbeddedOversizedPatchAndFailureReceiptRetryBounds(t *te
 		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 0)
 	})
 
-	t.Run("failed contract receipt cooldown and genuine import", func(t *testing.T) {
+	t.Run("deterministic failed contract receipt rejection memory and genuine import", func(t *testing.T) {
 		z := mock.NewMockZenon(t)
 		defer z.StopPanic()
 
@@ -1157,53 +1178,139 @@ func TestInsertChain_FarEmbeddedOversizedPatchAndFailureReceiptRetryBounds(t *te
 		now := time.Unix(2000000000, 0)
 		protocol.ConfigureEmbeddedReceiveCacheForTest(bridge, 64*1024, 30*time.Second, func() time.Time { return now })
 
-		// 1. First tampered ChangesHash delivery reconstructs once and returns
-		// an unclassified error (preserving issue #239 semantics).
+		// 1. The first tampered ChangesHash delivery reconstructs once. The
+		// deterministic ErrNothingToWithdraw provenance makes the mismatch a
+		// candidate verdict, not a local failed-generation error.
 		bad1 := cloneDetailed(genuine)
 		bad1.AccountBlocks[0].ChangesHash = types.NewHash([]byte("fail-receipt-bad-1"))
 		guarded.resetCounts()
 		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad1})
 		var rejected *protocol.SideChainRejected
-		if err == nil || errors.As(err, &rejected) {
-			t.Fatalf("expected unclassified error on failed-generation mismatch, got %v", err)
+		if !errors.As(err, &rejected) || !errors.Is(err, constants.ErrAutoReceiveChangesHashMismatch) {
+			t.Fatalf("expected SideChainRejected(ErrAutoReceiveChangesHashMismatch), got %v", err)
 		}
+		expectQuarantinedBy(t, bridge, err, true)
 		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 1)
 
-		// 2. Further tampered deliveries during cooldown perform 0 historical lookups.
-		for i := 2; i <= 4; i++ {
-			bad := cloneDetailed(genuine)
-			bad.AccountBlocks[0].ChangesHash = types.NewHash([]byte{byte('a' + i), 'f', 'a', 'i', 'l'})
-			guarded.resetCounts()
-			_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad})
-			if err == nil || errors.As(err, &rejected) {
-				t.Fatalf("attempt %d: expected unclassified deferral error, got %v", i, err)
-			}
-			common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 0)
-		}
-
-		// 3. After cooldown elapses, a retry is eligible again (e.g. if the
-		// prior failure was a transient storage error), re-arming the cooldown.
-		now = now.Add(31 * time.Second)
-		bad5 := cloneDetailed(genuine)
-		bad5.AccountBlocks[0].ChangesHash = types.NewHash([]byte("fail-receipt-bad-5"))
+		// 2. The identical bytes are remembered before any historical
+		// reconstruction or rollback on the next offer.
 		guarded.resetCounts()
-		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad5})
-		if err == nil || errors.As(err, &rejected) {
-			t.Fatalf("expected unclassified error after cooldown elapsed, got %v", err)
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{cloneDetailed(bad1)})
+		if !errors.Is(err, protocol.ErrSideChainKnownInvalid) {
+			t.Fatalf("expected the identical retry to be known invalid, got %v", err)
 		}
-		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 1)
-
-		bad6 := cloneDetailed(genuine)
-		bad6.AccountBlocks[0].ChangesHash = types.NewHash([]byte("fail-receipt-bad-6"))
-		guarded.resetCounts()
-		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad6})
-		if err == nil || errors.As(err, &rejected) {
-			t.Fatalf("expected unclassified deferral error inside renewed cooldown, got %v", err)
-		}
+		expectQuarantinedBy(t, bridge, err, true)
 		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 0)
 
-		// 4. Even while the cooldown is active, the genuine matching failure
-		// receipt bypasses the cooldown and imports immediately.
+		// 3. A differently tampered copy is not in the byte-level rejection
+		// memory, but the deterministic reconstruction bound refuses it with
+		// the same verdict and no historical lookup.
+		bad2 := cloneDetailed(genuine)
+		bad2.AccountBlocks[0].ChangesHash = types.NewHash([]byte("fail-receipt-bad-2"))
+		guarded.resetCounts()
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad2})
+		if !errors.As(err, &rejected) || !errors.Is(err, constants.ErrAutoReceiveChangesHashMismatch) {
+			t.Fatalf("expected the deterministic bound to reject the new copy, got %v", err)
+		}
+		expectQuarantinedBy(t, bridge, err, true)
+		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 0)
+
+		// 4. Classification applies only to mismatches: the genuine matching
+		// failure receipt reconstructs and imports cleanly.
+		guarded.resetCounts()
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{cloneDetailed(genuine)})
+		common.FailIfErr(t, err)
+		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 1)
+		expectFrontierAt(t, z.Chain(), genuine.Momentum)
+	})
+
+	t.Run("raw read failure stays soft and retries after cooldown", func(t *testing.T) {
+		z := mock.NewMockZenon(t)
+		defer z.StopPanic()
+
+		held := types.PillarContract
+		holder := z.(interface{ HoldInsertsFor(*types.Address) })
+		holder.HoldInsertsFor(&held)
+		defer holder.HoldInsertsFor(nil)
+
+		// The genesis last-update marker is still inside the update throttle,
+		// so healthy generation returns ErrUpdateTooRecent. The injected read
+		// failure later replaces that provenance at the same GetLastUpdate call.
+		send := z.InsertSendBlock(&nom.AccountBlock{
+			Address:   g.User1.Address,
+			ToAddress: types.PillarContract,
+			Data:      definition.ABIPillars.PackMethodPanic(definition.UpdateMethodName),
+		}, nil, mock.SkipVmChanges)
+
+		z.InsertNewMomentum()
+		confirmHeight, err := z.Chain().GetFrontierMomentumStore().GetBlockConfirmationHeight(send.Hash)
+		common.FailIfErr(t, err)
+		confirmMomentum := momentumAt(t, z.Chain(), confirmHeight)
+		z.InsertMomentumsTo(confirmHeight + 360)
+
+		genSupervisor := vm.NewSupervisor(z.Chain(), z.Consensus())
+		exec, err := genSupervisor.GenerateAutoReceive(send)
+		common.FailIfErr(t, err)
+		if !errors.Is(exec.ReturnedError, constants.ErrUpdateTooRecent) {
+			t.Fatalf("expected ErrUpdateTooRecent failure receipt, got %v", exec.ReturnedError)
+		}
+		genuine := buildSignedExtensionMomentum(t, z, exec.Transaction)
+
+		guarded := &extensionGuardChain{Chain: z.Chain()}
+		cs := consensus.NewConsensus(db.NewMemDB(), guarded, true)
+		common.FailIfErr(t, cs.Init())
+		common.FailIfErr(t, cs.Start())
+		defer func() { common.FailIfErr(t, cs.Stop()) }()
+
+		supervisor := vm.NewSupervisor(guarded, cs)
+		bridge := protocol.NewChainBridge(guarded, cs, verifier.NewVerifier(guarded, cs, vm.CanonicalBasePlasma), supervisor)
+		now := time.Unix(2000000000, 0)
+		protocol.ConfigureEmbeddedReceiveCacheForTest(bridge, 64*1024, 30*time.Second, func() time.Time { return now })
+		guarded.failStorageFor = &held
+
+		// A raw read failure produces a soft failed-generation mismatch, never
+		// candidate rejection memory or peer quarantine.
+		bad1 := cloneDetailed(genuine)
+		bad1.AccountBlocks[0].ChangesHash = types.NewHash([]byte("raw-read-bad-1"))
+		guarded.resetCounts()
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad1})
+		var rejected *protocol.SideChainRejected
+		var failedMismatch *vm.AutoReceiveFailedGenerationMismatchError
+		if !errors.As(err, &failedMismatch) || errors.As(err, &rejected) {
+			t.Fatalf("expected unclassified failed-generation mismatch, got %v", err)
+		}
+		if !errors.Is(failedMismatch.ExecutionErr, errInjectedExtensionRead) {
+			t.Fatalf("expected the injected read cause, got %v", failedMismatch.ExecutionErr)
+		}
+		expectQuarantinedBy(t, bridge, err, false)
+		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 1)
+
+		// The soft bound suppresses reconstruction during cooldown. It does not
+		// turn the served bytes into a known-invalid candidate.
+		bad2 := cloneDetailed(genuine)
+		bad2.AccountBlocks[0].ChangesHash = types.NewHash([]byte("raw-read-bad-2"))
+		guarded.resetCounts()
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{bad2})
+		if !errors.Is(err, downloader.ErrImportDeferred) || errors.Is(err, protocol.ErrSideChainKnownInvalid) {
+			t.Fatalf("expected soft cooldown deferral, got %v", err)
+		}
+		expectQuarantinedBy(t, bridge, err, false)
+		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 0)
+
+		// Once the cooldown expires the same read failure is eligible for a real
+		// retry, proving no permanent verdict was remembered.
+		now = now.Add(31 * time.Second)
+		guarded.resetCounts()
+		_, err = bridge.InsertChain([]*nom.DetailedMomentum{cloneDetailed(bad1)})
+		failedMismatch = nil
+		if !errors.As(err, &failedMismatch) || errors.As(err, &rejected) {
+			t.Fatalf("expected an unclassified retry after cooldown, got %v", err)
+		}
+		expectQuarantinedBy(t, bridge, err, false)
+		common.Expect(t, guarded.getMomentumStoreByID[confirmMomentum.Identifier()], 1)
+
+		// Clearing the local fault lets the genuine matching receipt import.
+		guarded.failStorageFor = nil
 		guarded.resetCounts()
 		_, err = bridge.InsertChain([]*nom.DetailedMomentum{cloneDetailed(genuine)})
 		common.FailIfErr(t, err)

@@ -115,8 +115,8 @@ func (e *validationError) Unwrap() error { return e.err }
 // momentum, one a later offer of the same momentum reproduces: a verifier
 // validation error (verifier.IsValidationError), a contract-receive whose
 // changes-hash or computed hash differs from the locally generated one
-// (the hash verdict only when the local generation succeeded; a failed
-// local generation carries no sentinel), or a plasma bound.
+// (after successful local generation or a positively deterministic contract
+// refusal; raw and unknown local failures carry no sentinel), or a plasma bound.
 // Everything else is returned unchanged, so it is never remembered and
 // never quarantines the peer (the caller's ordinary import-failure
 // handling, a disconnect, still applies): store errors,
