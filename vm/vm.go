@@ -149,8 +149,8 @@ func enoughFunds(context vm_context.AccountVmContext, block *nom.AccountBlock) b
 }
 
 // AutoReceiveMismatchError reports that an externally supplied ContractReceive
-// block disagreed with a deterministic local embedded execution
-// (executionErr == nil). It unwraps to Cause
+// block disagreed with a local embedded execution that either succeeded or
+// returned a positively known deterministic contract refusal. It unwraps to Cause
 // (constants.ErrAutoReceiveChangesHashMismatch or
 // constants.ErrAutoReceiveHashMismatch) while carrying the unique expected
 // hashes produced for that canonical state.
@@ -174,8 +174,10 @@ func (e *AutoReceiveMismatchError) Unwrap() error {
 }
 
 // AutoReceiveFailedGenerationMismatchError reports that an externally supplied
-// ContractReceive block disagreed with a local embedded execution that itself
-// returned a non-nil contract error (executionErr != nil). It intentionally
+// ContractReceive block disagreed with a local embedded execution that returned
+// an error whose provenance is not positively deterministic (a raw storage,
+// ABI/corruption, or unknown error). Known contract refusals instead use
+// AutoReceiveMismatchError. This type intentionally
 // does NOT unwrap to ErrAutoReceiveChangesHashMismatch or
 // ErrAutoReceiveHashMismatch so callers treat it as an unclassified import
 // failure rather than a permanent consensus verdict (see issue #239), while
@@ -225,17 +227,12 @@ func (vm *VM) applyBlockOutcome(block *nom.AccountBlock) (bool, error) {
 		}
 		computed := generated.ComputeHash()
 		if generated.ChangesHash != block.ChangesHash {
-			if executionErr != nil {
-				// The local generation failed inside the contract method. A
-				// storage failure there is indistinguishable from a
-				// deterministic contract failure at this point, so the
-				// mismatch is not a verdict on the block and carries no
-				// sentinel; callers treat it as an ordinary import failure.
-				// This also leaves a deterministic refusal the foreign
-				// branch accepted (a method returning ErrPermissionDenied
-				// here, say) unremembered: telling the two apart needs
-				// the embedded methods to report provenance, which they
-				// do not yet. Unremembered fails safe; see issue #239.
+			if executionErr != nil && !isDeterministicEmbeddedExecutionError(executionErr) {
+				// A storage, ABI/corruption, or unknown local failure is not
+				// a verdict on the served block and carries no sentinel.
+				// Only a positively recognized contract refusal falls through
+				// to the deterministic mismatch error; every unknown error
+				// fails closed to this retryable path.
 				return true, &AutoReceiveFailedGenerationMismatchError{
 					ChangesHashMismatch: true,
 					ExpectedChangesHash: generated.ChangesHash,
@@ -254,13 +251,13 @@ func (vm *VM) applyBlockOutcome(block *nom.AccountBlock) (bool, error) {
 			}
 		}
 		if computed != block.Hash {
-			if executionErr != nil {
-				// Same reasoning as the changes-hash branch: a failed
-				// local generation is not a verdict on the block. A
-				// zero-amount send whose successful execution writes
-				// nothing produces a rollback patch byte-identical to
-				// the success patch, so the changes-hash can match even
-				// though the local read failed.
+			if executionErr != nil && !isDeterministicEmbeddedExecutionError(executionErr) {
+				// Same reasoning as the changes-hash branch. A zero-amount
+				// send whose successful execution writes nothing produces a
+				// rollback patch byte-identical to the success patch, so the
+				// changes-hash can match even though a local read failed.
+				// Recognized deterministic refusals fall through to the hash
+				// verdict; raw and unknown failures stay unclassified.
 				return true, &AutoReceiveFailedGenerationMismatchError{
 					ChangesHashMismatch: false,
 					ExpectedChangesHash: generated.ChangesHash,

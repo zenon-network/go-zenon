@@ -13,6 +13,7 @@ import (
 	"github.com/zenon-network/go-zenon/p2p"
 	"github.com/zenon-network/go-zenon/p2p/discover"
 	"github.com/zenon-network/go-zenon/verifier"
+	"github.com/zenon-network/go-zenon/vm"
 	"github.com/zenon-network/go-zenon/vm/constants"
 )
 
@@ -95,6 +96,7 @@ func TestValidationFailureClassification(t *testing.T) {
 		{"wrapped verdict", errors.Join(errors.New("ctx"), verifier.ErrMProducerInvalid), true},
 		{"auto-receive mismatch", fmt.Errorf("expected a but got b: %w", constants.ErrAutoReceiveChangesHashMismatch), true},
 		{"auto-receive hash mismatch", fmt.Errorf("expected a but got b: %w", constants.ErrAutoReceiveHashMismatch), true},
+		{"failed auto-receive generation with raw read", &vm.AutoReceiveFailedGenerationMismatchError{ExecutionErr: errors.New("leveldb: read failure")}, false},
 		{"contract-block cap", fmt.Errorf("3 exceeds 2: %w", verifier.ErrMContractBlocksTooMany), true},
 		{"block price too small", verifier.ErrMBlockPriceTooSmall, true},
 		{"fusion price mismatch", fmt.Errorf("have 1, want 2: %w", verifier.ErrMFusionPriceMismatch), true},
