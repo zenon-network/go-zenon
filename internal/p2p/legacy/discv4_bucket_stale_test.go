@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 // LUP-168 / #33, second round: a bond is no measure of liveness. It ages out

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // LUP-177 / #41 regression tests: inbound handshake admission must not let idle

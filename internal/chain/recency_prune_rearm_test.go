@@ -7,10 +7,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // heightByHashFaultEngine wraps a KVEngine so that every snapshot it hands out

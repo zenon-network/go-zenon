@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/proto"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // ProducerDetail holds a single pillar's factual/expected momentum counts and

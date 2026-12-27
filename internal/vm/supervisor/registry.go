@@ -4,14 +4,14 @@ import (
 	"math/bits"
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // NumSporkVariants is the exact number of pre-compiled 5-bit spork variant

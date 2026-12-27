@@ -12,7 +12,7 @@ import (
 	"github.com/libp2p/go-libp2p/core/peer"
 	ma "github.com/multiformats/go-multiaddr"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // sixToFourAddr builds a 6to4 (RFC 3056) address 2002:V4ADDR:<subnet>::<host>.

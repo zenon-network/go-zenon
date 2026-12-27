@@ -6,8 +6,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Gossip and broadcast queue bounds (spec/08 §2.2, OWNERSHIP.tsv).

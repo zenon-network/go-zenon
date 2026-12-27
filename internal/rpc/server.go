@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // httpGracefulShutdownTimeout bounds the graceful HTTP shutdown window before

@@ -17,7 +17,7 @@ sidebar_position: 1
 ## Build from Source
 
 ```bash
-git clone https://github.com/0x3639/go-zenon-v1.git
+git clone https://github.com/zenon-network/go-zenon-v1.git
 cd go-zenon-v1
 
 # Pure-Go full node & Pillar validator binary
@@ -53,7 +53,7 @@ CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -o ./bin/libznn.dll ./cmd/l
 
 ## Pre-Built Release Artifacts
 
-Tagged releases (`v*`) and Early Beta builds publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/0x3639/go-zenon-v1/releases):
+Tagged releases (`v*`) and Early Beta builds publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/zenon-network/go-zenon-v1/releases):
 
 | Target | Daemon Archive | Shared Library Archive |
 |---|---|---|

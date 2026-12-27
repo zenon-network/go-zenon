@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // -----------------------------------------------------------------------------

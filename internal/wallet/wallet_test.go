@@ -17,7 +17,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Official Zenon devnet-keygen 24-word mnemonic from spec/08 §4.2.

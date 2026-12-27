@@ -4,9 +4,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // PillarStakeAmount is the exact ZNN stake required per Pillar (15,000 ZNN = 15,000 * 10^8).

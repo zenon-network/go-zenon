@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/node"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
 )
 
 // fakeNodeProcessEnv makes this test binary exit at once when SpawnColdSyncNode

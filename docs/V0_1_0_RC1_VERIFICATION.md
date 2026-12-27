@@ -128,7 +128,7 @@ No production bugs were found. Two **test-only** Linux CI findings were identifi
 
 ## 5. Published Release & Passing CI Runs (`17e2411`)
 
-- **GitHub Pre-Release:** https://github.com/0x3639/go-zenon-v1/releases/tag/v0.1.0-rc1 (13 artifacts: `znnd` + `libznn` for `linux-amd64/arm64`, `darwin-amd64/arm64/universal`, `windows-amd64`, and `SHA256CHECKSUMS.txt`)
-- **Build & Release (`znn_builder.yml`):** https://github.com/0x3639/go-zenon-v1/actions/runs/47513319936 (`10/10` jobs green)
-- **Full & Race Test Suite (`test.yml`):** https://github.com/0x3639/go-zenon-v1/actions/runs/47513316413 (`6/6` jobs green)
-- **Bend 2.0.40 + Lean 4.34.0 Formal Verification (`bend.yml`):** https://github.com/0x3639/go-zenon-v1/actions/runs/47513316405 (`2/2` jobs green)
+- **GitHub Pre-Release:** https://github.com/zenon-network/go-zenon-v1/releases/tag/v0.1.0-rc1 (13 artifacts: `znnd` + `libznn` for `linux-amd64/arm64`, `darwin-amd64/arm64/universal`, `windows-amd64`, and `SHA256CHECKSUMS.txt`)
+- **Build & Release (`znn_builder.yml`):** https://github.com/zenon-network/go-zenon-v1/actions/runs/47513319936 (`10/10` jobs green)
+- **Full & Race Test Suite (`test.yml`):** https://github.com/zenon-network/go-zenon-v1/actions/runs/47513316413 (`6/6` jobs green)
+- **Bend 2.0.40 + Lean 4.34.0 Formal Verification (`bend.yml`):** https://github.com/zenon-network/go-zenon-v1/actions/runs/47513316405 (`2/2` jobs green)

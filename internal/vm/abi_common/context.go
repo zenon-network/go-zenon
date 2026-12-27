@@ -6,14 +6,14 @@ package abi_common
 import (
 	"errors"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 var defaultAlphanetParams = common.AlphanetParams()
@@ -101,7 +101,7 @@ func DynamicPlasmaSporkID(ctx VmContext, fallback *common.ProtocolParams) types.
 
 // IsConsensusHardeningEnforced reports whether the 0.0.11 consensus-hardening
 // validation rules are active at ctx's momentum (backed on-chain by
-// DynamicPlasmaSpork; see 0x3639/go-zenon-v1#167 and zenon-network/go-zenon#358).
+// DynamicPlasmaSpork; see zenon-network/go-zenon-v1#167 and zenon-network/go-zenon#358).
 func IsConsensusHardeningEnforced(ctx VmContext) bool {
 	return ctx != nil && ctx.IsSporkActive(DynamicPlasmaSporkID(ctx, nil))
 }

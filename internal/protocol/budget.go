@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // Per-peer request rate-limiting parameters (spec/08 §2.2, spec/09 §3.7).
