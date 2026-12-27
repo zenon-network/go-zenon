@@ -1,9 +1,9 @@
 package nom
 
 import (
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func rlpUint64Size(v uint64) uint64 {

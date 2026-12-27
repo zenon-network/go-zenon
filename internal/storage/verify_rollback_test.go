@@ -8,7 +8,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func TestValidatePatchBytesParityWithDecodePatch(t *testing.T) {

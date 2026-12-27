@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 func mustHex(t *testing.T, s string) []byte {

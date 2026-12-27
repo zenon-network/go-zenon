@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // LUP-172 (issue #37): sender-aware filtering of node records relayed in PacketNeighbors.

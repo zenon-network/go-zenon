@@ -108,7 +108,7 @@ export default function Home(): ReactNode {
                 </Link>
                 <Link
                   className={styles.btnSecondary}
-                  href="https://github.com/0x3639/go-zenon-v1">
+                  href="https://github.com/zenon-network/go-zenon-v1">
                   GitHub ↗
                 </Link>
               </div>
@@ -126,7 +126,7 @@ export default function Home(): ReactNode {
                   </span>
                   {'\n'}
                   <span className={styles.termPrompt}>$ </span>
-                  git clone https://github.com/0x3639/go-zenon-v1.git{'\n'}
+                  git clone https://github.com/zenon-network/go-zenon-v1.git{'\n'}
                   <span className={styles.termPrompt}>$ </span>
                   cd go-zenon-v1 &amp;&amp; CGO_ENABLED=0 go build -o ./bin/znnd
                   ./cmd/znnd{'\n\n'}

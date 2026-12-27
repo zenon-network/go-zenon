@@ -1,11 +1,11 @@
 package supervisor
 
 import (
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/sentinel"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/sentinel"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
 )
 
 // NewCoreRegistryBuilder creates a RegistryBuilder pre-populated with all 6

@@ -10,10 +10,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 // Discovery v4 nodeDB schema constants (spec/08 §1.2).

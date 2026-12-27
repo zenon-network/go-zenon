@@ -3,7 +3,7 @@ package rlp
 import (
 	"errors"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // Kind identifies the RLP item category returned by Split.

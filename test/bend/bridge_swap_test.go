@@ -18,16 +18,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/swap"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 const (

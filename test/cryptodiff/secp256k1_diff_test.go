@@ -11,9 +11,9 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
 )
 
 var (

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
 )
 
 const (

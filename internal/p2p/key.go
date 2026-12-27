@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
 )
 
 // NetworkPrivateKeyFilename is the canonical filename under <DataPath> storing

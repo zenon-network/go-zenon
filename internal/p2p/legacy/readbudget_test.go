@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // LUP-171: bound the bytes buffered from each legacy peer.

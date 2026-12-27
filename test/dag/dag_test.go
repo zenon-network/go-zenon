@@ -348,7 +348,7 @@ func TestPackageLayerDAGAndStdlibBoundaries(t *testing.T) {
 func TestDAGValidatorCatchesViolations(t *testing.T) {
 	t.Parallel()
 
-	const mod = "github.com/0x3639/go-zenon-v1"
+	const mod = "github.com/zenon-network/go-zenon-v1"
 	stdlib := map[string]bool{
 		"bytes":   true,
 		"errors":  true,

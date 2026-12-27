@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // LUP-172 x LUP-175 (#37 x #39): how the relay filter and the port-verified bond

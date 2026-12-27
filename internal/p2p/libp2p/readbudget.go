@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
 )
 
 // libp2pReadQueueByteCap bounds the frame payload bytes one libp2p peer may hold

@@ -18,7 +18,7 @@
 
 In legacy `go-zenon`, `common/errors.go` imported `rpc/server`, `vm` and `chain` formed near-cycles broken only by scattering subpackages (`vm/constants`, `vm/abi`, `vm/embedded/definition`), and unit tests in `verifier` and `protocol` imported top-level `zenon/mock` and `rpc/api`.
 
-`go-zenon-v1` enforces a strict 10-layer topological DAG (`module github.com/0x3639/go-zenon-v1`):
+`go-zenon-v1` enforces a strict 10-layer topological DAG (`module github.com/zenon-network/go-zenon-v1`):
 
 ```text
 Layer 0:  internal/common        (Uint256, errors/CodedError, clock, taskgroup, ring-buffered logger, ProtocolParams)

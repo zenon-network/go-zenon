@@ -7,7 +7,7 @@ sidebar_position: 1
 
 # Bend 2.0.40 + Lean 4.34.0 Formal Verification
 
-`go-zenon-v1` integrates an end-to-end **6-step formal verification pipeline** in [`test/bend/`](https://github.com/0x3639/go-zenon-v1/tree/main/test/bend) covering **11 protocol rule suites**, **163 universal laws**, **1,709 constructive Bend 2 proofs/lemmas**, **196 witnessed model mutants**, and **48 compile-time Go `-overlay` fault-injection checks**.
+`go-zenon-v1` integrates an end-to-end **6-step formal verification pipeline** in [`test/bend/`](https://github.com/zenon-network/go-zenon-v1/tree/main/test/bend) covering **11 protocol rule suites**, **163 universal laws**, **1,709 constructive Bend 2 proofs/lemmas**, **196 witnessed model mutants**, and **48 compile-time Go `-overlay` fault-injection checks**.
 
 ## The 6-Step Verification Pipeline (`test/bend/run.sh`)
 

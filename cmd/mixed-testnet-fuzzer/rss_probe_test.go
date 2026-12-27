@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func TestAccountPoolLookupMissProbeWarmupAndDisjointMeasure(t *testing.T) {

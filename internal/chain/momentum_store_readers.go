@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // accountOverrideKVReader redirects reads under [0x03]||addr to an in-momentum

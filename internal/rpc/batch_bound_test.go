@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
 )
 
 // LUP-197 (#60): oversized batches must be rejected after O(maxBatch) work.
