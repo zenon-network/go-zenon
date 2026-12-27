@@ -27,6 +27,7 @@ import (
 	"github.com/zenon-network/go-zenon-v1/internal/common"
 	"github.com/zenon-network/go-zenon-v1/internal/genesis"
 	"github.com/zenon-network/go-zenon-v1/internal/p2p/switcher"
+	"github.com/zenon-network/go-zenon-v1/internal/pillar"
 	"github.com/zenon-network/go-zenon-v1/internal/pow"
 	"github.com/zenon-network/go-zenon-v1/internal/rpc"
 	"github.com/zenon-network/go-zenon-v1/internal/storage"
@@ -491,7 +492,9 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 		t.Fatalf("timed out waiting for %d-peer mesh convergence", wantMinPeers)
 	}
 
-	// Wait for all 4 nodes to converge to targetHeight with identical frontier Hash.
+	// Wait for all 4 nodes to converge to targetHeight with identical frontier Hash
+	// and idle Downloaders (ReadyToProduce == true) so back-to-back slot production
+	// does not race with a transient sync session started on NewBlockMsg arrival.
 	waitHeight := func(targetHeight uint64) types.Hash {
 		t.Helper()
 		deadline := time.Now().Add(10 * time.Second)
@@ -511,6 +514,10 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 					allAtTarget = false
 					break
 				}
+				if !n.ProtocolManager().ReadyToProduce() {
+					allAtTarget = false
+					break
+				}
 			}
 			if allAtTarget && refHash != types.ZeroHash {
 				return refHash
@@ -518,7 +525,9 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 			time.Sleep(20 * time.Millisecond)
 		}
 		for _, n := range allNodes {
-			t.Logf("node %s: h=%d hash=%s", n.Config().Name, n.MomentumPool().Height(), n.MomentumPool().Hash())
+			t.Logf("node %s: h=%d hash=%s ready=%v syncInfo=%+v",
+				n.Config().Name, n.MomentumPool().Height(), n.MomentumPool().Hash(),
+				n.ProtocolManager().ReadyToProduce(), n.ProtocolManager().SyncInfo())
 		}
 		t.Fatalf("timed out waiting for all 4 nodes to converge at height %d", targetHeight)
 		return types.ZeroHash
@@ -537,7 +546,26 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 		if !ok {
 			t.Fatalf("elected producer %s is not one of our 3 pillars", electedAddr)
 		}
-		res, err := producer.ProduceSlotAt(ctx, nextSlotUnix)
+		var (
+			res *pillar.ProduceResult
+		)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if producer.ProtocolManager().ReadyToProduce() {
+				res, err = producer.ProduceSlotAt(ctx, nextSlotUnix)
+				if !errors.Is(err, pillar.ErrNotReadyToProduce) {
+					break
+				}
+			}
+			if !time.Now().Before(deadline) {
+				if err == nil {
+					err = pillar.ErrNotReadyToProduce
+				}
+				t.Fatalf("ProduceSlotAt(%s, ts=%d): %v (syncInfo=%+v)",
+					producer.Config().Name, nextSlotUnix, err, producer.ProtocolManager().SyncInfo())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if err != nil {
 			t.Fatalf("ProduceSlotAt(%s, ts=%d): %v", producer.Config().Name, nextSlotUnix, err)
 		}
