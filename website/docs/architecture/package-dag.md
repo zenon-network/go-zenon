@@ -46,9 +46,9 @@ Only four acyclic same-layer edges exist across distinct subsystems (`storage â†
 | `github.com/multiformats/go-multiaddr` | Multiaddr parsing & dialing |
 | `golang.org/x/crypto` | Standard Argon2id keyfile KDF (`argon2.IDKey` + immediate `debug.FreeOSMemory()`, isolated to `internal/wallet`) |
 
-Every consensus-critical cryptographic primitive and binary codec is **hand-rolled in pure Go** on the standard library:
+Every consensus-critical cryptographic primitive and binary codec uses only **Go's standard library plus hand-rolled pure-Go implementations**:
 
-- **Crypto (`internal/crypto`):** Keccak-f[1600] (`SHA3-256` & `Keccak-256`), `RIPEMD-160`, `Ed25519` + `GF(2^255-19)` Edwards decompression & `[8]P != O` torsion check, `secp256k1` (`Compress`, `Decompress`, high-S `RecoverPubkey`, `ScalarBaseMult`), `BIP-340 Schnorr` (raw 32-byte challenge), `Bech32`/`Bech32m`, and `SLIP-0010`/`BIP-39` (zeroizable `[]byte` `PBKDF2-HMAC-SHA512`). Wallet keyfile encryption (`internal/wallet`) uses `golang.org/x/crypto/argon2.IDKey` (releasing the 64 MiB work buffer via `debug.FreeOSMemory()`) + stdlib `AES-256-GCM`.
+- **Crypto (`internal/crypto`):** Go stdlib `crypto/ed25519` + hand-rolled Keccak-f[1600] (`SHA3-256` & `Keccak-256`), `RIPEMD-160`, `GF(2^255-19)` Edwards25519 decompression & `[8]P != O` torsion check, `secp256k1` (`Compress`, `Decompress`, high-S `RecoverPubkey`, `ScalarBaseMult`), `BIP-340 Schnorr` (raw 32-byte challenge), `Bech32`/`Bech32m`, and `SLIP-0010`/`BIP-39` (zeroizable `[]byte` `PBKDF2-HMAC-SHA512`). Wallet keyfile encryption (`internal/wallet`) uses `golang.org/x/crypto/argon2.IDKey` (releasing the 64 MiB work buffer via `debug.FreeOSMemory()`) + stdlib `AES-256-GCM`.
 - **Codecs (`internal/codec/*`):** Stack-safe iterative Protobuf (tag `16` skip, `fixed32`), RLP (`AccountHeader` & `Nonce` nested lists), JSON (`jsonx`), and Zenon ABI (with strict canonical re-pack validation per PR #339).
 
 ## Complete Layer Breakdown

@@ -60,7 +60,7 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title="go-zenon-v1 · Clean-Room Modern-Go Network of Momentum Node"
-      description="Clean-room modern-Go (Go 1.26) full node and Pillar validator for the Zenon Network of Momentum with Pebble v2, hand-rolled crypto, and Bend 2.0.40 + Lean 4.34.0 formal verification.">
+      description="Clean-room modern-Go (Go 1.26) full node and Pillar validator for the Zenon Network of Momentum with Pebble v2, hand-rolled consensus crypto, and Bend 2.0.40 + Lean 4.34.0 formal verification.">
       <main className={styles.page}>
         {/* Hero Card */}
         <section className={styles.heroCard}>
@@ -89,8 +89,8 @@ export default function Home(): ReactNode {
                 <strong>go-zenon-v1</strong> is a ground-up, clean-room Go
                 implementation of the Zenon Network of Momentum—combining
                 crash-durable <code>pebble/v2</code>, a 4-stage parallel sync
-                pipeline, hand-rolled pure-Go cryptography, and machine-checked
-                Bend + Lean proofs.
+                pipeline, hand-rolled pure-Go consensus cryptography, and
+                machine-checked Bend + Lean proofs.
               </p>
               <div className={styles.heroActions}>
                 <Link className={styles.btnPrimary} to="/docs/intro">
