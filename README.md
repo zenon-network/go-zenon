@@ -19,9 +19,9 @@ A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator im
 - **High-Throughput Multi-Core Storage & 4-Stage Sync Pipeline**
   - **CockroachDB `pebble/v2`** with multi-threaded compactions, 10-bit split-block Bloom filters, sharded block cache, lock-free MVCC `*pebble.Snapshot` readers, and **`SyncWrites: true`** crash durability on the canonical `nom` DB (verified under abrupt `SIGKILL`).
   - Zero-allocation **`FlatOverlay`** with contiguous arena + undo-log checkpoints, sharded **`HotStateCache`**, and a **4-stage concurrent sync pipeline** (`NumCPU` parallel Ed25519/PoW/hash pre-verification + concurrent snapshot state prefetching + 256-momentum coalesced group commits).
-- **Hand-Rolled Pure-Go Cryptography & Minimal Dependency Surface**
+- **Hand-Rolled Pure-Go Consensus Cryptography & Minimal Dependency Surface**
   - Only **6 direct dependencies** in [`go.mod`](go.mod): `cockroachdb/pebble/v2`, `go-libp2p`, `go-libp2p-kad-dht`, `go-multiaddr`, `golang.org/x/crypto` (for non-consensus wallet keyfile `argon2.IDKey`, paired with immediate `debug.FreeOSMemory()`), and `dcrec/secp256k1/v4` (already pulled in by `go-libp2p`, promoted to direct for CI differential testing in [`test/cryptodiff`](test/cryptodiff); `internal/crypto` remains 100% Go stdlib-only).
-  - Zero `go-ethereum`, `btcec/v2`, `btcutil`, or sprawling third-party consensus crates — auditable pure-Go implementations of Keccak-f[1600] (`SHA3-256` & `Keccak-256`), `RIPEMD-160`, `Ed25519` / Edwards25519 torsion checks, `secp256k1` (including high-S `RecoverPubkey`), `BIP-340 Schnorr`, `Bech32`/`Bech32m`, `GoRandV1` (all 607 `RNG_COOKED` constants), and stack-safe iterative Protobuf, RLP, JSON, and Zenon ABI codecs.
+  - Zero `go-ethereum`, `btcec/v2`, `btcutil`, or sprawling third-party consensus crates — Go stdlib `crypto/ed25519` + auditable pure-Go implementations of Keccak-f[1600] (`SHA3-256` & `Keccak-256`), `RIPEMD-160`, Edwards25519 point decompression & `[8]P != O` torsion checks, `secp256k1` (including high-S `RecoverPubkey`), `BIP-340 Schnorr`, `Bech32`/`Bech32m`, `GoRandV1` (all 607 `RNG_COOKED` constants), and stack-safe iterative Protobuf, RLP, JSON, and Zenon ABI codecs.
 - **Pluggable Consensus Upgrade Seam (Narwhal & Tusk Ready)**
   - `LegacyDposV1` is isolated behind `ConsensusSwitcher` and explicit engine interfaces in `internal/consensus`, ready for a future spork-gated DAG/BFT upgrade without rewriting the VM, embedded contracts, storage layer, or RPC API.
 - **Four Layers of Independent Verification**
@@ -51,7 +51,7 @@ Layer 9:  internal/node       cmd/{znnd,libznn,devnet-keygen,genesishash,plasma-
 
 | Layer | Packages | Core Responsibility |
 |---:|---|---|
-| **L0** | `internal/common`, `internal/crypto` | `Uint256`, `ProtocolParams`, `RingLogger`, `TaskGroup`, hand-rolled SHA3/Keccak/RIPEMD160/Ed25519/secp256k1/BIP-340/Bech32/BIP-39/SLIP-0010 |
+| **L0** | `internal/common`, `internal/crypto` | `Uint256`, `ProtocolParams`, `RingLogger`, `TaskGroup`, stdlib `crypto/ed25519` + hand-rolled SHA3/Keccak/RIPEMD160/Edwards25519/secp256k1/BIP-340/Bech32/BIP-39/SLIP-0010 |
 | **L1** | `internal/types`, `internal/storage{,/pebble}` | `Address`, `Hash`, `HashHeight`, `ZTS`, `AccountHeader`, `SporkId`, Pebble v2 KV engine, `VersionedStore` (MVCC + QSBR + `SyncWrites`), `FlatOverlay`, `HotStateCache` |
 | **L2** | `internal/codec/*`, `internal/nom`, `internal/wallet`, `internal/p2p/*` | Stack-safe iterative Protobuf/RLP/JSON/Zenon ABI codecs, `AccountBlock`, `Momentum`, `DetailedMomentum`, Argon2id/AES-256-GCM keyfiles, DevP2P/RLPx, libp2p (`/znn/eth/1`, `/znn/eth/1/tiebreak`, `/znn/kad/1.0.0`), live spork transport switcher |
 | **L3** | `internal/pow` | PoW target/nonce verification (`CheckPoWNonce` & PR #346 legacy) and Dynamic Plasma resource pricing |
