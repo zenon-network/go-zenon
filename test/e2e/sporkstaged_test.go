@@ -604,7 +604,14 @@ func TestSporkOfflineAcrossEnforcement(t *testing.T) {
 		t.Cleanup(func() {
 			running, err := observerRunning()
 			if err != nil {
-				t.Errorf("observer state during cleanup: %v", err)
+				// The inspect failed; still attempt to restore the shared
+				// observer before giving up, a transient inspect error must
+				// not leave it stopped for later runs.
+				if out, startErr := docker("start", observer); startErr != nil {
+					t.Errorf("observer state during cleanup: %v; restore %s: %v (%s)", err, observer, startErr, out)
+				} else {
+					t.Logf("restored %s during cleanup despite inspect error: %v", observer, err)
+				}
 				return
 			}
 			if running {
@@ -616,8 +623,18 @@ func TestSporkOfflineAcrossEnforcement(t *testing.T) {
 			}
 			t.Logf("restored %s during cleanup", observer)
 		})
+		stopStart := time.Now()
 		if out, err := docker("stop", observer); err != nil {
 			t.Fatalf("stop %s: %v (%s)", observer, err, out)
+		}
+		// A stopped container cannot be queried, so the observer's height at
+		// shutdown is bounded instead of measured: the final sample above
+		// proved a stable height <= H-2, momenta arrive every 10 s, and a stop
+		// that completes within half a momentum period leaves the observer at
+		// most one height higher, still below H. A slower stop is ambiguous:
+		// skip rather than certify an untested scenario.
+		if elapsed := time.Since(stopStart); elapsed >= 5*time.Second {
+			t.Skipf("observer stop took %v; shutdown height below %d is ambiguous, retry on a fresh chain", elapsed, H)
 		}
 		if running, err := observerRunning(); err != nil || running {
 			t.Fatalf("observer running after docker stop: %v (err %v)", running, err)
@@ -687,24 +704,39 @@ func TestSporkOfflineAcrossEnforcement(t *testing.T) {
 			EnforcementHeight uint64
 		}
 		sporksAt := func(container string) (map[types.Hash]sporkState, error) {
-			var answer struct {
-				List []struct {
-					Id                types.Hash `json:"id"`
-					Activated         bool       `json:"activated"`
-					EnforcementHeight uint64     `json:"enforcementHeight"`
-				} `json:"list"`
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), wait)
-			defer cancel()
-			if err := containerCaller(ctx, container)(&answer, "embedded.spork.getAll", 0, 50); err != nil {
-				return nil, err
-			}
-			out := make(map[types.Hash]sporkState, len(answer.List))
-			for _, spork := range answer.List {
-				if _, duplicate := out[spork.Id]; duplicate {
-					return nil, fmt.Errorf("duplicate spork id %s", spork.Id)
+			out := make(map[types.Hash]sporkState)
+			var wantCount uint64
+			for page := uint32(0); ; page++ {
+				var answer struct {
+					Count uint32 `json:"count"`
+					List  []struct {
+						Id                types.Hash `json:"id"`
+						Activated         bool       `json:"activated"`
+						EnforcementHeight uint64     `json:"enforcementHeight"`
+					} `json:"list"`
 				}
-				out[spork.Id] = sporkState{spork.Activated, spork.EnforcementHeight}
+				ctx, cancel := context.WithTimeout(context.Background(), wait)
+				err := containerCaller(ctx, container)(&answer, "embedded.spork.getAll", page, 50)
+				cancel()
+				if err != nil {
+					return nil, err
+				}
+				if page == 0 {
+					wantCount = uint64(answer.Count)
+				}
+				for _, spork := range answer.List {
+					if _, duplicate := out[spork.Id]; duplicate {
+						return nil, fmt.Errorf("duplicate spork id %s", spork.Id)
+					}
+					out[spork.Id] = sporkState{spork.Activated, spork.EnforcementHeight}
+				}
+				if len(answer.List) == 0 || uint64(len(out)) >= wantCount {
+					break
+				}
+			}
+			// Fail closed: a truncated table must not compare as equal.
+			if uint64(len(out)) != wantCount {
+				return nil, fmt.Errorf("spork table declares %d entries, collected %d", wantCount, len(out))
 			}
 			return out, nil
 		}
