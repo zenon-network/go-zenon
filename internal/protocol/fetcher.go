@@ -19,6 +19,7 @@ import (
 const (
 	FetcherQueueCap            = 1024
 	FetcherMaxChildrenPerPeer  = 1
+	FetcherMaxRelayedPerPeer   = 16 // unsolicited momentums queued per peer; p2p.DefaultMaxPeers of them cannot fill the queue
 	FetcherMaxAnnouncesPerPeer = 256
 	// FetcherAnnounceFetchTimeout bounds both halves of one GetBlocksMsg the
 	// Fetcher sends for announced hashes: the transport must accept the request
@@ -54,12 +55,22 @@ var (
 	ErrFetcherQueueFull      = errors.New("protocol: fetcher queue full")
 	ErrFetcherNotSynced      = errors.New("protocol: momentum rejected while syncing (not direct child of head)")
 	ErrFetcherChildCapPerPr  = errors.New("protocol: peer exceeded 1 child momentum per parent head limit")
+	ErrFetcherRelayCapPerPr  = errors.New("protocol: peer exceeded its limit of queued unsolicited momentums")
 	ErrFetcherDuplicateBlock = errors.New("protocol: momentum already queued in fetcher")
 )
 
 type fetchedBlock struct {
 	origin p2p.NodeID
 	dm     *nom.DetailedMomentum
+	// requested reports that dm answers a request the Fetcher made to origin.
+	// Otherwise origin only passed dm on (NewBlockMsg).
+	requested bool
+}
+
+// queuedMomentum describes an entry of Fetcher.queuedByHash.
+type queuedMomentum struct {
+	height    uint64
+	requested bool // see fetchedBlock.requested
 }
 
 type peerHeadKey struct {
@@ -195,9 +206,16 @@ type FetcherConfig struct {
 	// returning and the next Start.
 	RequestBlocks func(peerID p2p.NodeID, hashes []types.Hash) error
 	// ImportBlock imports an admitted tip momentum (typically ReorgManager.ApplyBatch).
+	// origin is the peer a rejection is held against: the peer that served dm on
+	// request, or the zero NodeID when dm arrived unsolicited, because its
+	// deliverer only relayed it.
 	ImportBlock func(ctx context.Context, origin p2p.NodeID, dm *nom.DetailedMomentum) error
-	// DropPeer disconnects a peer on invalid momentum / protocol violation.
+	// DropPeer disconnects a peer that served an invalid momentum on request.
 	DropPeer func(peerID p2p.NodeID, reason p2p.DiscReason)
+	// OnRelayFailed is called when an unsolicited momentum did not import, for
+	// whatever reason. relay is the peer that passed it on; it is not at fault
+	// (optional).
+	OnRelayFailed func(relay p2p.NodeID, m *nom.Momentum, err error)
 	// OnImported is called outside locks when a tip momentum imports cleanly.
 	OnImported func(dm *nom.DetailedMomentum)
 	// OnFatalError is invoked when canonical state becomes uncertain or an unknown active spork halts tip import.
@@ -228,10 +246,10 @@ type Fetcher struct {
 
 	mu     sync.Mutex
 	queued []fetchedBlock
-	// queuedByHash maps each queued momentum, and the one being imported, to
-	// its height.
-	queuedByHash   map[types.Hash]uint64
+	// queuedByHash holds each queued momentum, and the one being imported.
+	queuedByHash   map[types.Hash]queuedMomentum
 	peerHeadCounts map[peerHeadKey]int
+	relayedByPr    map[p2p.NodeID]int // queued unsolicited momentums per peer
 	announces      map[types.Hash]*announceEntry
 	// announcesByPr counts, per peer, the tracked hashes for which the peer
 	// is the current or an alternate announcer.
@@ -271,7 +289,8 @@ func NewFetcher(cfg FetcherConfig) *Fetcher {
 	return &Fetcher{
 		cfg:            cfg,
 		clock:          clk,
-		queuedByHash:   make(map[types.Hash]uint64, 64),
+		queuedByHash:   make(map[types.Hash]queuedMomentum, 64),
+		relayedByPr:    make(map[p2p.NodeID]int, 64),
 		peerHeadCounts: make(map[peerHeadKey]int, 64),
 		announces:      make(map[types.Hash]*announceEntry, 128),
 		announcesByPr:  make(map[p2p.NodeID]int, 32),
@@ -393,8 +412,8 @@ func (f *Fetcher) enqueue(origin p2p.NodeID, dm *nom.DetailedMomentum, requested
 	queuedChild := false
 	if requested {
 		f.mu.Lock()
-		parentHeight, ok := f.queuedByHash[m.PreviousHash]
-		queuedChild = ok && m.Height == parentHeight+1
+		parent, ok := f.queuedByHash[m.PreviousHash]
+		queuedChild = ok && m.Height == parent.height+1
 		f.mu.Unlock()
 	}
 	if !queuedChild {
@@ -412,7 +431,9 @@ func (f *Fetcher) enqueue(origin p2p.NodeID, dm *nom.DetailedMomentum, requested
 	}
 
 	f.mu.Lock()
-	if _, dup := f.queuedByHash[m.Hash]; dup {
+	// A requested momentum is queued behind an unsolicited one of the same hash,
+	// which may be an altered copy of it.
+	if q, dup := f.queuedByHash[m.Hash]; dup && (q.requested || !requested) {
 		f.mu.Unlock()
 		return false, ErrFetcherDuplicateBlock
 	}
@@ -425,11 +446,20 @@ func (f *Fetcher) enqueue(origin p2p.NodeID, dm *nom.DetailedMomentum, requested
 		f.mu.Unlock()
 		return false, ErrFetcherChildCapPerPr
 	}
+	if !requested {
+		if f.relayedByPr[origin] >= FetcherMaxRelayedPerPeer {
+			f.mu.Unlock()
+			return false, ErrFetcherRelayCapPerPr
+		}
+		f.relayedByPr[origin]++
+	}
 
-	f.queued = append(f.queued, fetchedBlock{origin: origin, dm: dm})
-	f.queuedByHash[m.Hash] = m.Height
+	f.queued = append(f.queued, fetchedBlock{origin: origin, dm: dm, requested: requested})
+	f.queuedByHash[m.Hash] = queuedMomentum{height: m.Height, requested: requested}
 	f.peerHeadCounts[key]++
-	if ent, ok := f.announces[m.Hash]; ok {
+	// An unsolicited momentum may be an altered copy of the announced one, so
+	// the fetch goes on until the momentum has been imported.
+	if ent, ok := f.announces[m.Hash]; ok && requested {
 		f.forgetLocked(m.Hash, ent)
 	}
 	f.mu.Unlock()
@@ -610,15 +640,15 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 }
 
 // announceableLocked reports whether peerID announcing h may record anything:
-// h is not queued for import, and it is either untracked or tracked with room
-// for peerID as a further announcer. A tracked request past
+// h is not queued for import from a peer that was asked for it, and it is either
+// untracked or tracked with room for peerID as a further announcer. A tracked request past
 // FetcherAnnounceFetchTimeout that the ticker has not swept yet is handed to
 // its next announcer first (expired is then true and the caller must get the
 // sends written), or forgotten when it has none, so it can neither keep the
 // hash from a later announcer nor hold a stale announcer's place.
 // f.mu must be held.
 func (f *Fetcher) announceableLocked(peerID p2p.NodeID, h types.Hash, now time.Time) (ok, expired bool) {
-	if _, queued := f.queuedByHash[h]; queued {
+	if f.queuedByHash[h].requested {
 		return false, false
 	}
 	ent, tracked := f.announces[h]
@@ -885,12 +915,22 @@ func (f *Fetcher) popNext() (fetchedBlock, bool) {
 	} else {
 		f.peerHeadCounts[key]--
 	}
+	if !item.requested {
+		if n := f.relayedByPr[item.origin]; n <= 1 {
+			delete(f.relayedByPr, item.origin)
+		} else {
+			f.relayedByPr[item.origin] = n - 1
+		}
+	}
 	return item, true
 }
 
-func (f *Fetcher) finishImport(h types.Hash) {
+func (f *Fetcher) finishImport(item fetchedBlock) {
 	f.mu.Lock()
-	delete(f.queuedByHash, h)
+	h := item.dm.Momentum.Hash
+	if f.queuedByHash[h].requested == item.requested { // else a requested copy is still queued
+		delete(f.queuedByHash, h)
+	}
 	f.mu.Unlock()
 }
 
@@ -1167,14 +1207,32 @@ func (f *Fetcher) sender(ctx context.Context) {
 	}
 }
 
+// importOne imports one queued momentum. A rejection is held against the peer
+// that served it on request. It is held against nobody when the momentum came
+// unsolicited: go-zenon up to v0.0.10 forwards a momentum before validating it,
+// so the deliverer is usually an honest relay and never provably the author.
+// go-zenon's fetcher has no rejection hook for the same reason.
 func (f *Fetcher) importOne(ctx context.Context, item fetchedBlock) {
-	defer f.finishImport(item.dm.Momentum.Hash)
+	defer f.finishImport(item)
+	if item.requested && f.cfg.HasMomentum != nil && f.cfg.HasMomentum(item.dm.Momentum.Hash) {
+		return // imported while it was queued, usually from the unsolicited copy before it
+	}
 	if f.cfg.ImportBlock != nil {
-		err := f.cfg.ImportBlock(ctx, item.origin, item.dm)
+		var culprit p2p.NodeID
+		if item.requested {
+			culprit = item.origin
+		}
+		err := f.cfg.ImportBlock(ctx, culprit, item.dm)
 		if err != nil {
 			if errors.Is(err, chain.ErrCanonicalStateUncertain) || errors.Is(err, chain.ErrUnknownActiveSpork) {
 				if f.cfg.OnFatalError != nil {
 					f.cfg.OnFatalError(err)
+				}
+				return
+			}
+			if !item.requested {
+				if f.cfg.OnRelayFailed != nil {
+					f.cfg.OnRelayFailed(item.origin, item.dm.Momentum, err)
 				}
 				return
 			}
@@ -1184,6 +1242,11 @@ func (f *Fetcher) importOne(ctx context.Context, item fetchedBlock) {
 			return
 		}
 	}
+	f.mu.Lock()
+	if ent, ok := f.announces[item.dm.Momentum.Hash]; ok {
+		f.forgetLocked(item.dm.Momentum.Hash, ent)
+	}
+	f.mu.Unlock()
 	if f.cfg.OnImported != nil {
 		f.cfg.OnImported(item.dm)
 	}

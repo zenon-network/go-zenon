@@ -367,7 +367,7 @@ func TestFetcherExpiresAnnouncesBetweenImportBatches(t *testing.T) {
 	const queued = 48
 	_, dms := e.chainOf(queued, 610000, 0)
 	for _, dm := range dms {
-		if ok, err := f.Enqueue(makeNodeID(6103), dm); !ok || err != nil {
+		if ok, err := f.EnqueueRequested(makeNodeID(6103), dm); !ok || err != nil {
 			t.Fatalf("Enqueue = (%v, %v)", ok, err)
 		}
 	}

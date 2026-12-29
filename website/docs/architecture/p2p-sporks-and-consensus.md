@@ -20,7 +20,8 @@ sidebar_position: 4
 ### Peer Quarantine & Wire Hardening (`internal/protocol`)
 
 - Enforces strict per-peer lookup (`8,192/s`) and reply (`16 MiB/s`) token buckets and `1,024`-message / `16 MiB` broadcast queues.
-- Immediately rejects and disconnects/quarantines peers serving invalid Ed25519 pubkey lengths (PR #350), tampered `ChangesHash`, invalid side-chains (PR #83/#175/#244), oversized `GetBlocksMsg` (PR #84/#129), or corrupted protobuf frames (PR #141/#154).
+- Immediately rejects and disconnects/quarantines peers serving, on request, invalid Ed25519 pubkey lengths (PR #350), tampered `ChangesHash`, invalid side-chains (PR #83/#175/#244), oversized `GetBlocksMsg` (PR #84/#129), or corrupted protobuf frames (PR #141/#154).
+- Rejects an invalid momentum that arrives as unsolicited gossip without penalizing the peer that relayed it: `go-zenon` up to `v0.0.10` forwards momentums before validating them, so the sender is usually an honest relay. Such a message only shows that the peer holds the momentum's parent.
 - Supports clean canonical rollbacks and competing-fork reorgs up to the `30`-block reorg window (`ChainCache` retains `100` heights of undo history), bracketing speculative side-chain imports with tentative finality (`BeginTentativeImport`/`EndTentativeImport`) and retaining any valid imported prefix that strictly surpasses the old frontier.
 - Coalesces post-`DynamicPlasmaSpork` outbound `TxMsg` gossip in `25ms` / `64`-block / `512 KiB` frames and scales uncommitted user-block re-broadcasting with `MaxBasePlasmaInMomentum`.
 

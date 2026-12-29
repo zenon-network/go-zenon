@@ -182,9 +182,10 @@ func TestReorgSideChainKeepsWinningPrefixOnLateFailure(t *testing.T) {
 					Deliverers: deliverers,
 				}, side)
 
+				// A future timestamp depends on the local clock and rejects nobody.
 				rej, ok := protocol.IsSideChainRejected(err)
-				if !ok {
-					t.Fatalf("expected *SideChainRejected for failing tail 9', got %v", err)
+				if ok != (tc.kind != failFutureTimestamp) {
+					t.Fatalf("SideChainRejected = %v for failing tail 9', got %v", ok, err)
 				}
 				if outcome.Imported != 3 || !outcome.Reorged || outcome.RolledBack != 2 ||
 					outcome.NewHeight != 8 || outcome.NewHash != side[2].Momentum.Hash {
@@ -209,14 +210,14 @@ func TestReorgSideChainKeepsWinningPrefixOnLateFailure(t *testing.T) {
 				}
 				switch tc.kind {
 				case failFutureTimestamp:
-					if !errors.Is(rej.Cause, vmerr.ErrMTimestampInTheFuture) {
-						t.Fatalf("cause = %v, want ErrMTimestampInTheFuture", rej.Cause)
+					if !errors.Is(err, vmerr.ErrMTimestampInTheFuture) {
+						t.Fatalf("err = %v, want ErrMTimestampInTheFuture", err)
 					}
 					if rm.Rejected().Contains(side[3].Momentum.Hash) {
 						t.Fatalf("clock-dependent future timestamp must NOT blacklist hash of 9'")
 					}
-					if rej.OriginPeer != deliverers[3] {
-						t.Fatalf("culprit = %s, want deliverers[3]=%s", rej.OriginPeer, deliverers[3])
+					if rm.Quarantine().IsQuarantined(deliverers[3]) || rm.Quarantine().IsQuarantined(session) {
+						t.Fatalf("clock-dependent future timestamp must NOT quarantine anyone")
 					}
 					// Once the clock catches up, 9' imports cleanly on top of 8'.
 					env.clock.Advance(600 * time.Second)
@@ -595,10 +596,14 @@ func TestReorgCanonicalLeadFrontierExtensionKeepsValidPrefix(t *testing.T) {
 		name        string
 		usePipeline bool
 		preverified bool
+		early       bool // height 8 is only ahead of the local clock, otherwise its signature is altered too
 	}{
 		{name: "direct"},
 		{name: "pipeline", usePipeline: true},
 		{name: "preverified", usePipeline: true, preverified: true},
+		{name: "direct early", early: true},
+		{name: "pipeline early", usePipeline: true, early: true},
+		{name: "preverified early", usePipeline: true, preverified: true, early: true},
 	}
 
 	for _, mode := range modes {
@@ -618,6 +623,9 @@ func TestReorgCanonicalLeadFrontierExtensionKeepsValidPrefix(t *testing.T) {
 			ext[2].Momentum.TimestampUnix = uint64(env.clock.Now().Unix()) + 600
 			ext[2].Momentum.Hash = ext[2].Momentum.ComputeHash()
 			ext[2].Momentum.Signature = ed25519.Sign(env.producer.priv, ext[2].Momentum.Hash[:])
+			if !mode.early {
+				ext[2].Momentum.Signature[0] ^= 1
+			}
 
 			// Batch starts with canonical lead [4, 5], followed by [6, 7, 8].
 			batch := []*nom.DetailedMomentum{moms[3], moms[4], ext[0], ext[1], ext[2]}
@@ -647,12 +655,15 @@ func TestReorgCanonicalLeadFrontierExtensionKeepsValidPrefix(t *testing.T) {
 				outcome, err = rm.ApplyAttributedBatch(context.Background(), attr, batch)
 			}
 
-			rej, ok := protocol.IsSideChainRejected(err)
-			if !ok || !errors.Is(rej.Cause, vmerr.ErrMTimestampInTheFuture) {
-				t.Fatalf("expected SideChainRejected(ErrMTimestampInTheFuture), got %v", err)
+			rej, rejected := protocol.IsSideChainRejected(err)
+			if rejected == mode.early || (mode.early && !errors.Is(err, protocol.ErrMomentumEarly)) {
+				t.Fatalf("SideChainRejected = %v, err = %v", rejected, err)
 			}
-			if rej.OriginPeer != deliverers[4] {
+			if rejected && rej.OriginPeer != deliverers[4] {
 				t.Fatalf("culprit = %s, want deliverers[4]=%s", rej.OriginPeer, deliverers[4])
+			}
+			if rm.Quarantine().IsQuarantined(deliverers[4]) == mode.early || rm.Quarantine().IsQuarantined(session) {
+				t.Fatal("only the deliverer of an altered momentum must be quarantined")
 			}
 			if outcome.Imported != 2 || outcome.Reorged || outcome.RolledBack != 0 ||
 				outcome.NewHeight != 7 || outcome.NewHash != ext[1].Momentum.Hash {

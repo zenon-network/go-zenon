@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/zenon-network/go-zenon-v1/internal/chain"
 	"github.com/zenon-network/go-zenon-v1/internal/common"
@@ -300,11 +301,102 @@ func (rm *ReorgManager) EffectiveMaxReorgDepth(frontierHeight, finalizedHeight u
 	return engine.EffectiveMaxReorgDepth(frontierHeight, finalizedHeight)
 }
 
+// ErrMomentumEarly marks an ErrMTimestampInTheFuture verdict over a momentum
+// that the producer elected for its slot signed. The verdict depends on the
+// local clock: the momentum can be valid moments later or on another node, so it
+// says nothing about who served it.
+var ErrMomentumEarly = errors.New("protocol: momentum is ahead of the local clock")
+
+// RelayedMaxAhead is how far ahead of the local clock the timestamp of a relayed
+// momentum may be for its producer to be looked up. The schedule of a later slot
+// may not be settled yet, and each lookup of one is stored.
+const RelayedMaxAhead = time.Minute
+
+// verifySigned checks that dm, a child of the frontier momentum of parent, is
+// what the producer elected for its slot signed. It covers the header, including
+// the fields its hash does not fix, and that the account blocks are the ones it
+// lists. The contents of the account blocks are not looked at: that is most of
+// the work of an import. An error that is not isValidationRejection is a local
+// failure.
+func (rm *ReorgManager) verifySigned(parent *chain.MomentumStore, dm *nom.DetailedMomentum) error {
+	m := dm.Momentum
+	if err := verifier.VerifyMomentumStatic(m); err != nil {
+		return err
+	}
+	if m.Version < 2 && (m.NextFusionPrice != 0 || m.NextWorkPrice != 0) {
+		return vmerr.UncommittedBodyError(vmerr.ErrMDataMustBeZero)
+	}
+	if err := verifier.VerifyDetailedContentMatch(dm); err != nil {
+		return err
+	}
+	if parent == nil {
+		return vmerr.InternalError(chain.ErrNilStore)
+	}
+	prev, err := parent.FrontierHeader()
+	if err != nil {
+		return vmerr.InternalError(err)
+	}
+	if prev == nil || prev.Identifier() != m.Previous() {
+		return ErrBatchMisplaced
+	}
+	if m.TimestampUnix <= prev.TimestampUnix {
+		return vmerr.ErrMTimestampNotIncreasing
+	}
+	return rm.seal.VerifySeal(parent, m)
+}
+
+// markEarly marks err with ErrMomentumEarly when it applies to dm, a child of the
+// frontier momentum of parent. The verifier checks the timestamp before anything
+// that proves who made dm, so that is checked here: a forgery is one on any
+// clock, and err is returned as it is. Account blocks with altered contents are
+// found once dm is imported.
+func (rm *ReorgManager) markEarly(parent *chain.MomentumStore, dm *nom.DetailedMomentum, err error) error {
+	if !errors.Is(err, vmerr.ErrMTimestampInTheFuture) {
+		return err
+	}
+	if signErr := rm.verifySigned(parent, dm); signErr != nil {
+		if isValidationRejection(signErr) {
+			return err
+		}
+		return signErr
+	}
+	return fmt.Errorf("%w: %w", ErrMomentumEarly, err)
+}
+
+// markEarlyLocked is markEarly for the momentum of batch that failed to import
+// with err. Every momentum before it was imported, so its parent is the current
+// frontier. Caller holds L1.
+func (rm *ReorgManager) markEarlyLocked(batch []*nom.DetailedMomentum, failedIdx int, err error) error {
+	if !errors.Is(err, vmerr.ErrMTimestampInTheFuture) || failedIdx < 0 || failedIdx >= len(batch) {
+		return err
+	}
+	parent, release := rm.mp.GetFrontierMomentumStore()
+	defer release()
+	return rm.markEarly(parent, batch[failedIdx], err)
+}
+
+// checkRelayed is verifySigned for a child of the frontier that a peer merely
+// relayed. Nobody answers for a relayed momentum, so this comes before any work
+// on its account blocks: otherwise anyone could have this node verify the blocks
+// of worthless momentums for free.
+func (rm *ReorgManager) checkRelayed(dm *nom.DetailedMomentum) error {
+	err := vmerr.ErrMTimestampInTheFuture
+	if dm.Momentum.TimestampUnix <= uint64(rm.clock.Now().Add(RelayedMaxAhead).Unix()) {
+		parent, release := rm.mp.GetFrontierMomentumStore()
+		defer release()
+		err = rm.verifySigned(parent, dm)
+	}
+	if isValidationRejection(err) {
+		return rm.rejectOrigin(p2p.NodeID{}, dm.Momentum, err)
+	}
+	return err
+}
+
 // isValidationRejection reports whether err is a consensus/validation rejection
 // that warrants recording the candidate hash and quarantining OriginPeer
 // (strictly excluding ErrVerifierInternal, ImportDeferredError, context errors,
-// unknown-spork fail-closed halts, uncertain canonical state, and local
-// index/cache/storage failures).
+// unknown-spork fail-closed halts, uncertain canonical state, local
+// index/cache/storage failures, and ErrMomentumEarly).
 func isValidationRejection(err error) bool {
 	if err == nil {
 		return false
@@ -312,7 +404,7 @@ func isValidationRejection(err error) bool {
 	if IsImportDeferred(err) || errors.Is(err, vmerr.ErrVerifierInternal) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, chain.ErrUnknownActiveSpork) || errors.Is(err, chain.ErrCanonicalStateUncertain) ||
-		errors.Is(err, chain.ErrLocalStateFailure) {
+		errors.Is(err, chain.ErrLocalStateFailure) || errors.Is(err, ErrMomentumEarly) {
 		return false
 	}
 	if vmerr.IsValidationError(err) ||
@@ -373,7 +465,9 @@ func shouldBlacklistMomentumHash(m *nom.Momentum, err error) bool {
 }
 
 // rejectOrigin records a rejection of m for cause and quarantines origin, the
-// peer the failure belongs to (see BatchAttribution.culprit).
+// peer the failure belongs to (see BatchAttribution.culprit). A zero origin
+// means nobody is at fault (an unsolicited relay, see Fetcher.importOne): m is
+// still rejected and remembered, and no peer is penalized.
 func (rm *ReorgManager) rejectOrigin(origin p2p.NodeID, m *nom.Momentum, cause error) error {
 	var hash types.Hash
 	var height uint64
@@ -384,19 +478,21 @@ func (rm *ReorgManager) rejectOrigin(origin p2p.NodeID, m *nom.Momentum, cause e
 	if shouldBlacklistMomentumHash(m, cause) {
 		rm.rejected.Add(hash)
 	}
-	var remoteAddr string
-	if rm.peerAddr != nil {
-		remoteAddr = rm.peerAddr(origin)
-	}
-	rm.quarantine.QuarantinePeer(origin, remoteAddr, cause.Error())
-	if rm.logger != nil {
-		rm.logger.Warn("momentum batch rejected",
-			"peer", origin.ShortHex(),
-			"addr", remoteAddr,
-			"height", height,
-			"hash", hash.String(),
-			"err", cause.Error(),
-		)
+	if !origin.IsZero() {
+		var remoteAddr string
+		if rm.peerAddr != nil {
+			remoteAddr = rm.peerAddr(origin)
+		}
+		rm.quarantine.QuarantinePeer(origin, remoteAddr, cause.Error())
+		if rm.logger != nil {
+			rm.logger.Warn("momentum batch rejected",
+				"peer", origin.ShortHex(),
+				"addr", remoteAddr,
+				"height", height,
+				"hash", hash.String(),
+				"err", cause.Error(),
+			)
+		}
 	}
 	return &SideChainRejected{
 		OriginPeer:   origin,
@@ -522,6 +618,7 @@ func (rm *ReorgManager) applyBatchInternal(
 	// L1 is acquired (a concurrent Fetcher/Downloader import may defer a
 	// candidate in between), so applyLocked re-checks them authoritatively.
 	fastBatch, fastPre := batch, pre
+	mustCheck := attr.Session.IsZero() && len(attr.Deliverers) == 0 // see checkRelayed
 	if batch[0].Momentum.Height == rm.mp.Height()+1 && batch[0].Momentum.PreviousHash == rm.mp.Hash() {
 		deferIdx, deferErr := rm.firstDeferredCandidate(batch)
 		if deferIdx == 0 {
@@ -533,13 +630,20 @@ func (rm *ReorgManager) applyBatchInternal(
 				fastPre = pre[:deferIdx]
 			}
 		}
+		if mustCheck {
+			err := rm.checkRelayed(batch[0])
+			mustCheck = errors.Is(err, ErrBatchMisplaced) // the frontier moved just now: decide under L1
+			if err != nil && !mustCheck {
+				return ReorgOutcome{}, err
+			}
+		}
 	}
 
 	// P6-08: Run Stage-2 parallel stateless pre-verification and Stage-3 MVCC
 	// prefetch strictly OUTSIDE L1 AcquireInsert() on the fast frontier-extension
 	// path, over the importable prefix only (never the cooled-down candidate).
 	var readAhead *pipeline.ReadAheadCache
-	if rm.pipe != nil &&
+	if rm.pipe != nil && !mustCheck &&
 		fastBatch[0].Momentum.Height == rm.mp.Height()+1 &&
 		fastBatch[0].Momentum.PreviousHash == rm.mp.Hash() {
 		if fastPre == nil {
@@ -574,6 +678,11 @@ func (rm *ReorgManager) applyBatchInternal(
 		// the first candidate still inside its cooldown, re-checked under L1
 		// (LUP-193).
 		if batch[0].Momentum.Height == ourHeight+1 && batch[0].Momentum.PreviousHash == ourHash {
+			if mustCheck { // the frontier moved to the parent just now
+				if err := rm.checkRelayed(batch[0]); err != nil {
+					return ReorgOutcome{}, nil, err
+				}
+			}
 			return rm.applyFastPathLocked(ctx, attr, batch, fastPre, readAhead, ourHeight, nowUnix)
 		}
 
@@ -715,6 +824,7 @@ func (rm *ReorgManager) applyBatchInternal(
 		// imported prefix does not surpass ourHeight, the rollback below
 		// restores canonical state and AccountPool bit-for-bit.
 		imported, failedIdx, insNotify, importErr := rm.importContiguousLocked(ctx, sideChain, nowUnix, false)
+		importErr = rm.markEarlyLocked(sideChain, failedIdx, importErr)
 		if errors.Is(importErr, chain.ErrCanonicalStateUncertain) {
 			// Fail-stop (spec/02 §7): canonical state is uncertain, so perform
 			// zero further canonical writes. Do NOT restore the old canonical
@@ -875,6 +985,7 @@ func (rm *ReorgManager) applyFastPathLocked(
 			notifies = append(notifies, notifyFn)
 		}
 		if segErr != nil {
+			segErr = rm.markEarlyLocked(seg, failedIdx, segErr)
 			err = rm.classifyImportError(attr.from(start), seg, failedIdx, frontierHeight, segErr)
 			break
 		}
@@ -1022,6 +1133,7 @@ func (rm *ReorgManager) prevalidateSideChainLocked(
 	forkVctx := verifier.NewStoreContext(forkTarget, rm.mp, nil, rm.params).
 		WithMomentumStoreLoader(rm.mp.GetMomentumStoreAt)
 	if err := verifier.VerifyMomentum(forkVctx, sideHead, nowUnix); err != nil {
+		err = rm.markEarly(forkTarget, sideHead, err)
 		if isValidationRejection(err) {
 			return rm.rejectOrigin(attr.culprit(sideChain, 0, err), sideHead.Momentum, err)
 		}

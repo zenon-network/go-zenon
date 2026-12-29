@@ -19,6 +19,7 @@ import (
 	"github.com/zenon-network/go-zenon-v1/internal/types"
 	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
 	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 func TestPhase6_P6_01_02_03_CapacityReservationNoOrphansAndHoLNoDeadlock(t *testing.T) {
@@ -1252,15 +1253,15 @@ func TestPhase4_P4_04_StrictAllowList_V1PriceAndFutureTimestampNotBlacklisted(t 
 	}
 
 	// (a) Clock-dependent ErrMTimestampInTheFuture delivered >10s early MUST
-	// quarantine the delivering peer WITHOUT recording canonical Hash in rm.Rejected()!
+	// NOT quarantine the delivering peer NOR record canonical Hash in rm.Rejected()!
 	earlyPeer := makeNodeID(8501)
 	_, err = rm.ApplyBatch(context.Background(), earlyPeer, []*nom.DetailedMomentum{validH2})
 	var scr *protocol.SideChainRejected
-	if !errors.As(err, &scr) {
-		t.Fatalf("early future timestamp err = %v, want *SideChainRejected", err)
+	if !errors.Is(err, vmerr.ErrMTimestampInTheFuture) || errors.As(err, &scr) {
+		t.Fatalf("early future timestamp err = %v, want ErrMTimestampInTheFuture without *SideChainRejected", err)
 	}
-	if !rm.Quarantine().IsQuarantined(earlyPeer) {
-		t.Fatalf("expected earlyPeer to be quarantined")
+	if rm.Quarantine().IsQuarantined(earlyPeer) {
+		t.Fatalf("earlyPeer was quarantined for a clock-dependent verdict")
 	}
 	if rm.Rejected().Contains(validH2.Momentum.Hash) {
 		t.Fatalf("clock-dependent ErrMTimestampInTheFuture MUST NOT blacklist canonical hash %s", validH2.Momentum.Hash)
