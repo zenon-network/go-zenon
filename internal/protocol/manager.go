@@ -300,7 +300,8 @@ func NewProtocolManager(cfg ManagerConfig) (*ProtocolManager, error) {
 			_, err := reorg.ApplyBatch(ctx, origin, []*nom.DetailedMomentum{dm})
 			return err
 		},
-		DropPeer: pm.dropPeer,
+		DropPeer:      pm.dropPeer,
+		OnRelayFailed: pm.relayFailed,
 		OnImported: func(dm *nom.DetailedMomentum) {
 			pm.BroadcastMomentum(dm, true)
 		},
@@ -449,6 +450,27 @@ func (pm *ProtocolManager) dropPeer(id p2p.NodeID, reason p2p.DiscReason) {
 	p := pm.getPeer(id)
 	if p != nil {
 		p.Disconnect(reason)
+	}
+}
+
+// relayFailed handles a momentum that relay passed on and that did not import.
+// relay is not at fault, and it may still hold a valid momentum at that height:
+// the failed one can be an altered copy with the same hash, which relay will not
+// send again. So the Downloader may ask for it, except when the momentum is
+// valid and only early (ErrMomentumEarly).
+func (pm *ProtocolManager) relayFailed(relay p2p.NodeID, m *nom.Momentum, err error) {
+	if !errors.Is(err, ErrMomentumEarly) {
+		if pp := pm.getPeer(relay); pp != nil {
+			pp.SetRelayedUnimported(m.Height)
+		}
+	}
+	if pm.logger != nil {
+		pm.logger.Debug("relayed momentum not imported",
+			"peer", relay.ShortHex(),
+			"height", m.Height,
+			"hash", m.Hash.String(),
+			"err", err.Error(),
+		)
 	}
 }
 
@@ -883,12 +905,14 @@ func (pm *ProtocolManager) handleMessage(ctx context.Context, pp *ProtocolPeer, 
 			return p2p.DiscProtocolError
 		}
 		pp.queue.MarkKnownBlock(nb.Momentum.Hash)
-		pp.SetHead(nb.Momentum.Hash, nb.Momentum.Height)
+		pp.SetRelayed(nb.Momentum)
 		dm := &nom.DetailedMomentum{
 			Momentum:      nb.Momentum,
 			AccountBlocks: nb.AccountBlocks,
 		}
-		_, _ = pm.fetcher.Enqueue(pp.ID(), dm)
+		if _, err := pm.fetcher.Enqueue(pp.ID(), dm); err != nil {
+			pp.SetRelayedUnimported(nb.Momentum.Height)
+		}
 		return nil
 
 	case GetBlockHashesFromNumberMsg:

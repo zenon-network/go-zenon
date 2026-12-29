@@ -355,7 +355,7 @@ func TestFetcherRetriesAlternateAnnouncerAfterTimeout(t *testing.T) {
 	expectAnnouncers(t, f, h, honest)
 
 	// The honest peer delivers: the momentum is admitted and tracking is cleared.
-	if ok, err := f.Enqueue(honest, e.tipMomentum(h)); !ok || err != nil {
+	if ok, err := f.EnqueueRequested(honest, e.tipMomentum(h)); !ok || err != nil {
 		t.Fatalf("Enqueue(honest delivery) = (%v, %v), want (true, nil)", ok, err)
 	}
 	if got := f.QueuedLen(); got != 1 {
@@ -402,7 +402,7 @@ func TestFetcherFallsBackToRemainingAnnouncerOnDisconnect(t *testing.T) {
 		expectFetchCalls(t, rec)
 		expectAnnouncers(t, f, h, honest)
 
-		if ok, err := f.Enqueue(honest, e.tipMomentum(h)); !ok || err != nil {
+		if ok, err := f.EnqueueRequested(honest, e.tipMomentum(h)); !ok || err != nil {
 			t.Fatalf("Enqueue(honest delivery) = (%v, %v), want (true, nil)", ok, err)
 		}
 		expectAnnounceState(t, f, 0, nil)
@@ -547,8 +547,8 @@ func TestFetcherAnnouncerTrackingIsBounded(t *testing.T) {
 		}
 		expectAnnounceState(t, f, 1, map[p2p.NodeID]int{a: 1, b: 1, c: 1})
 
-		// A delivery from any peer (here an alternate, via NewBlockMsg) ends the fetch.
-		if ok, err := f.Enqueue(c, e.tipMomentum(h)); !ok || err != nil {
+		// A delivery from any announcer (here an alternate) ends the fetch.
+		if ok, err := f.EnqueueRequested(c, e.tipMomentum(h)); !ok || err != nil {
 			t.Fatalf("Enqueue = (%v, %v), want (true, nil)", ok, err)
 		}
 		expectAnnounceState(t, f, 0, nil)

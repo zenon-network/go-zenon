@@ -306,7 +306,7 @@ func TestFetcherNotifyTrackedHashesPerformNoStoreLookups(t *testing.T) {
 			PreviousHash: notifyTestHash(3_000 + i),
 			Hash:         qh,
 		}}
-		if ok, err := h.f.Enqueue(announcer, dm); !ok || err != nil {
+		if ok, err := h.f.EnqueueRequested(announcer, dm); !ok || err != nil {
 			t.Fatalf("setup Enqueue: (%v, %v)", ok, err)
 		}
 		queued = append(queued, qh)
@@ -435,7 +435,7 @@ func TestFetcherNotifyStoreLookupDoesNotHoldMutex(t *testing.T) {
 		dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{
 			Height: 1, PreviousHash: notifyTestHash(0), Hash: notifyTestHash(44),
 		}}
-		if ok, err := h.f.Enqueue(other, dm); !ok || err != nil {
+		if ok, err := h.f.EnqueueRequested(other, dm); !ok || err != nil {
 			progressed <- errors.New("concurrent Enqueue was not admitted")
 			return
 		}
@@ -494,7 +494,7 @@ func TestFetcherNotifyRechecksStateAfterLookup(t *testing.T) {
 		dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{
 			Height: 1, PreviousHash: notifyTestHash(0), Hash: queuedMeanwhile,
 		}}
-		if ok, err := h.f.Enqueue(rival, dm); !ok || err != nil {
+		if ok, err := h.f.EnqueueRequested(rival, dm); !ok || err != nil {
 			t.Errorf("Enqueue during lookup: (%v, %v)", ok, err)
 		}
 		if n := h.f.Notify(rival, []types.Hash{announcedMeanwhile}); n != 1 {
@@ -538,7 +538,7 @@ func TestFetcherNotifyBelowCapBehaviourUnchanged(t *testing.T) {
 		}
 		queued := notifyTestHash(4)
 		dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{Height: 1, PreviousHash: notifyTestHash(0), Hash: queued}}
-		if ok, err := h.f.Enqueue(other, dm); !ok || err != nil {
+		if ok, err := h.f.EnqueueRequested(other, dm); !ok || err != nil {
 			t.Fatalf("setup Enqueue: (%v, %v)", ok, err)
 		}
 		u1, u2, u3 := notifyTestHash(11), notifyTestHash(12), notifyTestHash(13)
@@ -707,7 +707,7 @@ func TestFetcherNotifyMatchesLegacyModel(t *testing.T) {
 					break
 				}
 				x := item.dm.Momentum.Hash
-				h.f.finishImport(x)
+				h.f.finishImport(item)
 				if !queued[x] {
 					t.Fatalf("round %d: popped %x, which the model never queued", r, x[:])
 				}
@@ -740,7 +740,7 @@ func TestFetcherNotifyMatchesLegacyModel(t *testing.T) {
 				dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{
 					Height: 2, PreviousHash: notifyTestHash(parent), Hash: x,
 				}}
-				if ok, err := h.f.Enqueue(origin, dm); !ok || err != nil {
+				if ok, err := h.f.EnqueueRequested(origin, dm); !ok || err != nil {
 					t.Fatalf("round %d: Enqueue announced hash: (%v, %v)", r, ok, err)
 				}
 				forget(x)
@@ -845,15 +845,15 @@ func TestFetcherNotifyContinuesPastConcurrentlyClaimedHash(t *testing.T) {
 			}
 			return nil
 		}, true, 2}, // x by the peer, x by the rival
-		{"queued by Enqueue", func(h *notifyHarness, rival p2p.NodeID, x types.Hash) error {
+		{"queued by EnqueueRequested", func(h *notifyHarness, rival p2p.NodeID, x types.Hash) error {
 			dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{
 				Height: 1, PreviousHash: notifyTestHash(0), Hash: x,
 			}}
-			if ok, err := h.f.Enqueue(rival, dm); !ok || err != nil {
-				return errors.New("rival Enqueue did not queue the claimed hash")
+			if ok, err := h.f.EnqueueRequested(rival, dm); !ok || err != nil {
+				return errors.New("rival EnqueueRequested did not queue the claimed hash")
 			}
 			return nil
-		}, false, 3}, // x and y by the peer, x by the rival's Enqueue
+		}, false, 3}, // x and y by the peer, x by the rival's EnqueueRequested
 	}
 	for _, tc := range claims {
 		t.Run(tc.name, func(t *testing.T) {

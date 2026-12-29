@@ -19,9 +19,12 @@ type ProtocolPeer struct {
 	budget *RequestBudget
 	queue  *BroadcastQueue
 
-	headMu     sync.RWMutex
+	headMu sync.RWMutex
+	// headHash and headHeight name the highest momentum the peer is known to
+	// hold. relayed is the highest momentum it passed on, which it may not hold.
 	headHash   types.Hash
 	headHeight uint64
+	relayed    RelayedMomentum
 
 	writeMu sync.Mutex
 
@@ -69,7 +72,17 @@ func (pp *ProtocolPeer) RemoteAddr() string {
 	return pp.peer.RemoteAddr()
 }
 
-// Head returns the peer's latest advertised (Hash, Height).
+// RelayedMomentum identifies a momentum a peer passed on in a NewBlockMsg.
+type RelayedMomentum struct {
+	Hash   types.Hash
+	Height uint64
+	// Unimported reports that the Fetcher did not import it, or another one the
+	// peer passed on at this Height, so that only a sync session can still get
+	// the momentum the peer holds there.
+	Unimported bool
+}
+
+// Head returns the highest (Hash, Height) the peer is known to hold.
 func (pp *ProtocolPeer) Head() (types.Hash, uint64) {
 	pp.headMu.RLock()
 	h, ht := pp.headHash, pp.headHeight
@@ -85,6 +98,50 @@ func (pp *ProtocolPeer) SetHead(hash types.Hash, height uint64) {
 		pp.headHeight = height
 	}
 	pp.headMu.Unlock()
+}
+
+// SetRelayed records a momentum the peer passed on in a NewBlockMsg.
+//
+// go-zenon up to v0.0.10 forwards a momentum before importing it, checking only
+// that it holds the parent. So the message shows that the peer holds the parent,
+// not that it holds, or will ever accept, the momentum itself: the parent
+// becomes its head, and the momentum is only remembered as relayed.
+func (pp *ProtocolPeer) SetRelayed(m *nom.Momentum) {
+	if m == nil || m.Height == 0 {
+		return
+	}
+	pp.headMu.Lock()
+	if m.Height >= pp.relayed.Height {
+		pp.relayed = RelayedMomentum{
+			Hash:       m.Hash,
+			Height:     m.Height,
+			Unimported: pp.relayed.Unimported && m.Height == pp.relayed.Height,
+		}
+	}
+	if m.Height-1 > pp.headHeight {
+		pp.headHash = m.PreviousHash
+		pp.headHeight = m.Height - 1
+	}
+	pp.headMu.Unlock()
+}
+
+// SetRelayedUnimported records that the Fetcher did not import a momentum of
+// this height that the peer passed on (no-op when a higher one replaced it).
+func (pp *ProtocolPeer) SetRelayedUnimported(height uint64) {
+	pp.headMu.Lock()
+	if pp.relayed.Height == height {
+		pp.relayed.Unimported = true
+	}
+	pp.headMu.Unlock()
+}
+
+// HeadAndRelayed returns the highest height the peer is known to hold together
+// with the highest momentum it passed on (zero if none). The latter is at most
+// one above the former.
+func (pp *ProtocolPeer) HeadAndRelayed() (uint64, RelayedMomentum) {
+	pp.headMu.RLock()
+	defer pp.headMu.RUnlock()
+	return pp.headHeight, pp.relayed
 }
 
 // Budget returns the peer's RequestBudget.

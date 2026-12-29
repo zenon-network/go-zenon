@@ -38,6 +38,8 @@ const (
 	BlockHardTTL            = 9 * time.Second  // reclaim timed-out request & reassign
 	StallTimeout            = 36 * time.Second // abort stalled sync session
 	UnproductivePeerBackoff = time.Minute      // backoff duration for unproductive peer
+	RelayPendingBackoff     = time.Second      // least time between two requests to a peer for a momentum it only relayed
+	MaxRelayMisses          = 2                // empty answers after which a relayed momentum is no longer asked for
 	ProducerStallWindow     = 60 * time.Second // ReadyToProduce() fallback window
 )
 
@@ -80,6 +82,65 @@ type SyncPeer interface {
 	RequestHashes(origin types.Hash, count uint64) error
 	RequestBlocks(hashes []types.Hash) error
 	Disconnect(reason p2p.DiscReason)
+}
+
+// relayingPeer is implemented by a SyncPeer that also reports the highest
+// momentum it relayed, read together with the height of its Head().
+type relayingPeer interface {
+	HeadAndRelayed() (uint64, RelayedMomentum)
+}
+
+// syncTarget is what a sync session with a peer can aim for.
+type syncTarget struct {
+	held    uint64     // height the peer is known to hold
+	goal    uint64     // height that completes the session: held, or that of relayed
+	relayed types.Hash // relayed momentum the session is for (zero if none)
+}
+
+// syncTargetLocked returns the sync target of peer for a local height of curH.
+// There is something to sync when goal > curH.
+//
+// The goal is the height the peer is known to hold. Once the node is there, a
+// momentum the peer merely relayed becomes the goal if the Fetcher did not
+// import it: it may belong to another fork, have been refused or deferred, or be
+// an altered copy of the momentum the peer holds. The peer may not hold any, see
+// relayMissedLocked. Caller must hold d.mu.
+func (d *Downloader) syncTargetLocked(peer SyncPeer, curH uint64) syncTarget {
+	rp, ok := peer.(relayingPeer)
+	if !ok {
+		_, held := peer.Head()
+		return syncTarget{held: held, goal: held}
+	}
+	held, r := rp.HeadAndRelayed()
+	t := syncTarget{held: held, goal: held}
+	if held > curH || !r.Unimported || r.Height != held+1 {
+		return t
+	}
+	if rec, ok := d.peers[peer.ID()]; ok && (d.clock.Now().Before(rec.relayRetryAt) ||
+		(rec.relayMissed == r.Hash && rec.relayMisses >= MaxRelayMisses)) {
+		return t
+	}
+	t.goal, t.relayed = r.Height, r.Hash
+	return t
+}
+
+// relayMissedLocked notes that peerID took the time took to answer a request for
+// the momentum it relayed with an empty hash list. That is no misbehavior (see
+// ProtocolPeer.SetRelayed), and the peer stays available for everything it is
+// known to hold. But it is not asked for a relayed momentum again for
+// RelayPendingBackoff, plus ten times took so that slow answers cannot keep the
+// one sync session busy, and after MaxRelayMisses not for this one. Caller must
+// hold d.mu.
+func (d *Downloader) relayMissedLocked(peerID p2p.NodeID, h types.Hash, now time.Time, took time.Duration) {
+	rec, ok := d.peers[peerID]
+	if !ok {
+		return
+	}
+	if rec.relayMissed != h {
+		rec.relayMissed, rec.relayMisses = h, 0
+	}
+	rec.relayMisses++
+	rec.relayRetryAt = now.Add(RelayPendingBackoff + 10*took)
 }
 
 // DownloaderConfig configures a multi-peer windowed Downloader.
@@ -129,6 +190,11 @@ type peerRecord struct {
 	maxInflight         int
 	consecutiveTimeouts int
 	lastDeliveredAt     time.Time
+	// relayMissed is the relayed momentum the peer last answered with an empty
+	// hash list, and relayMisses how often it did (see relayMissedLocked).
+	relayMissed  types.Hash
+	relayMisses  int
+	relayRetryAt time.Time // no request for a relayed momentum before then
 }
 
 type queuedHash struct {
@@ -190,6 +256,8 @@ type Downloader struct {
 	sessionProgress          time.Time
 	ancestorOverlapRefreshed bool
 	originRejected           bool
+	originHeld               uint64 // height the session origin is known to hold
+	originNotReady           bool   // origin does not hold the momentum it relayed: end the session, keep the peer
 	originDisconnected       bool
 	originVerified           bool
 	originEmptyRetryAt       time.Time
@@ -345,6 +413,10 @@ func (d *Downloader) recordSyncProgress() {
 // TargetHeight; transiently backed-off peers remain included (matching
 // go-zenon's BestPeer() semantics) so a brief link stall on honest peers while
 // far behind never collapses SyncInfo to SyncDone or skips ProducerStallWindow.
+//
+// Only heights a peer is known to hold count. A session that asks for a relayed
+// momentum counts once its origin delivered one above its known head, so that
+// relayed momentums nobody holds cannot keep a producer from producing.
 func (d *Downloader) syncInfoLocked(curH uint64) SyncInfo {
 	bestH := curH
 	for id, rec := range d.peers {
@@ -356,7 +428,8 @@ func (d *Downloader) syncInfoLocked(curH uint64) SyncInfo {
 			bestH = h
 		}
 	}
-	if d.targetHeight > bestH && d.syncing {
+	syncing := d.syncing && d.targetHeight <= d.originHeld
+	if d.targetHeight > bestH && syncing {
 		bestH = d.targetHeight
 	}
 
@@ -367,7 +440,7 @@ func (d *Downloader) syncInfoLocked(curH uint64) SyncInfo {
 			TargetHeight:  bestH,
 		}
 	}
-	if d.syncing || bestH > curH {
+	if syncing || bestH > curH {
 		return SyncInfo{
 			State:         SyncStateSyncing,
 			CurrentHeight: curH,
@@ -440,9 +513,16 @@ func (d *Downloader) IsUnproductive(peerID p2p.NodeID) bool {
 
 // MarkUnproductive places peerID on UnproductivePeerBackoff (1m) cooldown.
 func (d *Downloader) MarkUnproductive(peerID p2p.NodeID) {
+	d.backOff(peerID, UnproductivePeerBackoff)
+}
+
+// backOff passes peerID over for period without disconnecting it.
+func (d *Downloader) backOff(peerID p2p.NodeID, period time.Duration) {
 	d.mu.Lock()
 	if rec, ok := d.peers[peerID]; ok {
-		rec.unproductiveUntil = d.clock.Now().Add(UnproductivePeerBackoff)
+		if until := d.clock.Now().Add(period); until.After(rec.unproductiveUntil) {
+			rec.unproductiveUntil = until
+		}
 	}
 	d.mu.Unlock()
 }
@@ -631,6 +711,11 @@ func (d *Downloader) DeliverHashes(peerID p2p.NodeID, hashes []types.Hash) int {
 		d.hashQueueSet[h] = height
 		added++
 	}
+	if skippedKnown > 0 && d.cfg.CurrentHead != nil {
+		// A listed momentum may have been imported from gossip since localHeight
+		// was read. CurrentHead takes no lock, so it may be called under mu.
+		_, localHeight = d.cfg.CurrentHead()
+	}
 
 	var dropOrigin SyncPeer
 	if added > 0 {
@@ -644,6 +729,10 @@ func (d *Downloader) DeliverHashes(peerID p2p.NodeID, hashes []types.Hash) int {
 		// P6-05: Tolerate duplicate/already-queued hashes and hashes for heights
 		// already queued (e.g. from late FIFO reply or overlapping window)
 		// without falsely banning the honest origin!
+	} else if len(hashes) == 0 && peerID == d.sessionOrigin && matchedFrom > d.originHeld {
+		// Only a relayed momentum was asked for, and the origin does not hold it
+		// (yet). An honest relay answers just that: end the session, keep the peer.
+		d.originNotReady = true
 	} else if matchedFrom > localHeight {
 		// Peer replied with zero new AND zero already-queued hashes (e.g. [genesisHash],
 		// empty reply, or only already-canonical hashes) for heights strictly above
@@ -1217,6 +1306,9 @@ func (d *Downloader) DeliverBlocksClaimed(peerID p2p.NodeID, blocks []*nom.Detai
 		if !wanted {
 			continue
 		}
+		if peerID == d.sessionOrigin && queuedHeight > d.originHeld {
+			d.originHeld = queuedHeight
+		}
 
 		if _, exists := d.blockCache[h]; exists {
 			// A hedged duplicate: the other requested peer answered first.
@@ -1326,7 +1418,8 @@ func (d *Downloader) claimLocked(blocks []*nom.DetailedMomentum) map[types.Hash]
 
 // SelectSyncPeer selects the highest-TD eligible peer (skipping quarantined
 // peers and peers in 1-minute unproductive backoff), breaking ties using fair
-// round-robin turn rotation (spec/08 §2.2).
+// round-robin turn rotation (spec/08 §2.2). A peer known to hold that height
+// goes before one that merely relayed a momentum of it.
 func (d *Downloader) SelectSyncPeer() (SyncPeer, uint64, bool) {
 	var curH uint64
 	if d.cfg.CurrentHead != nil {
@@ -1343,7 +1436,7 @@ func (d *Downloader) SelectSyncPeer() (SyncPeer, uint64, bool) {
 	}
 
 	var best SyncPeer
-	var bestH uint64
+	var bestH, bestHeld uint64
 	bestIdx := -1
 	for off := 0; off < n; off++ {
 		idx := (d.turn + off) % n
@@ -1358,10 +1451,10 @@ func (d *Downloader) SelectSyncPeer() (SyncPeer, uint64, bool) {
 		if now.Before(rec.unproductiveUntil) {
 			continue
 		}
-		_, h := rec.peer.Head()
-		if h > curH && (best == nil || h > bestH) {
+		t := d.syncTargetLocked(rec.peer, curH)
+		if t.goal > curH && (best == nil || t.goal > bestH || (t.goal == bestH && t.held > bestHeld)) {
 			best = rec.peer
-			bestH = h
+			bestH, bestHeld = t.goal, t.held
 			bestIdx = idx
 		}
 	}
@@ -1688,6 +1781,8 @@ func (d *Downloader) resetSessionLocked() {
 	d.sessionOriginPeer = nil
 	d.ancestorOverlapRefreshed = false
 	d.originRejected = false
+	d.originHeld = 0
+	d.originNotReady = false
 	d.originDisconnected = false
 	d.originVerified = false
 	d.originEmptyRetryAt = time.Time{}
@@ -1889,12 +1984,14 @@ func (d *Downloader) SynchroniseWith(ctx context.Context, origin SyncPeer) error
 	if d.cfg.CurrentHead != nil {
 		_, curH = d.cfg.CurrentHead()
 	}
-	_, targetH := origin.Head()
-	if targetH <= curH {
-		return nil
-	}
 
 	d.mu.Lock()
+	target := d.syncTargetLocked(origin, curH)
+	targetH := target.goal
+	if targetH <= curH {
+		d.mu.Unlock()
+		return nil
+	}
 	if d.syncing {
 		d.mu.Unlock()
 		return ErrSyncBusy
@@ -1907,6 +2004,8 @@ func (d *Downloader) SynchroniseWith(ctx context.Context, origin SyncPeer) error
 	d.sessionProgress = now
 	d.ancestorOverlapRefreshed = false
 	d.originRejected = false
+	d.originHeld = target.held
+	d.originNotReady = false
 	d.originDisconnected = false
 	d.originVerified = false
 	d.originEmptyRetryAt = time.Time{}
@@ -2123,6 +2222,15 @@ func (d *Downloader) SynchroniseWith(ctx context.Context, origin SyncPeer) error
 					if errors.Is(res.err, chain.ErrHistoricalSporkStateUnavailable) {
 						return false, res.err
 					}
+					// Whether a momentum is too far in the future depends on
+					// this node's clock. When the elected producer signed it,
+					// nobody is at fault, so the origin keeps its connection,
+					// but asking it again right away would only fetch the same
+					// momentum: back it off.
+					if errors.Is(res.err, ErrMomentumEarly) {
+						d.backOff(origin.ID(), ImportDeferredCooldown)
+						return false, res.err
+					}
 					if errors.Is(res.err, chain.ErrLocalStateFailure) {
 						// The batch was rejected for a local reason and canonical
 						// state is intact: end the session without dropping or
@@ -2217,6 +2325,11 @@ func (d *Downloader) SynchroniseWith(ctx context.Context, origin SyncPeer) error
 			d.mu.Unlock()
 			return ErrSyncOriginRejected
 		}
+		if d.originNotReady {
+			d.relayMissedLocked(origin.ID(), target.relayed, now, now.Sub(d.sessionStarted))
+			d.mu.Unlock()
+			return nil
+		}
 		if d.originDisconnected && inFlightChunks == 0 && len(d.blockOrder) == 0 {
 			d.mu.Unlock()
 			return ErrSyncStalled
@@ -2260,8 +2373,10 @@ func (d *Downloader) SynchroniseWith(ctx context.Context, origin SyncPeer) error
 		}
 		// If origin failed to answer consecutive header slots or left the oldest
 		// header request unanswered for >= 2*HashTTL while our window is dry, fail fast!
+		// One timeout is enough when all it was asked for is a relayed momentum.
 		oldestHdrStalled := len(d.headerQueue) > 0 && now.Sub(d.headerQueue[0].sentAt) >= 2*HashTTL
-		if (d.originHeaderTimeouts >= 2 || oldestHdrStalled) && len(d.blockOrder) == 0 && inFlightChunks == 0 {
+		relayTimedOut := targetH > d.originHeld && d.originHeaderTimeouts >= 1
+		if (d.originHeaderTimeouts >= 2 || oldestHdrStalled || relayTimedOut) && len(d.blockOrder) == 0 && inFlightChunks == 0 {
 			peerCount := len(d.peers)
 			d.mu.Unlock()
 			if peerCount > 1 {
