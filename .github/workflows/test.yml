@@ -1,11 +1,11 @@
 name: Test
 
 on:
-  # "release/**" covers the release candidate branches cut from dev, such as
-  # release/0.0.11-rc1, so a fix merged into a frozen branch is tested too.
+  # "release/**" covers the release candidate branches cut from dev-0.0.x,
+  # such as release/0.0.11-rc1, so a fix merged into a frozen branch is tested too.
   pull_request:
     branches:
-      - dev
+      - dev-0.0.x
       - testnet
       - master
       - "release/**"
@@ -15,7 +15,7 @@ on:
   # merge is tested even when the base moved after the last pull request run.
   push:
     branches:
-      - dev
+      - dev-0.0.x
       - testnet
       - master
       - "release/**"

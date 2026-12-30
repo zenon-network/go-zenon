@@ -7,8 +7,8 @@ name: Bend laws
 on:
   pull_request:
     branches:
-      - dev
-      # release candidate branches cut from dev, such as release/0.0.11-rc1
+      - dev-0.0.x
+      # release candidate branches cut from dev-0.0.x, such as release/0.0.11-rc1
       - "release/**"
   # Run by hand to take step 6 further than a pull request does: every
   # sequence of up to `depth` steps (one more for the lock cases).
