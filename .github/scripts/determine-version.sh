@@ -23,7 +23,7 @@ else
   COUNT="$(git rev-list "${BASE_TAG}..HEAD" --count)"
   HASH="$(git rev-parse --short HEAD)"
   case "${REF_NAME}" in
-    dev)
+    dev-0.0.x)
       VERSION="${BASE_VERSION}-dev-${COUNT}-g${HASH}"
       PRERELEASE="true"
       PUBLISH="true"
@@ -36,7 +36,7 @@ else
     *)
       VERSION="${BASE_VERSION}-${COUNT}-g${HASH}"
       PRERELEASE="false"
-      # Only dev/testnet builds mint a release tag; any other branch would
+      # Only dev-0.0.x/testnet builds mint a release tag; any other branch would
       # create a tag that the base-tag lookup can't exclude later.
       PUBLISH="false"
       ;;

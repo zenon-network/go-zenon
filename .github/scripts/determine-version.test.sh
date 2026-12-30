@@ -74,13 +74,13 @@ commit "base"
 tag "v0.0.8-alphanet"
 commit "c1"
 count1="$(count_since v0.0.8-alphanet)"
-run_determine_version branch dev
+run_determine_version branch dev-0.0.x
 assert_matches "first dev build version" "^v0\.0\.8-dev-${count1}-g[0-9a-f]+\$" "$OUT_VERSION"
 assert_eq "first dev build prerelease" "true" "$OUT_PRERELEASE"
 tag "$OUT_VERSION" # mimics svenstaro/upload-release-action creating the release tag
 commit "c2"
 count2="$(count_since v0.0.8-alphanet)"
-run_determine_version branch dev
+run_determine_version branch dev-0.0.x
 assert_matches "second dev build version" "^v0\.0\.8-dev-${count2}-g[0-9a-f]+\$" "$OUT_VERSION"
 assert_eq "second dev build channel suffix count" "1" "$(count_occurrences "$OUT_VERSION" '\-dev\-')"
 assert_eq "second dev build prerelease" "true" "$OUT_PRERELEASE"
@@ -107,7 +107,7 @@ new_repo
 commit "base"
 tag "v0.0.8-alphanet"
 commit "dev1"
-run_determine_version branch dev
+run_determine_version branch dev-0.0.x
 dev_tag="$OUT_VERSION"
 tag "$dev_tag"
 commit "testnet1"
@@ -117,7 +117,7 @@ assert_matches "testnet build bases off alphanet, not the dev tag" "^v0\.0\.8-te
 tag "$OUT_VERSION"
 commit "dev2"
 count_dev="$(count_since v0.0.8-alphanet)"
-run_determine_version branch dev
+run_determine_version branch dev-0.0.x
 assert_matches "dev build bases off alphanet, not the testnet tag" "^v0\.0\.8-dev-${count_dev}-g[0-9a-f]+\$" "$OUT_VERSION"
 assert_eq "dev build channel suffix count" "1" "$(count_occurrences "$OUT_VERSION" '\-dev\-')"
 assert_eq "dev build has no testnet suffix" "0" "$(count_occurrences "$OUT_VERSION" '\-testnet\-')"
@@ -147,7 +147,7 @@ tag "v0.0.8-alphanet"
 commit "c1"
 run_determine_version branch master
 assert_eq "master dispatch publish" "false" "$OUT_PUBLISH"
-run_determine_version branch dev
+run_determine_version branch dev-0.0.x
 assert_eq "dev build publish" "true" "$OUT_PUBLISH"
 
 echo
