@@ -106,6 +106,7 @@ func (p *mockBurstPeer) ID() p2p.NodeID     { return p.id }
 func (p *mockBurstPeer) Name() string       { return "burst-peer" }
 func (p *mockBurstPeer) RemoteAddr() string { return "127.0.0.1:35995" }
 func (p *mockBurstPeer) Inbound() bool      { return false }
+func (p *mockBurstPeer) Legacy() bool       { return false }
 func (p *mockBurstPeer) Disconnect(r p2p.DiscReason) {
 	if p.discCalled.CompareAndSwap(false, true) {
 		p.discReason.Store(int32(r))

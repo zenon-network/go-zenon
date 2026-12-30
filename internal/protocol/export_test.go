@@ -35,7 +35,7 @@ func (f *Fetcher) AnnounceStateForTest() (tracked int, perPeer map[p2p.NodeID]in
 	return len(f.announces), perPeer
 }
 
-// FetchStateForTest returns where the request for h stands ("queued",
+// FetchStateForTest returns where the request for h stands ("held", "queued",
 // "sending" or "in-flight") and how many requests for h have been scheduled.
 // It returns ok == false when h is not tracked.
 func (f *Fetcher) FetchStateForTest(h types.Hash) (state string, attempt uint32, ok bool) {

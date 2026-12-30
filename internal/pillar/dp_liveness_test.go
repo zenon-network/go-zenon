@@ -35,6 +35,7 @@ func (p *pillarPipePeer) ID() p2p.NodeID     { return p.id }
 func (p *pillarPipePeer) Name() string       { return p.name }
 func (p *pillarPipePeer) RemoteAddr() string { return p.remote }
 func (p *pillarPipePeer) Inbound() bool      { return p.inbound }
+func (p *pillarPipePeer) Legacy() bool       { return false }
 func (p *pillarPipePeer) Disconnect(_ p2p.DiscReason) {
 	p.closeOnce.Do(func() {
 		if p.onClose != nil {

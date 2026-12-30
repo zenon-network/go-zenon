@@ -88,6 +88,9 @@ const (
 	fetchSending
 	// fetchInFlight: the transport accepted the request; the reply is due.
 	fetchInFlight
+	// fetchHeld: nobody was asked yet, because an unsolicited copy is queued or
+	// being imported. finishImport schedules the request if that import fails.
+	fetchHeld
 )
 
 func (s fetchState) String() string {
@@ -96,6 +99,8 @@ func (s fetchState) String() string {
 		return "queued"
 	case fetchSending:
 		return "sending"
+	case fetchHeld:
+		return "held"
 	default:
 		return "in-flight"
 	}
@@ -117,7 +122,8 @@ type fetchRequest struct {
 // written or in flight. peers[next:] are alternates waiting their turn. The
 // current announcer and the alternates each hold one unit of their
 // FetcherMaxAnnouncesPerPeer allowance. Peers that were already replaced hold
-// none, and stay listed only so they cannot re-join.
+// none, and stay listed only so they cannot re-join. While the entry is
+// fetchHeld, peers[0] is the current announcer but was not asked yet.
 //
 // id never repeats across entries, and attempt grows every time a request for
 // the hash is scheduled. A sender carries both, so the outcome of a write that
@@ -130,7 +136,7 @@ type announceEntry struct {
 	next    int
 	state   fetchState
 	// since is when the request was scheduled (fetchQueued, fetchSending) or
-	// when the transport accepted it (fetchInFlight).
+	// when the transport accepted it (fetchInFlight). Unused while fetchHeld.
 	since time.Time
 	// resends counts the follow-up requests sent to the current announcer.
 	resends int
@@ -139,7 +145,8 @@ type announceEntry struct {
 	reqIdx int
 }
 
-// current returns the peer whose request for the hash is queued or in flight.
+// current returns the peer whose request for the hash is held, queued or in
+// flight.
 func (e *announceEntry) current() p2p.NodeID { return e.peers[e.next-1] }
 
 // hasAlternate reports whether a peer that has not been asked yet remains.
@@ -151,9 +158,16 @@ func (e *announceEntry) has(peer p2p.NodeID) bool {
 
 // asked reports whether the Fetcher made a fetch for the hash from peer: peer
 // is the current announcer or one that was replaced. An alternate still
-// waiting its turn was not asked (LUP-184).
+// waiting its turn was not asked (LUP-184), nor was anyone while the request is
+// held.
 func (e *announceEntry) asked(peer p2p.NodeID) bool {
-	return slices.Contains(e.peers[:e.next], peer)
+	return e.state != fetchHeld && slices.Contains(e.peers[:e.next], peer)
+}
+
+// expired reports whether the current announcer used up its time. A held
+// request has no time limit: it ends with the import it waits for.
+func (e *announceEntry) expired(now time.Time) bool {
+	return e.state != fetchHeld && now.Sub(e.since) >= FetcherAnnounceFetchTimeout
 }
 
 // removeAlternate drops peer from the alternates still waiting to be asked.
@@ -235,6 +249,10 @@ type FetcherConfig struct {
 //     transport to accept the request and FetcherAnnounceFetchTimeout to
 //     answer it, plus at most FetcherMaxPartialResends follow-up requests,
 //     each sent only after it answered part of the previous one.
+//   - A hash announced while an unsolicited copy of its momentum is queued or
+//     being imported is requested only if that import fails. go-zenon v0.0.10
+//     and this node send legacy peers both messages, so asking at once would
+//     download most momentums twice.
 //   - Replies are routed through Filter once the Downloader took the
 //     momentums of its sync session, so every other momentum the Fetcher
 //     requested reaches it individually, whatever the size of the reply.
@@ -255,10 +273,10 @@ type Fetcher struct {
 	// is the current or an alternate announcer.
 	announcesByPr map[p2p.NodeID]int
 	nextEntryID   uint64
-	// oldestSince is at or before the since of every tracked entry, and zero
-	// when nothing was tracked at the last sweep. Entries only ever move to a
-	// later since, so an early value at worst causes one extra sweep, which
-	// recomputes it.
+	// oldestSince is at or before the since of every tracked entry that is not
+	// held, and zero when there was none at the last sweep. Entries only ever
+	// move to a later since, so an early value at worst causes one extra sweep,
+	// which recomputes it.
 	oldestSince time.Time
 	// sends holds the requests waiting to be written, per peer. sendOrder
 	// lists, oldest first, the peers with waiting requests that no sender
@@ -485,25 +503,29 @@ func (f *Fetcher) enqueue(origin p2p.NodeID, dm *nom.DetailedMomentum, requested
 // under f.mu (LUP-187). The hashes are walked in order, in rounds:
 //  1. Under f.mu, sweep expired requests if the peer is at its allowance and
 //     stop if it still is. Otherwise take the next hashes, skipping zero and
-//     repeated ones, queued ones, and tracked ones the peer is already listed
-//     for or that have FetcherMaxAnnouncersPerHash announcers, until there is
-//     one candidate per free unit.
+//     repeated ones, ones with a requested copy queued, and tracked ones the
+//     peer is already listed for or that have FetcherMaxAnnouncersPerHash
+//     announcers, until there is one candidate per free unit. A hash with an
+//     unsolicited copy queued or being imported is no candidate but recorded at
+//     once, with its request held if it is new; finishImport looks it up.
 //  2. Without f.mu, look every candidate up. A canonical one costs the peer
 //     nothing.
 //  3. Under f.mu again, stop tracking the canonical candidates and re-check
 //     the others against state that changed while unlocked. A candidate that
-//     was queued meanwhile is skipped; one that another peer announced
-//     meanwhile is joined as an alternate; the rest are tracked and their
-//     request to peerID is scheduled.
+//     was requested and queued meanwhile is skipped; one that another peer
+//     announced meanwhile is joined as an alternate; the rest are tracked and
+//     their request to peerID is scheduled, or held if an unsolicited copy was
+//     queued meanwhile.
 //
-// When a round uses fewer units than the peer had free (candidates were
-// canonical or queued meanwhile), the next round carries on with the hashes
-// not yet inspected.
+// The next round carries on with the hashes not yet inspected: the peer may
+// have units left (candidates were canonical or queued meanwhile), or get some
+// back from requests that expired.
 //
 // Notify returns the number of hashes newly scheduled for request from peerID.
-// Before Start the requests are written before Notify returns, and hashes whose
-// write failed are not counted. While the Fetcher is stopped Notify records
-// nothing; a Stop that lands mid-call undoes what the call recorded.
+// Held requests are not counted. Before Start the requests are written before
+// Notify returns, and hashes whose write failed are not counted. While the
+// Fetcher is stopped Notify records nothing; a Stop that lands mid-call undoes
+// what the call recorded.
 func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 	if len(hashes) > MaxHashFetch {
 		hashes = hashes[:MaxHashFetch]
@@ -513,7 +535,7 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 	}
 
 	var (
-		created    []sendItem // entries this call created, on their first attempt
+		created    []sendItem // entries this call created
 		joined     []sendItem // entries this call added peerID to as an alternate
 		candidates []types.Hash
 		known      []bool
@@ -521,6 +543,13 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 		next       int  // index of the first hash not yet inspected
 		kick       bool // an expired request was handed to its next announcer
 	)
+	record := func(h types.Hash, now time.Time) {
+		if it, isNew := f.announceLocked(peerID, h, now); isNew {
+			created = append(created, it)
+		} else {
+			joined = append(joined, it)
+		}
+	}
 	for next < len(hashes) {
 		// Phase 1: cheap in-memory filtering under f.mu.
 		now := f.clock.Now()
@@ -534,6 +563,10 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 			kick = true
 		}
 		room := FetcherMaxAnnouncesPerPeer - f.announcesByPr[peerID]
+		if room <= 0 {
+			f.mu.Unlock()
+			break
+		}
 		candidates = candidates[:0]
 		for len(candidates) < room && next < len(hashes) {
 			h := hashes[next]
@@ -555,11 +588,19 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 				}
 				seen[h] = struct{}{}
 			}
+			if _, queued := f.queuedByHash[h]; queued {
+				// Record it now: the import could be over by the end of a
+				// lookup that did not find the momentum yet. finishImport
+				// makes the lookup instead.
+				record(h, now)
+				room--
+				continue
+			}
 			candidates = append(candidates, h)
 		}
 		f.mu.Unlock()
 		if len(candidates) == 0 {
-			break
+			continue
 		}
 
 		// Phase 2: canonical-store lookups without f.mu.
@@ -604,21 +645,7 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 					continue
 				}
 			}
-			if ent, tracked := f.announces[h]; tracked {
-				ent.peers = append(ent.peers, peerID)
-				f.announcesByPr[peerID]++
-				joined = append(joined, sendItem{hash: h, id: ent.id})
-				continue
-			}
-			f.nextEntryID++
-			ent := &announceEntry{id: f.nextEntryID, peers: []p2p.NodeID{peerID}, next: 1}
-			f.announces[h] = ent
-			f.announcesByPr[peerID]++
-			f.scheduleLocked(h, ent, now)
-			if f.oldestSince.IsZero() || now.Before(f.oldestSince) {
-				f.oldestSince = now
-			}
-			created = append(created, sendItem{hash: h, id: ent.id, attempt: ent.attempt})
+			record(h, now)
 		}
 		f.mu.Unlock()
 	}
@@ -631,12 +658,34 @@ func (f *Fetcher) Notify(peerID p2p.NodeID, hashes []types.Hash) int {
 	n := 0
 	f.mu.Lock()
 	for _, it := range created {
-		if ent := f.announces[it.hash]; ent != nil && ent.id == it.id && ent.current() == peerID {
+		if ent := f.announces[it.hash]; ent != nil && ent.id == it.id && ent.state != fetchHeld && ent.current() == peerID {
 			n++
 		}
 	}
 	f.mu.Unlock()
 	return n
+}
+
+// announceLocked makes peerID an announcer of h, which announceableLocked just
+// accepted: an alternate if h is tracked, or else the first one. The request to
+// the first one is scheduled, or held while a copy of the momentum, which can
+// only be an unsolicited one, is queued or being imported. It returns the entry
+// and whether it is new. f.mu must be held.
+func (f *Fetcher) announceLocked(peerID p2p.NodeID, h types.Hash, now time.Time) (it sendItem, isNew bool) {
+	f.announcesByPr[peerID]++
+	if ent, tracked := f.announces[h]; tracked {
+		ent.peers = append(ent.peers, peerID)
+		return sendItem{hash: h, id: ent.id}, false
+	}
+	f.nextEntryID++
+	ent := &announceEntry{id: f.nextEntryID, peers: []p2p.NodeID{peerID}, next: 1}
+	f.announces[h] = ent
+	if _, queued := f.queuedByHash[h]; queued {
+		ent.state = fetchHeld
+	} else {
+		f.scheduleLocked(h, ent, now)
+	}
+	return sendItem{hash: h, id: ent.id}, true
 }
 
 // announceableLocked reports whether peerID announcing h may record anything:
@@ -655,7 +704,7 @@ func (f *Fetcher) announceableLocked(peerID p2p.NodeID, h types.Hash, now time.T
 	if !tracked {
 		return true, false
 	}
-	if now.Sub(ent.since) >= FetcherAnnounceFetchTimeout {
+	if ent.expired(now) {
 		if !f.advanceLocked(h, ent, now) {
 			return true, false
 		}
@@ -695,9 +744,9 @@ func (f *Fetcher) sweepExpiredLocked(now time.Time) bool {
 		oldest  time.Time
 	)
 	for h, ent := range f.announces {
-		if now.Sub(ent.since) >= FetcherAnnounceFetchTimeout {
+		if ent.expired(now) {
 			expired = append(expired, h)
-		} else if oldest.IsZero() || ent.since.Before(oldest) {
+		} else if ent.state != fetchHeld && (oldest.IsZero() || ent.since.Before(oldest)) {
 			oldest = ent.since
 		}
 	}
@@ -716,13 +765,12 @@ func (f *Fetcher) sweepExpiredLocked(now time.Time) bool {
 }
 
 // undoNotifyLocked takes back what a Notify call that was overtaken by Stop
-// recorded for peerID. An entry the call created is handed to the announcer
-// that joined it meanwhile, or forgotten; it is recognised by its (id,
-// attempt), so an entry that was dropped and recorded again, or that already
-// moved on, is left alone. peerID is removed from the entries it joined.
-// f.mu must be held.
+// recorded for peerID. An entry that still waits for peerID, as the entries the
+// call created do, is handed to the next announcer or forgotten; peerID is
+// removed from the others. An entry that was dropped and recorded again has
+// another id and is left alone. f.mu must be held.
 func (f *Fetcher) undoNotifyLocked(peerID p2p.NodeID, created, joined []sendItem, now time.Time) {
-	for _, it := range joined {
+	for _, it := range slices.Concat(joined, created) {
 		ent := f.announces[it.hash]
 		if ent == nil || ent.id != it.id {
 			continue
@@ -730,12 +778,6 @@ func (f *Fetcher) undoNotifyLocked(peerID p2p.NodeID, created, joined []sendItem
 		if ent.removeAlternate(peerID) {
 			f.releaseLocked(peerID)
 		} else if ent.current() == peerID {
-			// Promoted to current announcer meanwhile.
-			f.advanceLocked(it.hash, ent, now)
-		}
-	}
-	for _, it := range created {
-		if ent := f.announces[it.hash]; it.matches(ent) {
 			f.advanceLocked(it.hash, ent, now)
 		}
 	}
@@ -925,13 +967,28 @@ func (f *Fetcher) popNext() (fetchedBlock, bool) {
 	return item, true
 }
 
+// finishImport takes item out of queuedByHash. If the momentum is canonical now
+// it stops tracking its hash, and otherwise gets a request sent that was held
+// back for the import.
 func (f *Fetcher) finishImport(item fetchedBlock) {
-	f.mu.Lock()
 	h := item.dm.Momentum.Hash
+	known := f.cfg.HasMomentum != nil && f.cfg.HasMomentum(h)
+	f.mu.Lock()
 	if f.queuedByHash[h].requested == item.requested { // else a requested copy is still queued
 		delete(f.queuedByHash, h)
 	}
+	ent := f.announces[h]
+	held := ent != nil && ent.state == fetchHeld
+	switch {
+	case ent != nil && known:
+		f.forgetLocked(h, ent)
+	case held:
+		f.scheduleLocked(h, ent, f.clock.Now())
+	}
 	f.mu.Unlock()
+	if held && !known {
+		f.kickSends()
+	}
 }
 
 // pruneExpiredAnnounces gives up on requests whose transport did not accept
@@ -945,7 +1002,10 @@ func (f *Fetcher) pruneExpiredAnnounces() {
 	f.mu.Lock()
 	var oldest time.Time
 	for h, ent := range f.announces {
-		expired := now.Sub(ent.since) >= FetcherAnnounceFetchTimeout
+		if ent.state == fetchHeld {
+			continue
+		}
+		expired := ent.expired(now)
 		if expired && !ent.hasAlternate() {
 			f.forgetLocked(h, ent)
 			continue
@@ -1010,14 +1070,18 @@ func (f *Fetcher) forgetLocked(h types.Hash, ent *announceEntry) {
 }
 
 // advanceLocked gives up on the current announcer of h and schedules a request
-// to the next alternate. It forgets h and returns false when no alternate
-// remains.
+// to the next alternate, or leaves the request to it held. It forgets h and
+// returns false when no alternate remains.
 func (f *Fetcher) advanceLocked(h types.Hash, ent *announceEntry, now time.Time) bool {
 	if !ent.hasAlternate() {
 		f.forgetLocked(h, ent)
 		return false
 	}
 	f.releaseLocked(ent.current())
+	if ent.state == fetchHeld {
+		ent.peers = slices.Delete(ent.peers, ent.next-1, ent.next) // was not asked
+		return true
+	}
 	ent.next++
 	ent.resends = 0
 	f.scheduleLocked(h, ent, now)
@@ -1033,6 +1097,9 @@ func (f *Fetcher) scheduleLocked(h types.Hash, ent *announceEntry, now time.Time
 	ent.state = fetchQueued
 	ent.since = now
 	ent.req = nil
+	if f.oldestSince.IsZero() || now.Before(f.oldestSince) {
+		f.oldestSince = now
+	}
 	peer := ent.current()
 	ps := f.sends[peer]
 	if ps == nil {
@@ -1261,12 +1328,12 @@ func (f *Fetcher) loop(ctx context.Context) {
 
 	for {
 		for range fetcherImportBatch {
+			if ctx.Err() != nil {
+				return
+			}
 			item, ok := f.popNext()
 			if !ok {
 				break
-			}
-			if ctx.Err() != nil {
-				return
 			}
 			f.importOne(ctx, item)
 		}

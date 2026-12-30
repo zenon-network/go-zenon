@@ -1226,6 +1226,7 @@ type memPeer struct {
 	name      string
 	remote    string
 	inbound   bool
+	legacy    bool
 	mu        sync.Mutex
 	closed    bool
 	disc      p2p.DiscReason
@@ -1237,6 +1238,7 @@ func (p *memPeer) ID() p2p.NodeID     { return p.id }
 func (p *memPeer) Name() string       { return p.name }
 func (p *memPeer) RemoteAddr() string { return p.remote }
 func (p *memPeer) Inbound() bool      { return p.inbound }
+func (p *memPeer) Legacy() bool       { return p.legacy }
 func (p *memPeer) Disconnect(r p2p.DiscReason) {
 	p.mu.Lock()
 	if !p.closed {
