@@ -17,11 +17,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/storage/pebble"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/storage/pebble"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -496,6 +496,20 @@ func (st *storageNodeState) hasCCEntryLE(addr types.Address, target uint64) (boo
 	return false, it.Error()
 }
 
+// finalityBoundCheck reports a violation of the Law 19 invariant
+// FinalizedHeight() <= Height(): a finalized height must always be committed,
+// so HashAtHeight must resolve it.
+func (st *storageNodeState) finalityBoundCheck(op string) string {
+	fin, height := st.vs.FinalizedHeight(), st.vs.Height()
+	if fin > height {
+		return fmt.Sprintf("after %s FinalizedHeight=%d above Height=%d", op, fin, height)
+	}
+	if _, err := st.vs.HashAtHeight(fin); err != nil {
+		return fmt.Sprintf("after %s HashAtHeight(FinalizedHeight=%d): %v", op, fin, err)
+	}
+	return ""
+}
+
 // evalLine executes one storage_overlay/trace.bend command against the real Go
 // implementations and returns (traceLine, checkErr, unreadableErr).
 func (st *storageNodeState) evalLine(line string) (string, string, string) {
@@ -687,6 +701,9 @@ func (st *storageNodeState) evalLine(line string) (string, string, string) {
 		} else if err != nil {
 			return "", "", fmt.Sprintf("vs.Pop(%d): %v", oldH, err)
 		}
+		if checkErr == "" {
+			checkErr = st.finalityBoundCheck("vs_pop")
+		}
 		return fmt.Sprintf("vs_pop h=%d", st.vs.Height()), checkErr, ""
 
 	case "vs_pop_n":
@@ -706,7 +723,7 @@ func (st *storageNodeState) evalLine(line string) (string, string, string) {
 				return "", "", fmt.Sprintf("vs_pop_n step %d: %v", i, err)
 			}
 		}
-		return fmt.Sprintf("vs_pop_n h=%d", st.vs.Height()), "", ""
+		return fmt.Sprintf("vs_pop_n h=%d", st.vs.Height()), st.finalityBoundCheck("vs_pop_n"), ""
 
 	case "vs_fin":
 		if len(args) != 1 {
@@ -716,8 +733,23 @@ func (st *storageNodeState) evalLine(line string) (string, string, string) {
 		if err != nil {
 			return "", "", fmt.Sprintf("vs_fin parse: %v", err)
 		}
+		// Law 19 / LUP-210: the watermark advances to h iff fin < h <= height,
+		// and otherwise stays put; it never exceeds the committed height.
+		oldFin, height := st.vs.FinalizedHeight(), st.vs.Height()
 		st.vs.SetFinalizedHeight(h)
-		return fmt.Sprintf("vs_fin fin=%d", st.vs.FinalizedHeight()), "", ""
+		fin := st.vs.FinalizedHeight()
+		want := oldFin
+		if oldFin < h && h <= height {
+			want = h
+		}
+		checkErr := ""
+		if fin != want {
+			checkErr = fmt.Sprintf("SetFinalizedHeight(%d) at height=%d fin=%d left fin=%d, want %d (advance iff fin < h <= height)",
+				h, height, oldFin, fin, want)
+		} else {
+			checkErr = st.finalityBoundCheck("vs_fin")
+		}
+		return fmt.Sprintf("vs_fin fin=%d", fin), checkErr, ""
 
 	case "vs_get":
 		if len(args) != 1 {
@@ -1226,6 +1258,61 @@ func writtenStorageOverlayScenarios() []storageScenario {
 				"vs_get 7",
 				"vs_get 8",
 				"vs_get 9",
+			},
+		},
+		// Law 19 / LUP-210: the FinalityWatermark only advances to a committed
+		// height. A stale advance computed before a rollback (above the
+		// rolled-back height) is ignored rather than finalizing a height that
+		// no longer exists, and so never blocks rollbacks the real watermark
+		// still allows.
+		{
+			name: "vs-finality-bounded-by-height",
+			lines: []string{
+				"vs_fin 1",
+				"vs_add P:6:10",
+				"vs_add P:7:20",
+				"vs_add P:6:30,D:7",
+				"vs_add P:8:40",
+				"vs_fin 6",
+				"vs_fin 2",
+				"vs_pop",
+				"vs_fin 4",
+				"vs_height",
+				"vs_pop",
+				"vs_pop",
+				"vs_height",
+				"vs_get 6",
+				"vs_get 7",
+				"vs_fin 1",
+				"vs_fin 2",
+				"vs_fin 3",
+				"vs_add P:7:50",
+				"vs_fin 3",
+				"vs_pop",
+				"vs_height",
+				"vs_pop_n 3",
+				"vs_height",
+				"vs_get 7",
+			},
+		},
+		{
+			name:      "vs-finality-bounded-by-height-pebble",
+			usePebble: true,
+			lines: []string{
+				"vs_add P:6:10",
+				"vs_add P:7:20",
+				"vs_add P:8:30",
+				"vs_fin 2",
+				"vs_pop",
+				"vs_fin 3",
+				"vs_pop",
+				"vs_pop",
+				"vs_height",
+				"vs_fin 3",
+				"vs_add P:9:40",
+				"vs_fin 3",
+				"vs_pop",
+				"vs_height",
 			},
 		},
 		// Overlay -> VersionedStore integration (vs_add_ov).

@@ -454,6 +454,13 @@ def sum_elem_lens(elems: List<&2, DynElem>) -> Nat:
     case DE{_, len} <> rest:
       Nat.add(len, sum_elem_lens(rest))
 
+def all_elems_in_bounds(elems: List<&2, DynElem>, +buf_len: Nat) -> Bool:
+  match elems:
+    case Nil{}:
+      True{}
+    case DE{offset, len} <> rest:
+      Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), all_elems_in_bounds(rest, buf_len))
+
 def disjoint_layout(elems: List<&2, DynElem>, +cursor: Nat, +buf_len: Nat) -> Bool:
   match elems:
     case Nil{}:
@@ -715,7 +722,7 @@ def abi_pack_fixed_dyn_array_head(+elems: List<&2, List<&2, Nat>>) -> List<&2, N
   abi_pack_fixed_dyn_array_head_wrap(offsets, abi_fixed_dyn_array_has_outer_offset())
 
 # =============================================================================
-# 6. JSON MaxAmountDigits = 77 & Concrete End-to-End Verification Stories
+# 6. JSON MaxAmountDigits = 77
 # =============================================================================
 
 def max_amount_digits() -> Nat:
@@ -723,48 +730,3 @@ def max_amount_digits() -> Nat:
 
 def amount_digits_valid(+n: Nat) -> Bool:
   Bool.and(Nat.is_gt(n, 0n), Nat.is_le(n, max_amount_digits()))
-
-# Story 1: End-to-end U256 add/sub/mul (incl. high-limb overflow) + bytes32/minimal + ABI repack
-def story_u256_mul_bytes32_abi() -> Bool:
-  +base = {8n : Nat}
-  +a = {U4{7n, 0n, 0n, 0n} : U256}
-  +b = {U4{1n, 0n, 0n, 0n} : U256}
-  +add_r = u256_add(base, a, b)
-  +sum = add_res_val(add_r)
-  +sub_r = u256_sub(base, sum, b)
-  add_sub_ok = Bool.and(Nat.is_eq(add_res_carry(add_r), 0n),
-    Bool.and(Nat.is_eq(sub_res_borrow(sub_r), 0n),
-      Bool.and(u256_is_eq(sum, U4{0n, 1n, 0n, 0n}), u256_is_eq(sub_res_val(sub_r), a))))
-  # Exact product: 3 * 2 = 6 (no overflow); high-limb product: B^2 * B^2 = B^4 (overflow!)
-  +mul_exact = u256_mul(base, U4{3n, 0n, 0n, 0n}, U4{2n, 0n, 0n, 0n})
-  +mul_hi = u256_mul(base, U4{0n, 0n, 1n, 0n}, U4{0n, 0n, 1n, 0n})
-  mul_ok = Bool.and(Bool.not(mul_res_overflow(mul_exact)),
-    Bool.and(u256_is_eq(mul_res_val(mul_exact), U4{6n, 0n, 0n, 0n}), mul_res_overflow(mul_hi)))
-  # Bytes roundtrip & minimal zero
-  enc = to_bytes_be(3n, 8n, 19n)
-  bytes_ok = Bool.and(Nat.is_eq(from_bytes_be(8n, enc), 19n),
-    List.is_empty(&2, Nat, to_minimal_bytes(3n, 8n, 0n)))
-  Bool.and(add_sub_ok, Bool.and(mul_ok, bytes_ok))
-
-# Story 2: End-to-end Amount 77-digit cap + FloorDiv vs TruncDiv + Bech32 + ABI guards
-def story_amount_bech32_floor_abi() -> Bool:
-  amt_ok = Bool.and(amount_digits_valid(77n), Bool.not(amount_digits_valid(78n)))
-  div_ok = Bool.and(
-    Arith.Int.is_eq(model_floor_div(Arith.Neg{0n}, 20n), Arith.Neg{0n}),
-    Arith.Int.is_eq(model_trunc_div(Arith.Neg{0n}, 20n), Arith.Pos{0n}))
-  +zts_bytes = {[0n, 0n, 0n, 0n, 1n, 0n, 0n, 0n, 0n, 2n] : List<&2, Nat>}
-  +zts_g5 = bech32_encode_groups(zts_bytes)
-  bech_ok = Bool.and(
-    nat_list_eq(bech32_decode_groups(zts_g5), zts_bytes),
-    Nat.is_eq(List.length(&2, Nat, bech32_decode_groups(List.append(&2, Nat, zts_g5, [0n]))), 11n))
-  # ABI guards: aliasing refused, dirty bool refused, trailing bytes refused, T[2] no outer offset
-  alias_ok = Bool.not(abi_check_dynamic_elements(12n, [DE{0n, 8n}, DE{0n, 8n}]))
-  bool_ok = Maybe.is_none(&2, Bool, abi_decode_bool(Word{[1n, 0n], 1n}))
-  +packed = abi_pack_args([ArgBool{True{}}, ArgByte{7n}])
-  +sel = {[1n, 2n, 3n, 4n] : List<&2, Nat>}
-  trail_ok = Bool.and(
-    abi_check_no_trailing_bytes([TBool{}, TByte{}], List.append(&2, Nat, sel, packed)),
-    Bool.not(abi_check_no_trailing_bytes([TBool{}, TByte{}], List.append(&2, Nat, sel, List.append(&2, Nat, packed, [9n])))))
-  arr_head = abi_pack_fixed_dyn_array_head([[1n, 2n], [3n]])
-  arr_ok = nat_list_eq(arr_head, [64n, 128n])
-  Bool.and(amt_ok, Bool.and(div_ok, Bool.and(bech_ok, Bool.and(alias_ok, Bool.and(bool_ok, Bool.and(trail_ok, arr_ok))))))

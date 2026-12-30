@@ -143,7 +143,9 @@ def w_13_pillar_own_stake_counted_without_delegation() -> Bool:
 def w_14_finality_watermark_ignored() -> Bool:
   Bool.and(
     Nat.is_eq(M.effective_max_reorg(30n, 100n, 90n), 10n),
-    Nat.is_eq(M.effective_max_reorg(30n, 100n, 100n), 0n))
+    Bool.and(
+      Nat.is_eq(M.effective_max_reorg(30n, 100n, 100n), 0n),
+      Nat.is_eq(M.effective_max_reorg(2n, 50n, 45n), 2n)))
 
 # 15. off-grid-timestamp-accepted
 def w_15_off_grid_timestamp_accepted() -> Bool:

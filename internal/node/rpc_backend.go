@@ -5,10 +5,10 @@ import (
 	"net"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
 )
 
 // nodeNetworkProvider adapts Node's P2P SwitcherServer to rpc.NetworkProvider
@@ -72,7 +72,7 @@ func extractPeerIP(remoteAddr string) string {
 		parts := strings.Split(remoteAddr, "/")
 		for i := 1; i+1 < len(parts); i++ {
 			switch parts[i] {
-			case "ip4", "ip6", "dns", "dns4", "dns6":
+			case "ip4", "ip6", "dns", "dns4", "dns6", "dnsaddr":
 				return parts[i+1]
 			}
 		}

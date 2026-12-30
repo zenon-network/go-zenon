@@ -1522,3 +1522,248 @@ def div_div_mul(a, xp, yp):
         Equal.sym(Nat, a, Nat.add(Nat.mul(q2, Nat.mul(x, y)), r_comb), e_a_to_xy))))
   Equal.trans(Nat, q2, Nat.div(a, 1n+xy_pred), Nat.div(a, Nat.mul(x, y)), e_div_eq,
     Equal.cong(Nat, Nat, v => Nat.div(a, v), 1n+xy_pred, Nat.mul(x, y), mul_succ_pred_eq(xp, yp)))
+
+# --- Generic Pro-Rata Share Distribution Conservation ---
+
+def nat_list_sum(xs: List<&2, Nat>) -> Nat:
+  match xs:
+    case Nil{}:
+      0n
+    case x <> rest:
+      Nat.add(x, nat_list_sum(rest))
+
+def map_div(xs: List<&2, Nat>, +denom: Nat) -> List<&2, Nat>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case x <> rest:
+      Nat.div(x, denom) <> map_div(rest, denom)
+
+def pro_rata_shares_pos(ws: List<&2, Nat>, +pool: Nat, +d: Nat) -> List<&2, Nat>:
+  match ws:
+    case Nil{}:
+      Nil{}
+    case w <> rest:
+      Nat.div(Nat.mul(pool, w), d) <> pro_rata_shares_pos(rest, pool, d)
+
+def pro_rata_shares(+pool: Nat, ws: List<&2, Nat>, +denom: Nat) -> List<&2, Nat>:
+  match denom:
+    case 0n:
+      Nil{}
+    case 1n+dp:
+      pro_rata_shares_pos(ws, pool, 1n+dp)
+
+law nat_add_lt_compat_l:
+  for k: Nat
+  for a: Nat
+  for b: Nat
+  for h: {Nat.is_lt(a, b) == True{} : Bool}
+  {Nat.is_lt(Nat.add(k, a), Nat.add(k, b)) == True{} : Bool}
+
+def nat_add_lt_compat_l(k, a, b, h):
+  match k:
+    case 0n:
+      h
+    case 1n+kp:
+      nat_add_lt_compat_l(kp, a, b, h)
+
+law nat_mul_le_cancel_r_go:
+  for b_le: Bool
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  for eq: {Nat.is_le(a, b) == b_le : Bool}
+  for h: {Nat.is_le(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == True{} : Bool}
+  {b_le == True{} : Bool}
+
+def nat_mul_le_cancel_r_go(b_le, a, b, dp, eq, h):
+  match b_le:
+    case True{}:
+      {==}
+    case False{}:
+      h_lt_ba = nat_le_false_implies_lt(a, b, eq)
+      h_succ_le = Equal.trans(Bool, Nat.is_le(1n+b, a), Nat.is_lt(b, a), True{}, Equal.sym(Bool, Nat.is_lt(b, a), Nat.is_le(1n+b, a), nat_lt_to_succ_le(b, a)), h_lt_ba)
+      h_mul1 = nat_mul_le_compat_r(1n+b, a, 1n+dp, h_succ_le)
+      h_mul2 = nat_le_trans(Nat.mul(1n+b, 1n+dp), Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp), h_mul1, h)
+      h_lt_self = nat_lt_add_r(Nat.mul(b, 1n+dp), dp)
+      absurd({False{} == True{} : Bool}, bool_true_ne_false(Equal.trans(Bool, True{}, Nat.is_le(Nat.mul(1n+b, 1n+dp), Nat.mul(b, 1n+dp)), False{}, Equal.sym(Bool, Nat.is_le(Nat.mul(1n+b, 1n+dp), Nat.mul(b, 1n+dp)), True{}, h_mul2), nat_le_false_of_lt(Nat.mul(b, 1n+dp), Nat.mul(1n+b, 1n+dp), h_lt_self))))
+
+law nat_mul_le_cancel_r:
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  for h: {Nat.is_le(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == True{} : Bool}
+  {Nat.is_le(a, b) == True{} : Bool}
+
+def nat_mul_le_cancel_r(a, b, dp, h):
+  nat_mul_le_cancel_r_go(Nat.is_le(a, b), a, b, dp, {==}, h)
+
+law nat_div_le_of_mul_le:
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  for h: {Nat.is_le(a, Nat.mul(b, 1n+dp)) == True{} : Bool}
+  {Nat.is_le(Nat.div(a, 1n+dp), b) == True{} : Bool}
+
+def nat_div_le_of_mul_le(a, b, dp, h):
+  +d = {1n+dp : Nat}
+  +q = Nat.div(a, d)
+  +r = Nat.mod(a, d)
+  h_qd_le_a = Equal.trans(Bool,
+    Nat.is_le(Nat.mul(q, d), a),
+    Nat.is_le(Nat.mul(q, d), Nat.add(Nat.mul(q, d), r)),
+    True{},
+    Equal.cong(Nat, Bool, v => Nat.is_le(Nat.mul(q, d), v), a, Nat.add(Nat.mul(q, d), r), Equal.sym(Nat, Nat.add(Nat.mul(q, d), r), a, divmod_euclid(a, dp))),
+    nat_le_add_r(Nat.mul(q, d), r))
+  h_qd_le_bd = nat_le_trans(Nat.mul(q, d), a, Nat.mul(b, d), h_qd_le_a, h)
+  nat_mul_le_cancel_r(q, b, dp, h_qd_le_bd)
+
+law nat_le_div_of_mul_le_go:
+  for c: Bool
+  for +a: Nat
+  for +q: Nat
+  for +d: Nat
+  for eq: {Nat.is_le(a, q) == c : Bool}
+  for h_ad_lt_sqd: {Nat.is_lt(Nat.mul(a, d), Nat.mul(1n+q, d)) == True{} : Bool}
+  {c == True{} : Bool}
+
+def nat_le_div_of_mul_le_go(c, a, q, d, eq, h_ad_lt_sqd):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      h_q_lt_a = nat_le_false_implies_lt(a, q, eq)
+      h_sq_le_a = Equal.trans(Bool, Nat.is_le(1n+q, a), Nat.is_lt(q, a), True{}, Equal.sym(Bool, Nat.is_lt(q, a), Nat.is_le(1n+q, a), nat_lt_to_succ_le(q, a)), h_q_lt_a)
+      h_sqd_le_ad = nat_mul_le_compat_r(1n+q, a, d, h_sq_le_a)
+      absurd({False{} == True{} : Bool}, bool_true_ne_false(Equal.trans(Bool, True{}, Nat.is_le(Nat.mul(1n+q, d), Nat.mul(a, d)), False{}, Equal.sym(Bool, Nat.is_le(Nat.mul(1n+q, d), Nat.mul(a, d)), True{}, h_sqd_le_ad), nat_le_false_of_lt(Nat.mul(a, d), Nat.mul(1n+q, d), h_ad_lt_sqd))))
+
+law nat_le_div_of_mul_le:
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  for h: {Nat.is_le(Nat.mul(a, 1n+dp), b) == True{} : Bool}
+  {Nat.is_le(a, Nat.div(b, 1n+dp)) == True{} : Bool}
+
+def nat_le_div_of_mul_le(a, b, dp, h):
+  +d = {1n+dp : Nat}
+  +q = Nat.div(b, d)
+  +r = Nat.mod(b, d)
+  h_r_lt_d = divmod_rem_lt(b, dp)
+  h_b_lt_sqd = Equal.trans(Bool,
+    Nat.is_lt(b, Nat.mul(1n+q, d)),
+    Nat.is_lt(Nat.add(Nat.mul(q, d), r), Nat.add(Nat.mul(q, d), d)),
+    True{},
+    Equal.trans(Bool,
+      Nat.is_lt(b, Nat.mul(1n+q, d)),
+      Nat.is_lt(Nat.add(Nat.mul(q, d), r), Nat.mul(1n+q, d)),
+      Nat.is_lt(Nat.add(Nat.mul(q, d), r), Nat.add(Nat.mul(q, d), d)),
+      Equal.cong(Nat, Bool, v => Nat.is_lt(v, Nat.mul(1n+q, d)), b, Nat.add(Nat.mul(q, d), r), Equal.sym(Nat, Nat.add(Nat.mul(q, d), r), b, divmod_euclid(b, dp))),
+      Equal.cong(Nat, Bool, v => Nat.is_lt(Nat.add(Nat.mul(q, d), r), v), Nat.mul(1n+q, d), Nat.add(Nat.mul(q, d), d), add_comm(d, Nat.mul(q, d)))),
+    nat_add_lt_compat_l(Nat.mul(q, d), r, d, h_r_lt_d))
+  h_ad_lt_sqd = nat_le_trans_lt(Nat.mul(a, d), b, Nat.mul(1n+q, d), h, h_b_lt_sqd)
+  nat_le_div_of_mul_le_go(Nat.is_le(a, q), a, q, d, {==}, h_ad_lt_sqd)
+
+law floor_div_add_le:
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  {Nat.is_le(Nat.add(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)), Nat.div(Nat.add(a, b), 1n+dp)) == True{} : Bool}
+
+def floor_div_add_le(a, b, dp):
+  +d = {1n+dp : Nat}
+  +qa = Nat.div(a, d)
+  +ra = Nat.mod(a, d)
+  +qb = Nat.div(b, d)
+  +rb = Nat.mod(b, d)
+  h_qa = Equal.trans(Bool,
+    Nat.is_le(Nat.mul(qa, d), a),
+    Nat.is_le(Nat.mul(qa, d), Nat.add(Nat.mul(qa, d), ra)),
+    True{},
+    Equal.cong(Nat, Bool, v => Nat.is_le(Nat.mul(qa, d), v), a, Nat.add(Nat.mul(qa, d), ra), Equal.sym(Nat, Nat.add(Nat.mul(qa, d), ra), a, divmod_euclid(a, dp))),
+    nat_le_add_r(Nat.mul(qa, d), ra))
+  h_qb = Equal.trans(Bool,
+    Nat.is_le(Nat.mul(qb, d), b),
+    Nat.is_le(Nat.mul(qb, d), Nat.add(Nat.mul(qb, d), rb)),
+    True{},
+    Equal.cong(Nat, Bool, v => Nat.is_le(Nat.mul(qb, d), v), b, Nat.add(Nat.mul(qb, d), rb), Equal.sym(Nat, Nat.add(Nat.mul(qb, d), rb), b, divmod_euclid(b, dp))),
+    nat_le_add_r(Nat.mul(qb, d), rb))
+  h_sum_le = nat_add_le_compat(Nat.mul(qa, d), a, Nat.mul(qb, d), b, h_qa, h_qb)
+  h_mul_le = Equal.trans(Bool,
+    Nat.is_le(Nat.mul(Nat.add(qa, qb), d), Nat.add(a, b)),
+    Nat.is_le(Nat.add(Nat.mul(qa, d), Nat.mul(qb, d)), Nat.add(a, b)),
+    True{},
+    Equal.cong(Nat, Bool, v => Nat.is_le(v, Nat.add(a, b)), Nat.mul(Nat.add(qa, qb), d), Nat.add(Nat.mul(qa, d), Nat.mul(qb, d)), mul_add_distr_r(qa, qb, d)),
+    h_sum_le)
+  nat_le_div_of_mul_le(Nat.add(qa, qb), Nat.add(a, b), dp, h_mul_le)
+
+law floor_div_list_sum_le:
+  for +xs: List<&2, Nat>
+  for +dp: Nat
+  {Nat.is_le(nat_list_sum(map_div(xs, 1n+dp)), Nat.div(nat_list_sum(xs), 1n+dp)) == True{} : Bool}
+
+def floor_div_list_sum_le(xs, dp):
+  match xs:
+    case Nil{}:
+      {==}
+    case x <> rest:
+      ih = floor_div_list_sum_le(rest, dp)
+      h1 = nat_add_le_compat_l(Nat.div(x, 1n+dp), nat_list_sum(map_div(rest, 1n+dp)), Nat.div(nat_list_sum(rest), 1n+dp), ih)
+      h2 = floor_div_add_le(x, nat_list_sum(rest), dp)
+      nat_le_trans(
+        Nat.add(Nat.div(x, 1n+dp), nat_list_sum(map_div(rest, 1n+dp))),
+        Nat.add(Nat.div(x, 1n+dp), Nat.div(nat_list_sum(rest), 1n+dp)),
+        Nat.div(Nat.add(x, nat_list_sum(rest)), 1n+dp),
+        h1, h2)
+
+law pro_rata_sum_le_div:
+  for +pool: Nat
+  for +ws: List<&2, Nat>
+  for +dp: Nat
+  {Nat.is_le(nat_list_sum(pro_rata_shares(pool, ws, 1n+dp)), Nat.div(Nat.mul(pool, nat_list_sum(ws)), 1n+dp)) == True{} : Bool}
+
+def pro_rata_sum_le_div(pool, ws, dp):
+  match ws:
+    case Nil{}:
+      nat_le_zero(Nat.div(Nat.mul(pool, 0n), 1n+dp))
+    case w <> rest:
+      ih = pro_rata_sum_le_div(pool, rest, dp)
+      h1 = nat_add_le_compat_l(
+        Nat.div(Nat.mul(pool, w), 1n+dp),
+        nat_list_sum(pro_rata_shares(pool, rest, 1n+dp)),
+        Nat.div(Nat.mul(pool, nat_list_sum(rest)), 1n+dp),
+        ih)
+      h2 = floor_div_add_le(Nat.mul(pool, w), Nat.mul(pool, nat_list_sum(rest)), dp)
+      h3 = Equal.trans(Bool,
+        Nat.is_le(Nat.add(Nat.div(Nat.mul(pool, w), 1n+dp), Nat.div(Nat.mul(pool, nat_list_sum(rest)), 1n+dp)),
+                  Nat.div(Nat.mul(pool, Nat.add(w, nat_list_sum(rest))), 1n+dp)),
+        Nat.is_le(Nat.add(Nat.div(Nat.mul(pool, w), 1n+dp), Nat.div(Nat.mul(pool, nat_list_sum(rest)), 1n+dp)),
+                  Nat.div(Nat.add(Nat.mul(pool, w), Nat.mul(pool, nat_list_sum(rest))), 1n+dp)),
+        True{},
+        Equal.cong(Nat, Bool,
+          v => Nat.is_le(Nat.add(Nat.div(Nat.mul(pool, w), 1n+dp), Nat.div(Nat.mul(pool, nat_list_sum(rest)), 1n+dp)), Nat.div(v, 1n+dp)),
+          Nat.mul(pool, Nat.add(w, nat_list_sum(rest))),
+          Nat.add(Nat.mul(pool, w), Nat.mul(pool, nat_list_sum(rest))),
+          mul_add_distr_l(pool, w, nat_list_sum(rest))),
+        h2)
+      nat_le_trans(
+        Nat.add(Nat.div(Nat.mul(pool, w), 1n+dp), nat_list_sum(pro_rata_shares(pool, rest, 1n+dp))),
+        Nat.add(Nat.div(Nat.mul(pool, w), 1n+dp), Nat.div(Nat.mul(pool, nat_list_sum(rest)), 1n+dp)),
+        Nat.div(Nat.mul(pool, Nat.add(w, nat_list_sum(rest))), 1n+dp),
+        h1, h3)
+
+law share_distribution_conserves_pool:
+  for +pool: Nat
+  for +ws: List<&2, Nat>
+  for +denom: Nat
+  for hle: {Nat.is_le(nat_list_sum(ws), denom) == True{} : Bool}
+  {Nat.is_le(nat_list_sum(pro_rata_shares(pool, ws, denom)), pool) == True{} : Bool}
+
+def share_distribution_conserves_pool(pool, ws, denom, hle):
+  match denom:
+    case 0n:
+      nat_le_zero(pool)
+    case 1n+dp:
+      h1 = pro_rata_sum_le_div(pool, ws, dp)
+      h_mul = nat_mul_le_compat_l(pool, nat_list_sum(ws), 1n+dp, hle)
+      h2 = nat_div_le_of_mul_le(Nat.mul(pool, nat_list_sum(ws)), pool, dp, h_mul)
+      nat_le_trans(nat_list_sum(pro_rata_shares(pool, ws, 1n+dp)), Nat.div(Nat.mul(pool, nat_list_sum(ws)), 1n+dp), pool, h1, h2)

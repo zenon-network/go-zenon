@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // httpGracefulShutdownTimeout bounds the graceful HTTP shutdown window before
@@ -124,10 +124,24 @@ func (l *rpcLifecycle) wait() {
 // server's shutdown context is canceled, with zero goroutine overhead on the
 // happy path.
 func (l *rpcLifecycle) deriveContext(reqCtx context.Context) (context.Context, func()) {
+	return l.deriveContextWithDeadline(reqCtx, time.Time{})
+}
+
+// deriveContextWithDeadline derives a handler context canceled when reqCtx is
+// canceled, the server shuts down, or deadline elapses (when !deadline.IsZero()).
+func (l *rpcLifecycle) deriveContextWithDeadline(reqCtx context.Context, deadline time.Time) (context.Context, func()) {
 	if reqCtx == nil {
 		reqCtx = context.Background()
 	}
-	ctx, cancel := context.WithCancel(reqCtx)
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if !deadline.IsZero() {
+		ctx, cancel = context.WithDeadline(reqCtx, deadline)
+	} else {
+		ctx, cancel = context.WithCancel(reqCtx)
+	}
 	stopAfter := context.AfterFunc(l.ctx, cancel)
 	return ctx, func() {
 		stopAfter()
@@ -284,6 +298,13 @@ func (s *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.lc.leave()
 
+	// Anchor the per-request deadline at handler entry (before reading r.Body)
+	// so slow bodies consume the same budget as http.Server.WriteTimeout (LUP-65).
+	var reqDeadline time.Time
+	if s.cfg.RequestTimeout > 0 {
+		reqDeadline = time.Now().Add(s.cfg.RequestTimeout)
+	}
+
 	// 1. Virtual Host check (spec/08 §3.1: empty Host, "*", or literal IP always pass;
 	//    explicit empty HTTPVirtualHosts []string{} rejects non-IP hostnames, P7-18).
 	if !s.isAllowedVhost(r.Host) {
@@ -354,9 +375,9 @@ func (s *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 9. Execute JSON-RPC 2.0 single or batch request under a context derived
-	//    from BOTH r.Context() and server shutdownCtx (P7-24).
-	callCtx, cancelCall := s.lc.deriveContext(r.Context())
+	// 9. Execute JSON-RPC 2.0 single or batch request under a bounded per-request
+	//    deadline derived from BOTH r.Context() and server shutdownCtx (P7-24, LUP-65).
+	callCtx, cancelCall := s.lc.deriveContextWithDeadline(r.Context(), reqDeadline)
 	defer cancelCall()
 	respBytes, hasResp := s.dispatcher.HandlePayload(callCtx, body)
 	if !hasResp {
@@ -480,11 +501,14 @@ type Server struct {
 func NewServer(cfg Config, backend Backend) *Server {
 	cfg = cfg.withDefaults()
 	disp := NewDispatcher(cfg.MaxBatchCalls, cfg.MaxBatchResponseBytes)
+	disp.SetLogger(cfg.Logger)
 	subs := NewSubscriptionManager(cfg.MaxSubscriptionsPerConn, cfg.MaxSubscriptions)
 	lc := newRPCLifecycle()
 
 	enabled := ParseEnabledNamespaces(cfg.Endpoints)
-	registerAllAPIs(disp, &backend, subs, enabled)
+	registerAllAPIs(disp, &backend, subs, enabled, ledgerAPIOptions{
+		publish: newPublishAdmissionLimits(cfg.PublishReorgWaitBudget, cfg.MaxParkedPublishes),
+	})
 
 	s := &Server{
 		cfg:            cfg,

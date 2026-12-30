@@ -1,19 +1,19 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"runtime"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Physical top-level key prefixes in VersionedStore (spec/03 §4.2).
@@ -90,451 +90,33 @@ type VersionedOptions struct {
 	// mutations matching KnownNewKey (when not already staged in BatchCommitter),
 	// Add and BatchCommitter.Stage record rollback Delete(k) directly without
 	// probing HotStateCache or the backing KVEngine snapshot.
-	// Default: IsNomWriteOnceKey (via DefaultVersionedOptions).
+	//
+	// The predicate must never match a key that can be overwritten: Pop would
+	// then delete the key instead of restoring its prior value. A classifier is
+	// therefore only valid for the key layout it was written for; the nom store
+	// sets IsNomKnownNewKey explicitly.
+	//
+	// Add calls it while holding commitMu (BatchCommitter.Stage does not), so
+	// it must be a pure predicate: it must not call SetFinalizedHeight or any
+	// mutating method on the same VersionedStore, since commitMu is not
+	// reentrant.
+	// Default: nil (via DefaultVersionedOptions), so every Put reads the prior
+	// value and the rollback patch is exact for any key layout.
 	KnownNewKey func(logicalKey []byte) bool
 }
 
-// DefaultVersionedOptions returns the standard options for nom VersionedStore
-// (native physical deletes enabled, forward patches persisted, unlimited
-// history, write-once nom key rollback fast path enabled).
+// DefaultVersionedOptions returns the standard VersionedStore options (native
+// physical deletes enabled, forward patches persisted, unlimited history).
+//
+// KnownNewKey stays nil: a layout-specific classifier would silently drop the
+// prior value of any key it misclassifies (for example a 33-byte key starting
+// with 0x05 in a non-nom store). The nom store opts in with
+// KnownNewKey = IsNomKnownNewKey.
 func DefaultVersionedOptions() VersionedOptions {
 	return VersionedOptions{
 		FullDelete:          true,
 		StoreForwardPatches: true,
-		KnownNewKey:         IsNomWriteOnceKey,
 	}
-}
-
-type viewRefStripe struct {
-	count atomic.Int64
-	_     [56]byte // 64-byte cache-line padding
-}
-
-type viewAcquireSlot struct {
-	active [2]atomic.Int64
-	_      [48]byte // 64-byte cache-line padding
-}
-
-// FrontierView is a lock-free striped-refcount MVCC read view over a committed
-// frontier height of VersionedStore. Readers acquire a view via AcquireView()
-// with zero mutexes and zero cross-core cache-line bouncing, and MUST call
-// Release() promptly (never defer Release() inside a loop).
-//
-// FrontierView implements KVReader over the logical frontier keyspace
-// (transparently prepending PrefixFrontier and decoding PreserveEmptyValues tags).
-type FrontierView struct {
-	Height              uint64
-	Hash                types.Hash
-	epoch               uint64
-	snap                KVSnapshot
-	prefReader          PrefixedKVReader
-	prefViewer          PrefixedKVViewer
-	store               *VersionedStore // back-pointer for writer-side snapshot close handoff
-	nextClose           *FrontierView   // intrusive lock-free stack link on store.readyClose
-	preserveEmptyValues bool
-	fullDelete          bool
-
-	// Isolated read-mostly retirement flags (written once when superseded).
-	_          [64]byte
-	retired    atomic.Bool
-	closedFlag atomic.Bool
-	closeMu    sync.Mutex // touched ONLY after retirement or on explicit Retain
-	closed     bool
-	_          [40]byte
-
-	// Per-P cache-line-padded reader reference count deltas.
-	stripes [viewStripeCount]viewRefStripe
-}
-
-func newFrontierView(store *VersionedStore, height uint64, hash types.Hash, epoch uint64, snap KVSnapshot, preserveEmpty, fullDelete bool) *FrontierView {
-	v := &FrontierView{
-		Height:              height,
-		Hash:                hash,
-		epoch:               epoch,
-		snap:                snap,
-		store:               store,
-		preserveEmptyValues: preserveEmpty,
-		fullDelete:          fullDelete,
-	}
-	if pr, ok := snap.(PrefixedKVReader); ok {
-		v.prefReader = pr
-	}
-	if pv, ok := snap.(PrefixedKVViewer); ok {
-		v.prefViewer = pv
-	}
-	return v
-}
-
-// Retain increments the reference count on v. Callers must already hold a live
-// reference to v.
-func (v *FrontierView) Retain() {
-	if v == nil {
-		panic("storage: Retain called on nil FrontierView")
-	}
-	v.closeMu.Lock()
-	if v.closed {
-		v.closeMu.Unlock()
-		panic("storage: Retain called on released FrontierView")
-	}
-	if v.retired.Load() {
-		var sum int64
-		for i := range v.stripes {
-			sum += v.stripes[i].count.Load()
-		}
-		if sum <= 0 {
-			v.closeMu.Unlock()
-			panic("storage: Retain called on released FrontierView")
-		}
-	}
-	v.stripes[0].count.Add(1)
-	v.closeMu.Unlock()
-}
-
-// Release decrements the reference count on v and hands its underlying
-// KVSnapshot off for closing once retired and the last reader reference drops
-// to zero. Handing off to the writer's lock-free readyClose stack while the
-// store is open prevents preempted readers from holding Pebble's DB mutex
-// across scheduler quanta.
-func (v *FrontierView) Release() {
-	if v == nil {
-		return
-	}
-	idx := acquireStripeIdx(viewStripeMask)
-	v.stripes[idx].count.Add(-1)
-	if !v.retired.Load() {
-		return
-	}
-	v.tryCloseRetired(true)
-}
-
-// releaseDirect decrements v's refcount and closes v.snap synchronously if v
-// is already retired and this was the final reference. Used by BatchCommitter
-// so single-goroutine Commit/Abort error paths drop Snapshots.Count immediately.
-func (v *FrontierView) releaseDirect() {
-	if v == nil {
-		return
-	}
-	idx := acquireStripeIdx(viewStripeMask)
-	v.stripes[idx].count.Add(-1)
-	if !v.retired.Load() {
-		return
-	}
-	v.tryCloseRetired(false)
-}
-
-// retire marks v as superseded by a newer view (or store Close) after all
-// in-flight AcquireView slots have drained, then closes v.snap if no readers
-// remain.
-func (v *FrontierView) retire() {
-	v.retired.Swap(true)
-	v.tryCloseRetired(false)
-}
-
-func (v *FrontierView) tryCloseRetired(fromReader bool) {
-	if v.closedFlag.Load() {
-		return
-	}
-	// Lock-free pre-check avoids closeMu contention when many readers release a
-	// newly retired view simultaneously. Safe because every Release decrements
-	// its stripe before scanning, so the final releasing goroutine observes sum == 0.
-	var fastSum int64
-	for i := range v.stripes {
-		fastSum += v.stripes[i].count.Load()
-	}
-	if fastSum > 0 {
-		return
-	}
-	v.closeMu.Lock()
-	var sum int64
-	for i := range v.stripes {
-		sum += v.stripes[i].count.Load()
-	}
-	if sum < 0 {
-		v.closeMu.Unlock()
-		panic("storage: FrontierView released more times than retained")
-	}
-	if v.closed || sum > 0 {
-		v.closeMu.Unlock()
-		return
-	}
-	v.closed = true
-	v.closedFlag.Store(true)
-	snap := v.snap
-	v.closeMu.Unlock()
-	if snap == nil {
-		return
-	}
-	if fromReader {
-		if s := v.store; s != nil && !s.closedFlag.Load() {
-			s.pushReadyClose(v)
-			if s.closedFlag.Load() {
-				s.drainReadyClose()
-			}
-			return
-		}
-	}
-	_ = snap.Close()
-}
-
-func (v *FrontierView) rawGetFrontier(logicalKey []byte) ([]byte, io.Closer, error) {
-	if v.prefReader != nil {
-		return v.prefReader.GetPrefixed(PrefixFrontier, logicalKey)
-	}
-	buf := borrowKeyBuf()
-	physKey := append(buf[:0], PrefixFrontier)
-	physKey = append(physKey, logicalKey...)
-	raw, closer, err := v.snap.Get(physKey)
-	releaseKeyBuf(buf)
-	return raw, closer, err
-}
-
-// Get retrieves logicalKey from [PrefixFrontier] || logicalKey on this snapshot
-// with zero heap allocations on Pebble and MemEngine snapshots.
-// Callers MUST close the returned io.Closer promptly.
-func (v *FrontierView) Get(logicalKey []byte) ([]byte, io.Closer, error) {
-	if v == nil || v.snap == nil || v.closedFlag.Load() {
-		return nil, nil, ErrClosed
-	}
-	raw, closer, err := v.rawGetFrontier(logicalKey)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
-		return nil, nil, err
-	}
-	if v.preserveEmptyValues {
-		if len(raw) == 0 || raw[0] != frontierLiveTag {
-			_ = closer.Close()
-			return nil, nil, ErrNotFound
-		}
-		return raw[1:], closer, nil
-	}
-	if !v.fullDelete && len(raw) == 0 {
-		_ = closer.Close()
-		return nil, nil, ErrNotFound
-	}
-	return raw, closer, nil
-}
-
-// GetBytes reads logicalKey, copies its value bytes, and immediately closes the
-// underlying io.Closer. Returns (val, true, nil) when found or (nil, false, nil)
-// when absent.
-func (v *FrontierView) GetBytes(logicalKey []byte) ([]byte, bool, error) {
-	raw, closer, err := v.Get(logicalKey)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
-		if errors.Is(err, ErrNotFound) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	out := cloneBytes(raw)
-	if closeErr := closer.Close(); closeErr != nil {
-		return nil, false, closeErr
-	}
-	return out, true, nil
-}
-
-// GetInto reads logicalKey into dst[:0] with zero heap allocations when
-// cap(dst) fits the value, and immediately closes the underlying io.Closer.
-func (v *FrontierView) GetInto(logicalKey, dst []byte) ([]byte, bool, error) {
-	if v == nil || v.snap == nil || v.closedFlag.Load() {
-		return nil, false, ErrClosed
-	}
-	raw, closer, err := v.Get(logicalKey)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
-		if errors.Is(err, ErrNotFound) {
-			return nil, false, nil
-		}
-		return nil, false, err
-	}
-	out := copyInto(dst, raw)
-	if closeErr := closer.Close(); closeErr != nil {
-		return nil, false, closeErr
-	}
-	return out, true, nil
-}
-
-// ViewValue invokes fn directly on logicalKey's value bytes under the
-// snapshot's closer with zero value copies and zero heap allocations. The slice
-// passed to fn is read-only and valid only during fn.
-func (v *FrontierView) ViewValue(logicalKey []byte, fn func([]byte) error) (bool, error) {
-	if v == nil || v.snap == nil || v.closedFlag.Load() {
-		return false, ErrClosed
-	}
-	raw, closer, err := v.Get(logicalKey)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
-		if errors.Is(err, ErrNotFound) {
-			return false, nil
-		}
-		return false, err
-	}
-	fnErr := fn(raw)
-	closeErr := closer.Close()
-	if fnErr != nil {
-		return true, fnErr
-	}
-	if closeErr != nil {
-		return true, closeErr
-	}
-	return true, nil
-}
-
-// NewIter opens a lexicographical iterator over logical keys in [lower, upper),
-// stripping PrefixFrontier and decoding PreserveEmptyValues tags transparently.
-func (v *FrontierView) NewIter(lower, upper []byte) (KVIterator, error) {
-	if v == nil || v.snap == nil || v.closedFlag.Load() {
-		return nil, ErrClosed
-	}
-	physLower := make([]byte, 1+len(lower))
-	physLower[0] = PrefixFrontier
-	copy(physLower[1:], lower)
-	var physUpper []byte
-	if upper != nil {
-		physUpper = make([]byte, 1+len(upper))
-		physUpper[0] = PrefixFrontier
-		copy(physUpper[1:], upper)
-	} else {
-		physUpper = []byte{PrefixFrontier + 1}
-	}
-	inner, err := v.snap.NewIter(physLower, physUpper)
-	if err != nil {
-		return nil, err
-	}
-	return &frontierIterator{
-		inner:               inner,
-		preserveEmptyValues: v.preserveEmptyValues,
-		fullDelete:          v.fullDelete,
-	}, nil
-}
-
-// NewPrefixIter opens a lexicographical iterator over all logical keys starting
-// with prefix.
-func (v *FrontierView) NewPrefixIter(prefix []byte) (KVIterator, error) {
-	return v.NewIter(prefix, PrefixUpperBound(prefix))
-}
-
-type frontierIterator struct {
-	inner               KVIterator
-	seekBuf             [128]byte
-	preserveEmptyValues bool
-	fullDelete          bool
-}
-
-func (it *frontierIterator) entryHidden() bool {
-	if !it.inner.Valid() {
-		return false
-	}
-	val := it.inner.Value()
-	if it.preserveEmptyValues {
-		return len(val) == 0 || val[0] != frontierLiveTag
-	}
-	if !it.fullDelete && len(val) == 0 {
-		return true
-	}
-	return false
-}
-
-func (it *frontierIterator) skipForward() bool {
-	for it.inner.Valid() && it.entryHidden() {
-		it.inner.Next()
-	}
-	return it.inner.Valid()
-}
-
-func (it *frontierIterator) skipBackward() bool {
-	for it.inner.Valid() && it.entryHidden() {
-		it.inner.Prev()
-	}
-	return it.inner.Valid()
-}
-
-func (it *frontierIterator) First() bool {
-	if !it.inner.First() {
-		return false
-	}
-	return it.skipForward()
-}
-
-func (it *frontierIterator) Last() bool {
-	if !it.inner.Last() {
-		return false
-	}
-	return it.skipBackward()
-}
-
-func (it *frontierIterator) Next() bool {
-	if !it.inner.Next() {
-		return false
-	}
-	return it.skipForward()
-}
-
-func (it *frontierIterator) Prev() bool {
-	if !it.inner.Prev() {
-		return false
-	}
-	return it.skipBackward()
-}
-
-func (it *frontierIterator) SeekGE(key []byte) bool {
-	k := append(it.seekBuf[:0], PrefixFrontier)
-	k = append(k, key...)
-	if !it.inner.SeekGE(k) {
-		return false
-	}
-	return it.skipForward()
-}
-
-func (it *frontierIterator) SeekLT(key []byte) bool {
-	k := append(it.seekBuf[:0], PrefixFrontier)
-	k = append(k, key...)
-	if !it.inner.SeekLT(k) {
-		return false
-	}
-	return it.skipBackward()
-}
-
-func (it *frontierIterator) Valid() bool {
-	return it.inner.Valid() && !it.entryHidden()
-}
-
-func (it *frontierIterator) Key() []byte {
-	if !it.Valid() {
-		return nil
-	}
-	k := it.inner.Key()
-	if len(k) < 1 {
-		return nil
-	}
-	return k[1:]
-}
-
-func (it *frontierIterator) Value() []byte {
-	if !it.Valid() {
-		return nil
-	}
-	v := it.inner.Value()
-	if it.preserveEmptyValues {
-		return v[1:]
-	}
-	return v
-}
-
-func (it *frontierIterator) Error() error {
-	return it.inner.Error()
-}
-
-func (it *frontierIterator) Close() error {
-	return it.inner.Close()
 }
 
 // VersionedStore manages a height-indexed frontier ([0x55]), forward patches
@@ -543,8 +125,9 @@ func (it *frontierIterator) Close() error {
 // FrontierView snapshots over a KVEngine.
 //
 // Concurrency model (OWNERSHIP.tsv):
-//   - Mutations (Add, Pop, PopTo, BatchCommitter.Commit, Prune*, Close)
-//     serialize on commitMu (lock rank L5).
+//   - Mutations (Add, Pop, PopTo, BatchCommitter.Commit, Prune*, ResetAll,
+//     Close) and FinalityWatermark advancement (SetFinalizedHeight) serialize
+//     on commitMu (lock rank L5).
 //   - Readers call AcquireView() completely lock-free using atomic.Pointer and
 //     per-P cache-line-padded acquire slots + striped refcounts (zero mutexes,
 //     zero shared cache-line bouncing).
@@ -574,7 +157,7 @@ type VersionedStore struct {
 	curPhase        atomic.Uint64 // 0 or 1; flipped only under commitMu (or Close)
 	closedFlag      atomic.Bool
 	mutationSeq     atomic.Uint64 // even when quiescent, odd while updating HotCache + FrontierView
-	finalizedHeight atomic.Uint64
+	finalizedHeight atomic.Uint64 // stored only under commitMu; lock-free loads
 	_               [24]byte
 
 	// Intrusive lock-free Treiber stack of retired views whose refcount reached 0
@@ -592,7 +175,26 @@ type VersionedStore struct {
 
 	// Per-P cache-line-padded two-phase reader acquire-section counters.
 	slots [viewStripeCount]viewAcquireSlot
+
+	// finalityTestHook is a test-only seam and is always nil in production.
+	// In-package tests set it before sharing the store; SetFinalizedHeight
+	// calls it at each finalityStage so tests can order a finality advance
+	// against a concurrent commit without sleeping. Kept last so it does not
+	// shift the padded hot fields above.
+	finalityTestHook func(stage finalityStage, height uint64)
 }
+
+// finalityStage identifies where SetFinalizedHeight calls finalityTestHook.
+type finalityStage uint8
+
+const (
+	// finalityStageLocking: past the lock-free no-op fast path, immediately
+	// before commitMu.Lock.
+	finalityStageLocking finalityStage = iota + 1
+	// finalityStageDecided: holding commitMu, after the advance was applied
+	// or ignored.
+	finalityStageDecided
+)
 
 // NewVersionedStore opens or initializes a VersionedStore over engine.
 // If frontier metadata already exists in engine, the committed height and hash
@@ -722,20 +324,62 @@ func (s *VersionedStore) Height() uint64 {
 
 // SetFinalizedHeight advances the monotonic FinalityWatermark (spec/02 §5.3
 // Seam 4). Pop and PopTo refuse to roll back below this height with
-// ErrBelowFinalizedHeight.
+// ErrBelowFinalizedHeight, and ResetAll refuses while it is non-zero.
+//
+// The watermark moves to height iff FinalizedHeight() < height <= Height(),
+// evaluated atomically under commitMu; every other call is a no-op that keeps
+// the current watermark (spec model Law 19, vs_set_finalized). Together with
+// Pop/PopTo/ResetAll never moving the frontier below the watermark, this keeps
+// FinalizedHeight() <= Height() for as long as the store is open, so a
+// finalized height always names a committed momentum (HashAtHeight succeeds
+// for it).
+//
+// Advancement serializes on commitMu (LUP-210, #83). Pop, PopTo and ResetAll
+// check the watermark and commit their batch inside one commitMu critical
+// section, so an advance can never land between that check and that commit.
+// It is ordered either before the rollback, which is then refused if it would
+// cross the new watermark, or after the rollback has committed, in which case
+// it is checked against the rolled-back height. A finality notification
+// computed from a frontier that a rollback has since removed is therefore
+// ignored: if PopTo(95) wins commitMu at height 100 with the watermark at 90,
+// a waiting SetFinalizedHeight(98) leaves the watermark at 90 instead of
+// finalizing a height that no longer exists.
+//
+// Lock order (OWNERSHIP.tsv): this takes only commitMu (rank L5), so callers
+// may hold locks ordered before it, such as chainInsertMu (L1) or
+// MomentumPool.opMu. commitMu is not reentrant and is not the leaf: mutations
+// take HotStateCache shard locks (rank L6, the leaf) while holding it, and Add
+// also calls the configurable VersionedOptions.KnownNewKey while holding it.
+// Code that runs under commitMu, KnownNewKey predicates included, must not
+// call SetFinalizedHeight or any mutating method on the same store.
 func (s *VersionedStore) SetFinalizedHeight(height uint64) {
-	for {
-		cur := s.finalizedHeight.Load()
-		if height <= cur {
-			return
-		}
-		if s.finalizedHeight.CompareAndSwap(cur, height) {
-			return
-		}
+	// Lock-free no-op fast path: the watermark only ever grows, so a height at
+	// or below an observed value can never become an advance. Duplicate and
+	// stale finality notifications therefore never wait behind a commit.
+	if height <= s.finalizedHeight.Load() {
+		return
 	}
+	hook := s.finalityTestHook
+	if hook != nil {
+		hook(finalityStageLocking, height)
+	}
+	s.commitMu.Lock()
+	// All writers of finalizedHeight and s.height hold commitMu, so this check
+	// and store are atomic with respect to every rollback and commit.
+	if height > s.finalizedHeight.Load() && height <= s.height {
+		s.finalizedHeight.Store(height)
+	}
+	if hook != nil {
+		hook(finalityStageDecided, height)
+	}
+	s.commitMu.Unlock()
 }
 
-// FinalizedHeight returns the current FinalityWatermark height.
+// FinalizedHeight returns the current FinalityWatermark height via a lock-free
+// atomic load. The value is monotonic, but outside commitMu it is only a
+// snapshot: Pop, PopTo and ResetAll re-check it under commitMu before mutating.
+// It is not loaded atomically with Height(), so a lock-free caller comparing
+// the two must allow for a concurrent commit between the loads.
 func (s *VersionedStore) FinalizedHeight() uint64 {
 	return s.finalizedHeight.Load()
 }
@@ -1294,6 +938,9 @@ func (s *VersionedStore) readHeightHashMetaLocked(height uint64) (types.Hash, er
 	return types.BytesToHash(hCopy)
 }
 
+// popToLocked must be called with commitMu held. SetFinalizedHeight also takes
+// commitMu, so the watermark checked here cannot advance before the rollback
+// batch below commits (LUP-210).
 func (s *VersionedStore) popToLocked(targetHeight uint64) error {
 	if targetHeight < s.finalizedHeight.Load() {
 		return ErrBelowFinalizedHeight
@@ -1385,6 +1032,218 @@ func (s *VersionedStore) GetForwardPatch(height uint64) (*Patch, error) {
 // GetRollbackPatch retrieves and decodes [PrefixRollback] || be_u64(height).
 func (s *VersionedStore) GetRollbackPatch(height uint64) (*Patch, error) {
 	return s.getPatchByPrefix(PrefixRollback, height)
+}
+
+// RollbackPatchCheck validates a single height's inverse rollback patch raw
+// bytes (already verified as canonical Patch.Dump() wire format) against its
+// recorded hash curHash and immediate predecessor hash prevHash (ZeroHash when
+// height == 1). rawPatch aliases the iterator buffer and must not be retained.
+type RollbackPatchCheck func(height uint64, curHash, prevHash types.Hash, rawPatch []byte) error
+
+// VerifyRollbackRange checks without mutating any state that the store holds
+// every inverse rollback patch [PrefixRollback] for (targetHeight, Height()]
+// with valid canonical patch encoding and every height-hash metadata record for
+// [max(1, targetHeight), Height()-1] with valid 32-byte hashes.
+//
+// Callers (such as offline CLI rollback and dry-run verification) can invoke
+// this before mutating the store to detect missing/pruned rollback history or
+// corrupt patches atomically upfront.
+func (s *VersionedStore) VerifyRollbackRange(ctx context.Context, targetHeight uint64) error {
+	return s.VerifyRollbackRangeWithCheck(ctx, targetHeight, nil)
+}
+
+// VerifyRollbackRangeWithCheck runs VerifyRollbackRange and, when check is
+// non-nil, invokes check in ascending height order for every height in
+// (targetHeight, Height()] with its validated raw rollback patch and adjacent
+// hashes (curHash, prevHash).
+func (s *VersionedStore) VerifyRollbackRangeWithCheck(ctx context.Context, targetHeight uint64, check RollbackPatchCheck) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	view := s.AcquireView()
+	if view == nil {
+		return ErrClosed
+	}
+	defer view.Release()
+
+	if targetHeight > view.Height {
+		return ErrHeightMismatch
+	}
+	if targetHeight < s.finalizedHeight.Load() {
+		return ErrBelowFinalizedHeight
+	}
+	if targetHeight == view.Height {
+		return nil
+	}
+
+	// Open rollback-patch iterator for [targetHeight+1, view.Height].
+	rbLower := makeHeightKey(PrefixRollback, targetHeight+1)
+	var rbUpper []byte
+	if view.Height == math.MaxUint64 {
+		rbUpper = []byte{PrefixRollback + 1}
+	} else {
+		u := makeHeightKey(PrefixRollback, view.Height+1)
+		rbUpper = u[:]
+	}
+
+	rbIt, err := view.snap.NewIter(rbLower[:], rbUpper)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if rbIt != nil {
+			_ = rbIt.Close()
+		}
+	}()
+
+	// Open height-hash metadata iterator for [max(1, targetHeight), view.Height-1]
+	// when needed (every height in this range is required to restore metaFrontierKey
+	// across chunked PopTo and to supply adjacent hashes to check).
+	startHashH := targetHeight
+	if startHashH == 0 {
+		startHashH = 1
+	}
+	var hIt KVIterator
+	var hStarted bool
+	if startHashH < view.Height {
+		hLower := makeHeightHashMetaKey(startHashH)
+		hUpper := makeHeightHashMetaKey(view.Height)
+		hIt, err = view.snap.NewIter(hLower[:], hUpper[:])
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if hIt != nil {
+				_ = hIt.Close()
+			}
+		}()
+	}
+
+	nextHashMeta := func(wantH uint64) (types.Hash, error) {
+		var ok bool
+		if !hStarted {
+			hStarted = true
+			ok = hIt.First()
+		} else {
+			ok = hIt.Next()
+		}
+		for ok {
+			k := hIt.Key()
+			if len(k) == 11 && k[0] == PrefixMetadata && k[1] == 0x00 && k[2] == 'h' {
+				got := binary.BigEndian.Uint64(k[3:11])
+				if got != wantH {
+					return types.ZeroHash, fmt.Errorf("%w: missing height hash metadata at height %d", ErrNotFound, wantH)
+				}
+				val := hIt.Value()
+				if len(val) != types.HashSize {
+					return types.ZeroHash, fmt.Errorf("%w: invalid height hash metadata at height %d (len=%d)", types.ErrInvalidHashLength, wantH, len(val))
+				}
+				var out types.Hash
+				copy(out[:], val)
+				return out, nil
+			}
+			ok = hIt.Next()
+		}
+		if err := hIt.Error(); err != nil {
+			return types.ZeroHash, err
+		}
+		return types.ZeroHash, fmt.Errorf("%w: missing height hash metadata at height %d", ErrNotFound, wantH)
+	}
+
+	var prevHash types.Hash
+	if targetHeight > 0 {
+		prevHash, err = nextHashMeta(targetHeight)
+		if err != nil {
+			return err
+		}
+	}
+
+	expected := targetHeight + 1
+	wantCount := view.Height - targetHeight
+	rbStarted := false
+	for verified := uint64(0); verified < wantCount; verified++ {
+		if verified&0x3ff == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+
+		var ok bool
+		if !rbStarted {
+			rbStarted = true
+			ok = rbIt.First()
+		} else {
+			ok = rbIt.Next()
+		}
+		var rawPatch []byte
+		found := false
+		for ok {
+			k := rbIt.Key()
+			if len(k) == 9 && k[0] == PrefixRollback {
+				got := binary.BigEndian.Uint64(k[1:9])
+				if got != expected {
+					return fmt.Errorf("%w: missing rollback patch at height %d", ErrNotFound, expected)
+				}
+				rawPatch = rbIt.Value()
+				found = true
+				break
+			}
+			ok = rbIt.Next()
+		}
+		if !found {
+			if err := rbIt.Error(); err != nil {
+				return err
+			}
+			return fmt.Errorf("%w: missing rollback patch at height %d", ErrNotFound, expected)
+		}
+
+		if err := ValidatePatchBytes(rawPatch); err != nil {
+			return fmt.Errorf("%w: corrupt rollback patch at height %d", err, expected)
+		}
+
+		var curHash types.Hash
+		if expected == view.Height {
+			curHash = view.Hash
+		} else {
+			curHash, err = nextHashMeta(expected)
+			if err != nil {
+				return err
+			}
+		}
+
+		if check != nil {
+			if err := check(expected, curHash, prevHash, rawPatch); err != nil {
+				return err
+			}
+		}
+
+		prevHash = curHash
+		expected++
+	}
+
+	if err := rbIt.Error(); err != nil {
+		return err
+	}
+	rbCloseErr := rbIt.Close()
+	rbIt = nil
+	if rbCloseErr != nil {
+		return rbCloseErr
+	}
+	if hIt != nil {
+		if err := hIt.Error(); err != nil {
+			return err
+		}
+		hCloseErr := hIt.Close()
+		hIt = nil
+		if hCloseErr != nil {
+			return hCloseErr
+		}
+	}
+	return nil
 }
 
 // HashAtHeight returns the committed hash recorded for height if still retained
@@ -1608,45 +1467,6 @@ func (s *VersionedStore) ResetAll() error {
 	return nil
 }
 
-// GetForwardPatch retrieves and decodes [PrefixPatch] || be_u64(height) directly
-// from this pinned MVCC FrontierView snapshot (lock-free, immune to concurrent reorgs).
-func (v *FrontierView) GetForwardPatch(height uint64) (*Patch, error) {
-	return v.getPatchByPrefix(PrefixPatch, height)
-}
-
-// GetRollbackPatch retrieves and decodes [PrefixRollback] || be_u64(height)
-// directly from this pinned MVCC FrontierView snapshot (lock-free, immune to
-// concurrent reorgs).
-func (v *FrontierView) GetRollbackPatch(height uint64) (*Patch, error) {
-	return v.getPatchByPrefix(PrefixRollback, height)
-}
-
-func (v *FrontierView) getPatchByPrefix(prefix byte, height uint64) (*Patch, error) {
-	if v == nil || v.snap == nil || v.closedFlag.Load() {
-		return nil, ErrClosed
-	}
-	buf := borrowKeyBuf()
-	buf[0] = prefix
-	binary.BigEndian.PutUint64(buf[1:9], height)
-	raw, closer, err := v.snap.Get(buf[:9])
-	releaseKeyBuf(buf)
-	if err != nil {
-		if closer != nil {
-			_ = closer.Close()
-		}
-		return nil, err
-	}
-	decoded, decErr := DecodePatch(raw)
-	closeErr := closer.Close()
-	if decErr != nil {
-		return nil, decErr
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	return decoded, nil
-}
-
 func (s *VersionedStore) getPatchByPrefix(prefix byte, height uint64) (*Patch, error) {
 	view := s.AcquireView()
 	if view == nil {
@@ -1774,317 +1594,4 @@ func (s *VersionedStore) Close() error {
 	}
 	s.drainReadyClose()
 	return nil
-}
-
-// -----------------------------------------------------------------------------
-// Coalesced Multi-Height BatchCommitter (Stage-4 Sync Pipeline Group Commit)
-// -----------------------------------------------------------------------------
-
-type stagedHeight struct {
-	height      uint64
-	hash        types.Hash
-	forwardDump []byte // serialized only when StoreForwardPatches == true
-	rollback    *Patch
-}
-
-// BatchCommitter stages sequential heights (h+1 .. h+k) in memory and commits
-// them in a single coalesced KVBatch, producing bit-identical frontier state,
-// forward patches, rollback patches, metadata, and HotStateCache updates as
-// committing each height individually via VersionedStore.Add.
-type BatchCommitter struct {
-	store         *VersionedStore
-	baseView      *FrontierView
-	startHeight   uint64
-	startHash     types.Hash
-	startSeq      uint64
-	curHeight     uint64
-	curHash       types.Hash
-	staged        map[string]OverlayEntry
-	heights       []stagedHeight
-	lookupScratch []byte
-	done          bool
-}
-
-// NewBatchCommitter begins a coalesced group commit anchored at the store's
-// current frontier height and commit epoch. Callers must invoke Commit() or
-// Abort() to release the anchored FrontierView snapshot.
-func (s *VersionedStore) NewBatchCommitter() (*BatchCommitter, error) {
-	view := s.AcquireView()
-	if view == nil {
-		return nil, ErrClosed
-	}
-	return &BatchCommitter{
-		store:         s,
-		baseView:      view,
-		startHeight:   view.Height,
-		startHash:     view.Hash,
-		startSeq:      view.epoch,
-		curHeight:     view.Height,
-		curHash:       view.Hash,
-		staged:        make(map[string]OverlayEntry, 64),
-		lookupScratch: make([]byte, 0, 128),
-	}, nil
-}
-
-// Len returns the number of heights currently staged in the batch.
-func (bc *BatchCommitter) Len() int {
-	return len(bc.heights)
-}
-
-// CurrentHeight returns the latest staged height (or startHeight if empty).
-func (bc *BatchCommitter) CurrentHeight() uint64 {
-	return bc.curHeight
-}
-
-// BaseView returns the immutable MVCC FrontierView snapshot anchored when this
-// BatchCommitter was created (nil after Commit/Abort). Callers MUST NOT call
-// Release on the returned view (owned by BatchCommitter).
-func (bc *BatchCommitter) BaseView() *FrontierView {
-	if bc.done {
-		return nil
-	}
-	return bc.baseView
-}
-
-func (bc *BatchCommitter) getFromBaseInto(logicalKey []byte) ([]byte, bool, error) {
-	if bc.store.opts.HotCache != nil {
-		if seq1 := bc.store.mutationSeq.Load(); seq1 == bc.startSeq && seq1&1 == 0 {
-			if val, ok := bc.store.opts.HotCache.GetInto(logicalKey, bc.lookupScratch); ok {
-				if bc.store.mutationSeq.Load() == bc.startSeq {
-					bc.lookupScratch = val
-					return val, true, nil
-				}
-			}
-		}
-	}
-	val, ok, err := bc.baseView.GetInto(logicalKey, bc.lookupScratch)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	bc.lookupScratch = val
-	return val, true, nil
-}
-
-// Get reads logicalKey from the cumulative staged state, falling back to the
-// store's HotStateCache (only when mutationSeq matches startSeq before and
-// after the lookup, preventing mid-commit or Pop+Add ABA dirty reads) and then
-// to the immutable anchored base FrontierView snapshot.
-func (bc *BatchCommitter) Get(logicalKey []byte) ([]byte, bool, error) {
-	if bc.done {
-		return nil, false, ErrClosed
-	}
-	if entry, ok := bc.staged[string(logicalKey)]; ok {
-		if entry.Deleted {
-			return nil, false, nil
-		}
-		return cloneBytes(entry.Value), true, nil
-	}
-	val, ok, err := bc.getFromBaseInto(logicalKey)
-	if err != nil || !ok {
-		return nil, ok, err
-	}
-	return cloneBytes(val), true, nil
-}
-
-// Stage appends height == CurrentHeight()+1 with its forward patch, computing
-// its exact per-height inverse rollback patch against cumulative staged state.
-// Safe if the caller mutates patch after Stage returns.
-func (bc *BatchCommitter) Stage(height uint64, hash types.Hash, patch *Patch) error {
-	return bc.stageInternal(height, hash, patch, false)
-}
-
-// StageOwned appends height == CurrentHeight()+1 when the caller transfers
-// read-only ownership of patch (will not mutate patch before Commit/Abort),
-// avoiding redundant value cloning into the cumulative staged map.
-func (bc *BatchCommitter) StageOwned(height uint64, hash types.Hash, patch *Patch) error {
-	return bc.stageInternal(height, hash, patch, true)
-}
-
-func (bc *BatchCommitter) stageInternal(height uint64, hash types.Hash, patch *Patch, owned bool) error {
-	if bc.done {
-		return ErrClosed
-	}
-	if height != bc.curHeight+1 {
-		return ErrHeightMismatch
-	}
-	if patch == nil {
-		patch = NewPatch()
-	}
-
-	entries := patch.rawEntries()
-	rollback := NewPatchWithCap(len(entries))
-	knownNew := bc.store.opts.KnownNewKey
-	for _, e := range entries {
-		if bc.store.isEffectiveDelete(e) {
-			if entry, inStaged := bc.staged[string(e.Key)]; inStaged {
-				if !entry.Deleted {
-					rollback.Put(e.Key, entry.Value)
-				}
-				continue
-			}
-			oldVal, existed, err := bc.getFromBaseInto(e.Key)
-			if err != nil {
-				return err
-			}
-			if existed {
-				rollback.Put(e.Key, oldVal)
-			}
-			continue
-		}
-		if entry, inStaged := bc.staged[string(e.Key)]; inStaged {
-			if entry.Deleted {
-				rollback.Delete(e.Key)
-			} else {
-				rollback.Put(e.Key, entry.Value)
-			}
-			continue
-		}
-		if knownNew != nil && knownNew(e.Key) {
-			rollback.Delete(e.Key)
-			continue
-		}
-		oldVal, existed, err := bc.getFromBaseInto(e.Key)
-		if err != nil {
-			return err
-		}
-		if existed {
-			rollback.Put(e.Key, oldVal)
-		} else {
-			rollback.Delete(e.Key)
-		}
-	}
-
-	// Update cumulative staged frontier map after computing rollback.
-	for _, e := range entries {
-		kStr := string(e.Key)
-		if bc.store.isEffectiveDelete(e) {
-			bc.staged[kStr] = OverlayEntry{Value: nil, Deleted: true}
-		} else if owned {
-			bc.staged[kStr] = OverlayEntry{Value: e.Value, Deleted: false}
-		} else {
-			bc.staged[kStr] = OverlayEntry{Value: cloneBytes(e.Value), Deleted: false}
-		}
-	}
-
-	var fwdDump []byte
-	if bc.store.opts.StoreForwardPatches {
-		fwdDump = patch.Dump()
-	}
-	bc.heights = append(bc.heights, stagedHeight{
-		height:      height,
-		hash:        hash,
-		forwardDump: fwdDump,
-		rollback:    rollback,
-	})
-	bc.curHeight = height
-	bc.curHash = hash
-	return nil
-}
-
-// Commit writes all staged frontier mutations, per-height forward/rollback
-// patches, and metadata in one coalesced KVBatch, updates HotStateCache, and
-// publishes the final FrontierView atomically. Always releases the base view.
-func (bc *BatchCommitter) Commit() error {
-	if bc.done {
-		return ErrClosed
-	}
-	defer bc.Abort()
-
-	if len(bc.heights) == 0 {
-		return nil
-	}
-
-	s := bc.store
-	s.beginWriter()
-	defer s.endWriter()
-
-	s.commitMu.Lock()
-	defer s.commitMu.Unlock()
-
-	if s.closed {
-		return ErrClosed
-	}
-	if s.height != bc.startHeight || s.hash != bc.startHash || s.mutationSeq.Load() != bc.startSeq {
-		return ErrHeightMismatch
-	}
-
-	// Sort coalesced frontier keys canonically for deterministic batch writes.
-	coalesced := make([]PatchEntry, 0, len(bc.staged))
-	for k, e := range bc.staged {
-		pe := PatchEntry{
-			Key:     []byte(k),
-			Deleted: e.Deleted,
-		}
-		if !e.Deleted {
-			pe.Value = e.Value
-		}
-		coalesced = append(coalesced, pe)
-	}
-	slices.SortFunc(coalesced, func(a, b PatchEntry) int {
-		return bytes.Compare(a.Key, b.Key)
-	})
-	coalescedPatch := newPreorderedPatch(coalesced)
-
-	batch := s.engine.NewBatch()
-	defer batch.Close()
-
-	if err := s.applyFrontierPatch(batch, coalescedPatch); err != nil {
-		return err
-	}
-
-	for i := range bc.heights {
-		sh := &bc.heights[i]
-		if s.opts.StoreForwardPatches {
-			if err := batch.Set(s.heightKeyLocked(PrefixPatch, sh.height), sh.forwardDump); err != nil {
-				return err
-			}
-		}
-		if err := batch.Set(s.heightKeyLocked(PrefixRollback, sh.height), sh.rollback.Dump()); err != nil {
-			return err
-		}
-		if err := batch.Set(s.hashMetaKeyLocked(sh.height), sh.hash[:]); err != nil {
-			return err
-		}
-		if err := s.pruneRollbackMetadata(batch, sh.height); err != nil {
-			return err
-		}
-	}
-
-	if err := batch.Set(metaFrontierKey, s.hashHeightBytesLocked(bc.curHash, bc.curHeight)); err != nil {
-		return err
-	}
-
-	if err := batch.Commit(s.opts.SyncWrites); err != nil {
-		return err
-	}
-
-	// Release bc.baseView before publishing the new frontier so publishViewLocked
-	// retires and closes the superseded snapshot synchronously (ensuring
-	// Snapshots.Count == 1 immediately when Commit returns on an idle store).
-	if bc.baseView != nil {
-		bc.baseView.Release()
-		bc.baseView = nil
-	}
-
-	nextEpoch := s.beginHotMutation()
-	s.applyHotCachePatch(coalescedPatch)
-	s.publishViewLocked(bc.curHeight, bc.curHash, nextEpoch)
-	s.endHotMutation(nextEpoch)
-	return nil
-}
-
-// Abort discards any uncommitted staged heights and releases the anchored view.
-// Safe to call multiple times (including after Commit).
-func (bc *BatchCommitter) Abort() {
-	if bc.done {
-		return
-	}
-	bc.done = true
-	if bc.baseView != nil {
-		bc.baseView.releaseDirect()
-		bc.baseView = nil
-	}
-	clear(bc.staged)
-	bc.staged = nil
-	bc.heights = nil
 }

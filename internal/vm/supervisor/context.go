@@ -11,16 +11,16 @@ import (
 	"io"
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 const sporkInfoStoragePrefix byte = 0x01
@@ -79,7 +79,7 @@ func NewAccountVmContext(cfg AccountVmContextConfig) *AccountVmContext {
 		}
 		var baseReader storage.KVReader
 		if baseAS != nil {
-			baseReader = &accountStoreKVReader{as: baseAS}
+			baseReader = baseAS.KVReader()
 		}
 		ov = storage.AcquireOverlay(baseReader, nil, nil)
 		ownedOverlay = true
@@ -149,12 +149,14 @@ func (c *AccountVmContext) FrontierMomentum() *nom.Momentum {
 	if c.frontierMomentum == nil && !c.frontierResolved && c.momentumStore != nil {
 		c.frontierResolved = true
 		if c.sporkHeight > 0 {
-			if m, err := c.momentumStore.ByHeight(c.sporkHeight); err == nil && m != nil {
+			if fm, err := c.momentumStore.FrontierHeader(); err == nil && fm != nil && fm.Height == c.sporkHeight {
+				c.frontierMomentum = fm
+			} else if m, err := c.momentumStore.HeaderByHeight(c.sporkHeight); err == nil && m != nil {
 				c.frontierMomentum = m
 			}
 		}
 		if c.frontierMomentum == nil {
-			if m, err := c.momentumStore.Frontier(); err == nil {
+			if m, err := c.momentumStore.FrontierHeader(); err == nil {
 				c.frontierMomentum = m
 			}
 		}
@@ -258,50 +260,121 @@ func (c *AccountVmContext) SporkMask() uint8 {
 	return mask
 }
 
-// GetStorage reads embedded contract storage key [0x04] || key.
-// Returns (nil, nil) when the key is absent.
+// internalErrKVIterator wraps a storage.KVIterator so any underlying iteration
+// or close error is classified as vmerr.InternalError instead of a normal
+// contract rollback error.
+type internalErrKVIterator struct {
+	storage.KVIterator
+}
+
+func (it internalErrKVIterator) Error() error {
+	if err := it.KVIterator.Error(); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
+}
+
+func (it internalErrKVIterator) Close() error {
+	if err := it.KVIterator.Close(); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
+}
+
+// GetStorage reads embedded contract storage key [0x04] || key, wrapping
+// underlying storage errors as vmerr.InternalError. Returns (nil, nil) when
+// the key is absent.
 func (c *AccountVmContext) GetStorage(key []byte) ([]byte, error) {
+	if c == nil || c.accountStore == nil {
+		return nil, vmerr.InternalError(chain.ErrNilStore)
+	}
 	raw, ok, err := c.accountStore.GetStorage(key)
-	if err != nil || !ok {
-		return nil, err
+	if err != nil {
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, vmerr.InternalError(err)
+	}
+	if !ok {
+		return nil, nil
 	}
 	return raw, nil
 }
 
-// SetStorage writes embedded contract storage key [0x04] || key -> val.
+// SetStorage writes embedded contract storage key [0x04] || key -> val,
+// wrapping underlying storage errors as vmerr.InternalError.
 func (c *AccountVmContext) SetStorage(key, val []byte) error {
-	return c.accountStore.SetStorage(key, val)
+	if c == nil || c.accountStore == nil {
+		return vmerr.InternalError(chain.ErrNilStore)
+	}
+	if err := c.accountStore.SetStorage(key, val); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
-// DeleteStorage deletes embedded contract storage key [0x04] || key.
+// DeleteStorage deletes embedded contract storage key [0x04] || key,
+// wrapping underlying storage errors as vmerr.InternalError.
 func (c *AccountVmContext) DeleteStorage(key []byte) error {
-	return c.accountStore.DeleteStorage(key)
+	if c == nil || c.accountStore == nil {
+		return vmerr.InternalError(chain.ErrNilStore)
+	}
+	if err := c.accountStore.DeleteStorage(key); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // NewStorageIter iterates over all contract storage keys beginning with prefix,
-// seamlessly merging staged overlay writes and tombstones over base storage.
+// seamlessly merging staged overlay writes and tombstones over base storage,
+// and wrapping open, iteration, and close errors as vmerr.InternalError.
 func (c *AccountVmContext) NewStorageIter(prefix []byte) (storage.KVIterator, error) {
-	return c.accountStore.NewStorageIter(prefix)
+	if c == nil || c.accountStore == nil {
+		return nil, vmerr.InternalError(chain.ErrNilStore)
+	}
+	it, err := c.accountStore.NewStorageIter(prefix)
+	if err != nil {
+		return nil, vmerr.InternalError(err)
+	}
+	if it == nil {
+		return nil, nil
+	}
+	return internalErrKVIterator{KVIterator: it}, nil
 }
 
-// Balance returns the account's current token balance for zts.
+// Balance returns the account's current token balance for zts, wrapping
+// storage/decode failures as vmerr.InternalError to match go-zenon's fatal
+// balance-read behavior.
 func (c *AccountVmContext) Balance(zts types.ZenonTokenStandard) (common.Uint256, error) {
-	return c.accountStore.GetBalance(zts)
+	bal, err := c.accountStore.GetBalance(zts)
+	if err != nil {
+		return common.ZeroUint256(), vmerr.InternalError(err)
+	}
+	return bal, nil
 }
 
-// AddBalance credits delta to the account's zts balance (writing exact 32B BE).
+// AddBalance credits delta to the account's zts balance (writing exact 32B BE),
+// wrapping storage/decode failures as vmerr.InternalError while preserving
+// chain.ErrBalanceOverflow as a non-internal arithmetic error.
 func (c *AccountVmContext) AddBalance(zts types.ZenonTokenStandard, delta common.Uint256) error {
-	return c.accountStore.AddBalance(zts, delta)
+	if err := c.accountStore.AddBalance(zts, delta); err != nil {
+		if errors.Is(err, chain.ErrBalanceOverflow) {
+			return err
+		}
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // SubBalance debits delta from the account's zts balance (writing exact 32B BE,
-// mapping chain.ErrInsufficientBalance to vmerr.ErrInsufficientBalance).
+// mapping chain.ErrInsufficientBalance to vmerr.ErrInsufficientBalance and
+// wrapping storage/decode failures as vmerr.InternalError).
 func (c *AccountVmContext) SubBalance(zts types.ZenonTokenStandard, delta common.Uint256) error {
 	if err := c.accountStore.SubBalance(zts, delta); err != nil {
 		if errors.Is(err, chain.ErrInsufficientBalance) {
 			return vmerr.ErrInsufficientBalance
 		}
-		return err
+		return vmerr.InternalError(err)
 	}
 	return nil
 }

@@ -6,12 +6,12 @@ import (
 	"math/big"
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 var (
@@ -76,7 +76,7 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 
 	lastEpoch, err := abi_common.GetLastEpochUpdate(ctx)
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 
 	useEpochTerms := ctx.IsSporkActive(types.Hash(cfg.EpochRewardTermsSporkID))
@@ -98,21 +98,39 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 func settlePillarEpoch(ctx abi_common.VmContext, epoch uint64, params *common.ProtocolParams, useEpochTerms bool) error {
 	provider := ctx.EpochStatsProvider()
 	if provider == nil {
-		return errMissingEpochStatsProv
+		return vmerr.InternalError(errMissingEpochStatsProv)
 	}
 	ms := ctx.GetMomentumStore()
 
+	// Both EpochStats and GetPillarDelegationsByEpoch read local consensus/storage
+	// state (momentum store, points DB, historical snapshots). Any returned error
+	// is a local storage/provider fault and must abort as vmerr.InternalError rather
+	// than emitting a status-2 rollback block that healthy nodes would reject (#187).
 	stats, err := provider.EpochStats(ms, epoch)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
 	}
-	if stats == nil || len(stats.Pillars) == 0 {
-		return nil
+	if stats == nil {
+		if abi_common.IsConsensusHardeningEnforced(ctx) {
+			return errors.New("pillar: nil epoch stats")
+		}
+		return vmerr.InternalError(errors.New("pillar: nil epoch stats"))
 	}
 
 	delegations, err := provider.GetPillarDelegationsByEpoch(ms, epoch)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
+	}
+	for name, detail := range delegations {
+		if detail == nil {
+			continue
+		}
+		if _, ok := stats.Pillars[name]; !ok {
+			return errors.New("pillar " + name + " in delegations missing from epoch stats")
+		}
+	}
+	if len(stats.Pillars) == 0 {
+		return nil
 	}
 
 	delPerMom, prodPerMom := abi_common.ResolveParams(params).PillarRewardPerMomentum(epoch)
@@ -138,14 +156,14 @@ func settlePillarEpoch(ctx abi_common.VmContext, epoch uint64, params *common.Pr
 		info, err := GetPillarInfo(ctx, name)
 		if err != nil {
 			if errors.Is(err, vmerr.ErrDataNonExistent) {
-				continue
+				return errors.New("pillar " + name + " missing from storage")
 			}
-			return err
+			return vmerr.InternalError(err)
 		}
 
 		giveBlock, giveDelegate, err := resolveEpochTerms(ctx, info, epoch, useEpochTerms)
 		if err != nil {
-			return err
+			return vmerr.InternalError(err)
 		}
 
 		// Save [0x05] || le_u64(epoch) || raw_bytes(name) history record.
@@ -158,7 +176,7 @@ func settlePillarEpoch(ctx abi_common.VmContext, epoch uint64, params *common.Pr
 			ExpectedBlockNum:             int32(st.ExpectedBlockNum),
 			Weight:                       st.Weight,
 		}); err != nil {
-			return err
+			return vmerr.InternalError(err)
 		}
 
 		// Compute exact two-pool BlockReward_p and DelegationReward_p (spec/06 §3.2 #6):
@@ -190,10 +208,10 @@ func settlePillarEpoch(ctx abi_common.VmContext, epoch uint64, params *common.Pr
 		pillarShareBig := new(big.Int).Sub(totalRewardBig, toGiveBig)
 
 		// Compute backer total weight across GetPillarDelegationsByEpoch(e).
-		detail := delegations[name]
+		detail, hasDetail := delegations[name]
 		backersTotalBig := new(big.Int)
 		var backerAddrs []types.Address
-		if detail != nil && len(detail.Backers) > 0 {
+		if hasDetail && detail != nil && len(detail.Backers) > 0 {
 			backerAddrs = make([]types.Address, 0, len(detail.Backers))
 			for addr, w := range detail.Backers {
 				backerAddrs = append(backerAddrs, addr)
@@ -204,8 +222,19 @@ func settlePillarEpoch(ctx abi_common.VmContext, epoch uint64, params *common.Pr
 			slices.SortFunc(backerAddrs, func(a, b types.Address) int { return a.Cmp(b) })
 		}
 
-		// Zero-backer fallback (spec/06 §3.2 #6): when backersAmount == 0,
-		// credit toGive_p to RewardWithdrawAddress!
+		// Zero-backer fallback (spec/06 §3.2 #6): pre-spork only refunds toGive_p
+		// when a non-nil detail entry is present in delegations; post-spork also
+		// refunds toGive_p when detail is absent or nil (#165).
+		if (!hasDetail || detail == nil) && !abi_common.IsConsensusHardeningEnforced(ctx) {
+			pillarShare, err := common.FromBigInt(pillarShareBig)
+			if err != nil {
+				return err
+			}
+			if err := abi_common.AddReward(ctx, epoch, info.RewardWithdrawAddress, pillarShare, common.ZeroUint256()); err != nil {
+				return err
+			}
+			continue
+		}
 		if backersTotalBig.Sign() == 0 {
 			pillarShareBig.Add(pillarShareBig, toGiveBig)
 			pillarShare, err := common.FromBigInt(pillarShareBig)

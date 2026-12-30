@@ -1,7 +1,7 @@
 import Base
 import ./model.bend as M
 
-# Concrete witnesses for all 15 witnessed mutants of Phase 5B (`bridge_swap`).
+# Concrete witnesses for all 18 registered mutants of Phase 5B (`bridge_swap`).
 # Evaluates to True{} on the clean model and flips to False{} on every mutant.
 
 # 1. swap-allows-double-claim
@@ -111,6 +111,40 @@ def w_15() -> Bool:
   Bool.and(Nat.is_eq(M.lures_last_ep(lu), 11n),
     Bool.and(Nat.is_eq(M.lures_paid(lu), 10n), Nat.is_eq(M.lures_skipped(lu), 1n)))
 
+# 16. tc-not-due-uses-wrapped-sum (PR #359 overflow-safe TimeChallenge transition)
+def w_16() -> Bool:
+  +rw = M.time_challenge_step_bounded(256n, M.CState{9n, 250n}, 9n, 20n, 255n)
+  +rnd = M.time_challenge_step_bounded(256n, M.CState{9n, 10n}, 9n, 5n, 15n)
+  +rex = M.time_challenge_step_bounded(256n, M.CState{9n, 10n}, 9n, 5n, 16n)
+  Bool.and(
+    Bool.and(is_tc_not_due(M.tcres_status(rw)), Nat.is_eq(M.cstate_hash(M.tcres_state(rw)), 9n)),
+    Bool.and(
+      Bool.not(M.tc_not_due_u64_wrap(256n, 255n, 250n, 20n)),
+      Bool.and(
+        is_tc_not_due(M.tcres_status(rnd)),
+        Bool.and(is_tc_executed(M.tcres_status(rex)), Nat.is_eq(M.cstate_hash(M.tcres_state(rex)), 0n)))))
+
+# 17. bridge-redeem-ignores-pair-addr / bridge-redeem-ignores-redeemable (PR #359)
+# Exercises the modeled unwrap -> SetTokenPair -> redeem transition directly.
+def w_17() -> Bool:
+  bs0 = {M.BState{Nil{}, 100n} : M.BridgeState}
+  +u = M.bridge_unwrap_pair(True{}, bs0, 7n, 0n, 10n, 40n, False{}, 7n, 42n)
+  +bs_reg = M.bres_state(u)
+  +r_ok = M.bridge_redeem_with_pair(True{}, bs_reg, 7n, 0n, 15n, 5n, 7n, 42n, True{})
+  +r_bad_addr = M.bridge_redeem_with_pair(True{}, bs_reg, 7n, 0n, 15n, 5n, 7n, 99n, True{})
+  +r_bad_zts = M.bridge_redeem_with_pair(True{}, bs_reg, 7n, 0n, 15n, 5n, 8n, 42n, True{})
+  +r_unred = M.bridge_redeem_with_pair(True{}, bs_reg, 7n, 0n, 15n, 5n, 7n, 42n, False{})
+  Bool.and(
+    Bool.and(M.bstatus_ok(M.bres_status(r_ok)),
+      Bool.and(Nat.is_eq(M.bres_paid(r_ok), 40n), Nat.is_eq(M.bstate_locked(M.bres_state(r_ok)), 60n))),
+    Bool.and(
+      Bool.and(Bool.not(M.bstatus_ok(M.bres_status(r_bad_addr))),
+        Bool.and(Nat.is_eq(M.bres_paid(r_bad_addr), 0n), Nat.is_eq(M.bstate_locked(M.bres_state(r_bad_addr)), 100n))),
+      Bool.and(
+        Bool.and(Bool.not(M.bstatus_ok(M.bres_status(r_bad_zts))), Nat.is_eq(M.bstate_locked(M.bres_state(r_bad_zts)), 100n)),
+        Bool.and(Bool.not(M.bstatus_ok(M.bres_status(r_unred))),
+          Bool.and(Nat.is_eq(M.bres_paid(r_unred), 0n), Nat.is_eq(M.bstate_locked(M.bres_state(r_unred)), 100n))))))
+
 def main() -> Bool:
   Bool.and(w_01(),
   Bool.and(w_02(),
@@ -126,4 +160,6 @@ def main() -> Bool:
   Bool.and(w_12(),
   Bool.and(w_13(),
   Bool.and(w_14(),
-           w_15()))))))))))))))
+  Bool.and(w_15(),
+  Bool.and(w_16(),
+           w_17()))))))))))))))))

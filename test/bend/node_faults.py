@@ -318,13 +318,20 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
             file_rel="internal/chain/recency.go",
             replacements=(
                 (
-                    "\tif block.MomentumAcknowledged.Height < r.minAckHeight {",
-                    "\tif false && block.MomentumAcknowledged.Height < r.minAckHeight {",
+                    "\tif ma.Height < r.minAckHeight {",
+                    "\tif false && ma.Height < r.minAckHeight {",
+                ),
+                # Rule 5b (historical enforced-spork set) rejects every ack the
+                # Rule 5 height check rejects once M's spork state is resolved,
+                # so both stale verdicts must be disabled for a stale ack to pass.
+                (
+                    "\t\tif !allActive {",
+                    "\t\tif false && !allActive {",
                 ),
             ),
             go_pkg="./test/bend/...",
             test_regex="^TestBendPoolRecency$",
-            description="Disable Issue #227 ErrABMAStale check in AcknowledgementRequirement.Check allowing acks predating enforced sporks",
+            description="Disable both Issue #227 ErrABMAStale checks (Rule 5 height, Rule 5b historical spork set) in AcknowledgementRequirement.CheckAcknowledgement allowing acks predating enforced sporks",
         ),
         NodeFault(
             name="sequencer-pop-skips-two",
@@ -489,9 +496,11 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
                 (
                     "\tif refundActive &&\n"
                     "\t\ttypes.IsEmbeddedAddress(sendBlock.Address) &&\n"
+                    "\t\ttypes.IsEmbeddedAddress(sendBlock.ToAddress) &&\n"
                     "\t\tlen(sendBlock.Data) == 0 {",
                     "\tif false && refundActive &&\n"
                     "\t\ttypes.IsEmbeddedAddress(sendBlock.Address) &&\n"
+                    "\t\ttypes.IsEmbeddedAddress(sendBlock.ToAddress) &&\n"
                     "\t\tlen(sendBlock.Data) == 0 {",
                 ),
             ),
@@ -521,7 +530,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="sentinel-uptime-allows-exact-90pct",
             suite="rewards",
-            file_rel="internal/vm/contracts/sentinel/sentinel.go",
+            file_rel="internal/vm/contracts/sentinel/storage.go",
             replacements=(
                 (
                     "\treturn epochDur*minUptimePct < activeDur*100",
@@ -551,7 +560,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="pillar-epoch-terms-overwrites-unsettled",
             suite="rewards",
-            file_rel="internal/vm/contracts/pillar/pillar.go",
+            file_rel="internal/vm/contracts/pillar/methods.go",
             replacements=(
                 (
                     "\treturn SavePillarEpochTerms(ctx, &PillarEpochTerms{\n"
@@ -579,7 +588,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
             replacements=(
                 (
                     "\tif err := DeleteRewardDeposit(ctx, sendBlock.Address); err != nil {\n"
-                    "\t\treturn nil, err\n"
+                    "\t\treturn nil, vmerr.InternalError(err)\n"
                     "\t}",
                     "\t// fault: omit DeleteRewardDeposit so [0x80] remains claimable",
                 ),
@@ -591,7 +600,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="stake-update-ignores-50-cap",
             suite="rewards",
-            file_rel="internal/vm/contracts/stake/stake.go",
+            file_rel="internal/vm/contracts/stake/update.go",
             replacements=(
                 (
                     "\tmaxEpochs := math.MaxInt32\n"
@@ -613,7 +622,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="htlc-unlock-allows-at-expiry",
             suite="escrow",
-            file_rel="internal/vm/contracts/htlc/htlc.go",
+            file_rel="internal/vm/contracts/htlc/methods.go",
             replacements=(
                 (
                     "\t// Step 3: strict now < ExpirationTime window.\n"
@@ -635,7 +644,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="htlc-proxy-unlock-ignores-deny",
             suite="escrow",
-            file_rel="internal/vm/contracts/htlc/htlc.go",
+            file_rel="internal/vm/contracts/htlc/methods.go",
             replacements=(
                 (
                     "\tif !allowProxy && sendBlock.Address != info.HashLocked {\n"
@@ -653,7 +662,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="ptlc-reclaim-ignores-reclaim-lock",
             suite="escrow",
-            file_rel="internal/vm/contracts/ptlc/ptlc.go",
+            file_rel="internal/vm/contracts/ptlc/methods.go",
             replacements=(
                 (
                     "\tif _, hasReclaim, err := GetPtlcReclaimLock(ctx, id); err != nil {\n"
@@ -675,7 +684,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="ptlc-allows-secp256k1-reclaim-lock",
             suite="escrow",
-            file_rel="internal/vm/contracts/ptlc/ptlc.go",
+            file_rel="internal/vm/contracts/ptlc/methods.go",
             replacements=(
                 (
                     "\t// Secp256k1Point is FORBIDDEN as a reclaim lock (allowSecp256k1 = false -> ErrInvalidPointType).\n"
@@ -695,7 +704,7 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="stake-post-dp-cancel-allows-double-revoke",
             suite="escrow",
-            file_rel="internal/vm/contracts/stake/stake.go",
+            file_rel="internal/vm/contracts/stake/methods.go",
             replacements=(
                 (
                     "\tif ctx.IsSporkActive(abi_common.DynamicPlasmaSporkID(ctx, m.params)) && info.RevokeTime != 0 {\n"
@@ -713,27 +722,27 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="plasma-cancel-fuse-skips-expiry",
             suite="escrow",
-            file_rel="internal/vm/contracts/plasma/plasma.go",
+            file_rel="internal/vm/contracts/plasma/methods.go",
             replacements=(
                 (
                     "\tif frontier.Height < info.ExpirationHeight {\n"
-                    "\t\treturn nil, vmerr.RevokeNotDue\n"
+                    "\t\treturn nil, vmerr.ErrRevokeNotDue\n"
                     "\t}",
                     "\tif false && frontier.Height < info.ExpirationHeight {\n"
-                    "\t\treturn nil, vmerr.RevokeNotDue\n"
+                    "\t\treturn nil, vmerr.ErrRevokeNotDue\n"
                     "\t}",
                 ),
             ),
             go_pkg="./test/bend/...",
             test_regex="^TestBendEscrow$",
-            description="Bypass frontier.Height < info.ExpirationHeight (RevokeNotDue) guard in Plasma.CancelFuseMethod.ReceiveBlock",
+            description="Bypass frontier.Height < info.ExpirationHeight (ErrRevokeNotDue) guard in Plasma.CancelFuseMethod.ReceiveBlock",
         ),
     ],
     "bridge_swap": [
         NodeFault(
             name="swap-decay-wrong-epoch-offset",
             suite="bridge_swap",
-            file_rel="internal/vm/contracts/swap/swap.go",
+            file_rel="internal/vm/contracts/swap/storage.go",
             replacements=(
                 (
                     "\tnumTicks := delta / tick\n"
@@ -753,15 +762,13 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
         NodeFault(
             name="bridge-redeem-skips-delay-check",
             suite="bridge_swap",
-            file_rel="internal/vm/contracts/bridge/methods_bridge.go",
+            file_rel="internal/vm/contracts/bridge/methods.go",
             replacements=(
                 (
-                    "\tif frontier.Height < req.RegistrationMomentumHeight ||\n"
-                    "\t\tfrontier.Height-req.RegistrationMomentumHeight < uint64(pair.RedeemDelay) {\n"
+                    "\tif frontier.Height-req.RegistrationMomentumHeight < uint64(pair.RedeemDelay) {\n"
                     "\t\treturn nil, vmerr.ErrInvalidRedeemPeriod\n"
                     "\t}",
-                    "\tif false && (frontier.Height < req.RegistrationMomentumHeight ||\n"
-                    "\t\tfrontier.Height-req.RegistrationMomentumHeight < uint64(pair.RedeemDelay)) {\n"
+                    "\tif false && frontier.Height-req.RegistrationMomentumHeight < uint64(pair.RedeemDelay) {\n"
                     "\t\treturn nil, vmerr.ErrInvalidRedeemPeriod\n"
                     "\t}",
                 ),
@@ -776,10 +783,18 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
             file_rel="internal/vm/abi_common/methods.go",
             replacements=(
                 (
-                    "\tif frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight <= delay {\n"
+                    "\t\tif frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight <= delay {\n"
+                    "\t\t\treturn false, vmerr.ErrTimeChallengeNotDue\n"
+                    "\t\t}",
+                    "\t\tif frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight < delay {\n"
+                    "\t\t\treturn false, vmerr.ErrTimeChallengeNotDue\n"
+                    "\t\t}",
+                ),
+                (
+                    "\t} else if info.ChallengeStartHeight+delay >= frontier.Height {\n"
                     "\t\treturn false, vmerr.ErrTimeChallengeNotDue\n"
                     "\t}",
-                    "\tif frontier.Height < info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight < delay {\n"
+                    "\t} else if info.ChallengeStartHeight+delay > frontier.Height {\n"
                     "\t\treturn false, vmerr.ErrTimeChallengeNotDue\n"
                     "\t}",
                 ),
@@ -845,18 +860,18 @@ NODE_FAULTS: Dict[str, List[NodeFault]] = {
             file_rel="internal/protocol/reorg.go",
             replacements=(
                 (
-                    "\t\t// Enforce strict longest-chain rule: batchTail.Height MUST be strictly > ourHeight!\n"
-                    "\t\tbatchTail := sideChain[len(sideChain)-1].Momentum\n"
-                    "\t\tif batchTail.Height <= ourHeight {",
-                    "\t\t// Enforce strict longest-chain rule: batchTail.Height MUST be strictly > ourHeight!\n"
-                    "\t\tbatchTail := sideChain[len(sideChain)-1].Momentum\n"
-                    "\t\tif batchTail.Height < ourHeight {",
+                    "\t// Enforce strict longest-chain rule: batchTail.Height MUST be strictly > ourHeight!\n"
+                    "\tbatchTail := sideChain[len(sideChain)-1].Momentum\n"
+                    "\tif batchTail.Height <= ourHeight {",
+                    "\t// Enforce strict longest-chain rule: batchTail.Height MUST be strictly > ourHeight!\n"
+                    "\tbatchTail := sideChain[len(sideChain)-1].Momentum\n"
+                    "\tif batchTail.Height < ourHeight {",
                 ),
                 (
-                    "\t\timported, failedIdx, insNotify, importErr := rm.importContiguousLocked(ctx, sideChain, nowUnix, true)\n"
-                    "\t\tif importErr != nil || rm.mp.Height() <= ourHeight {",
-                    "\t\timported, failedIdx, insNotify, importErr := rm.importContiguousLocked(ctx, sideChain, nowUnix, true)\n"
-                    "\t\tif importErr != nil || rm.mp.Height() < ourHeight {",
+                    "\t\tif rm.mp.Height() <= ourHeight {\n"
+                    "\t\t\tif importErr == nil {",
+                    "\t\tif rm.mp.Height() < ourHeight {\n"
+                    "\t\t\tif importErr == nil {",
                 ),
             ),
             go_pkg="./test/bend/...",

@@ -5,16 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // plasmaVariablesStorageKey is the 1-byte PlasmaContract storage key [0x03]
@@ -22,9 +23,17 @@ import (
 var plasmaVariablesStorageKey = []byte{0x03}
 
 // PreverifiedMomentum caches Stage-2 stateless cryptographic verdicts bound to
-// an exact *nom.Momentum pointer and immutable snapshots of its verified
-// PublicKey and Signature bytes, plus optional pointer-bound PreverifiedBlock
+// an exact *nom.Momentum pointer and immutable snapshots of every input those
+// verdicts were computed from, plus optional pointer-bound PreverifiedBlock
 // entries (spec/02 §4.2).
+//
+// HashOK is reused only while the momentum still carries the exact Hash and
+// every nom.Momentum.ComputeHash preimage field observed by PreverifyMomentum
+// (deep copies of Data and Content included). SigOK is reused only while Hash,
+// PublicKey and Signature are byte-identical to their snapshots. Any in-place
+// mutation of those fields after PreverifyMomentum therefore misses the cache
+// and falls back to full recomputation, so cached and uncached verification
+// always return the same verdict (LUP-224).
 type PreverifiedMomentum struct {
 	Momentum     *nom.Momentum
 	MomentumHash types.Hash
@@ -33,15 +42,55 @@ type PreverifiedMomentum struct {
 	SigOK        bool
 	Blocks       map[*nom.AccountBlock]*PreverifiedBlock
 
-	pubKeySnap []byte
-	sigSnap    []byte
+	// preimageSnap holds deep copies of the ComputeHash preimage fields of
+	// Momentum (Hash, PublicKey and Signature are left zero). It is nil unless
+	// built by PreverifyMomentum, so a hand-built PreverifiedMomentum never
+	// hits the HashOK fast path.
+	preimageSnap *nom.Momentum
+	pubKeySnap   []byte
+	sigSnap      []byte
+}
+
+// snapshotHashPreimage deep-copies every field read by nom.Momentum.ComputeHash
+// (spec/03 §2.3). Keep in sync with ComputeHash and hashPreimageEqual.
+func snapshotHashPreimage(m *nom.Momentum) *nom.Momentum {
+	return &nom.Momentum{
+		Version:         m.Version,
+		ChainIdentifier: m.ChainIdentifier,
+		PreviousHash:    m.PreviousHash,
+		Height:          m.Height,
+		TimestampUnix:   m.TimestampUnix,
+		Data:            append([]byte(nil), m.Data...),
+		Content:         m.Content.Copy(),
+		ChangesHash:     m.ChangesHash,
+		NextFusionPrice: m.NextFusionPrice,
+		NextWorkPrice:   m.NextWorkPrice,
+	}
+}
+
+// hashPreimageEqual reports whether m's ComputeHash preimage fields equal the
+// snapshot. NextFusionPrice and NextWorkPrice are compared for every Version:
+// a mismatch only forces a recomputation, never a different verdict.
+func hashPreimageEqual(snap, m *nom.Momentum) bool {
+	return snap.Version == m.Version &&
+		snap.ChainIdentifier == m.ChainIdentifier &&
+		snap.PreviousHash == m.PreviousHash &&
+		snap.Height == m.Height &&
+		snap.TimestampUnix == m.TimestampUnix &&
+		snap.ChangesHash == m.ChangesHash &&
+		snap.NextFusionPrice == m.NextFusionPrice &&
+		snap.NextWorkPrice == m.NextWorkPrice &&
+		bytes.Equal(snap.Data, m.Data) &&
+		slices.Equal(snap.Content, m.Content)
 }
 
 func (pm *PreverifiedMomentum) matchesHash(m *nom.Momentum) bool {
 	return pm != nil && m != nil &&
 		pm.Momentum == m &&
 		pm.MomentumHash == m.Hash &&
-		pm.ValidMask&PreverifyHash != 0
+		pm.ValidMask&PreverifyHash != 0 &&
+		pm.preimageSnap != nil &&
+		hashPreimageEqual(pm.preimageSnap, m)
 }
 
 func (pm *PreverifiedMomentum) matchesSig(m *nom.Momentum) bool {
@@ -54,7 +103,10 @@ func (pm *PreverifiedMomentum) matchesSig(m *nom.Momentum) bool {
 }
 
 // PreverifyMomentum computes stateless hash and Ed25519 signature verdicts for
-// m completely outside DB locks (spec/02 §4.2).
+// m completely outside DB locks (spec/02 §4.2). Both verdicts are computed from
+// the snapshots stored in the result, never from m directly, so each cached
+// verdict describes exactly the field values matchesHash/matchesSig compare
+// against.
 func PreverifyMomentum(m *nom.Momentum) *PreverifiedMomentum {
 	if m == nil {
 		return nil
@@ -62,13 +114,14 @@ func PreverifyMomentum(m *nom.Momentum) *PreverifiedMomentum {
 	pm := &PreverifiedMomentum{
 		Momentum:     m,
 		MomentumHash: m.Hash,
+		preimageSnap: snapshotHashPreimage(m),
 		pubKeySnap:   append([]byte(nil), m.PublicKey...),
 		sigSnap:      append([]byte(nil), m.Signature...),
 	}
-	pm.HashOK = m.ComputeHash() == m.Hash
+	pm.HashOK = pm.preimageSnap.ComputeHash() == pm.MomentumHash
 	pm.ValidMask |= PreverifyHash
-	if len(m.Signature) > 0 && len(m.PublicKey) > 0 {
-		pm.SigOK = len(m.PublicKey) == 32 && crypto.VerifyEd25519(m.PublicKey, m.Hash[:], m.Signature)
+	if len(pm.sigSnap) > 0 && len(pm.pubKeySnap) > 0 {
+		pm.SigOK = len(pm.pubKeySnap) == 32 && crypto.VerifyEd25519(pm.pubKeySnap, pm.MomentumHash[:], pm.sigSnap)
 		pm.ValidMask |= PreverifySig
 	}
 	return pm
@@ -159,7 +212,7 @@ func VerifyMomentum(ctx *Context, detailed *nom.DetailedMomentum, nowUnix uint64
 	}
 	defer release()
 
-	prevM, err := momentumStore.Frontier()
+	prevM, err := momentumStore.FrontierHeader()
 	if err != nil {
 		return vmerr.InternalError(err)
 	}
@@ -260,13 +313,13 @@ func VerifyMomentum(ctx *Context, detailed *nom.DetailedMomentum, nowUnix uint64
 	return nil
 }
 
-func loadPlasmaVariables(ms *chain.MomentumStore) (pow.PlasmaVariables, error) {
+func loadPlasmaVariables(ms *chain.MomentumStore, params *common.ProtocolParams) (pow.PlasmaVariables, error) {
 	raw, ok, err := ms.GetAccountStore(types.PlasmaContract).GetStorage(plasmaVariablesStorageKey)
 	if err != nil {
 		return pow.PlasmaVariables{}, err
 	}
 	if !ok {
-		return pow.DefaultPlasmaVariables(), nil
+		return pow.DefaultPlasmaVariablesFromParams(params), nil
 	}
 	return pow.DecodeABI(raw)
 }
@@ -353,7 +406,7 @@ func verifyMomentumContent(
 	maxContent := uint64(params.Config().MaxMomentumContentPreDP)
 	if isDP {
 		var err error
-		vars, err = loadPlasmaVariables(momentumStore)
+		vars, err = loadPlasmaVariables(momentumStore, params)
 		if err != nil {
 			return vmerr.InternalError(err)
 		}
@@ -371,30 +424,39 @@ func verifyMomentumContent(
 		return err
 	}
 
+	contractReceiveRules := vmerr.ContractReceiveRulesActiveWithParams(params, m.Height)
+
 	if isDP {
 		maxContentBytes := uint64(params.Config().MaxMomentumContentBytes)
 		maxContractBlocks := vars.MaxBasePlasmaInMomentum / pow.EmbeddedSimplePlasma
 		pF, pW := pow.ActivePrices(prevM.Version, prevM.NextFusionPrice, prevM.NextWorkPrice)
 
-		var totalProtoBytes uint64
-		var contractBlockCount uint64
-		var totalBasePlasma uint64
-		var usedFused uint64
-		var usedWork uint64
-
+		// Pass 1: upfront lower-bound contentByteBound check across all blocks.
+		// Excludes wire BasePlasma/TotalPlasma (which are not hash-committed and
+		// are recomputed during execution) so inflated wire plasma varints cannot
+		// reject a body whose canonical executed proto fits, while MomentumVM.ApplyMomentum
+		// enforces the exact post-execution MaxMomentumContentBytes cap.
+		var totalMinProtoBytes uint64
 		for _, blk := range detailed.AccountBlocks {
-			raw, err := blk.SerializeProto()
+			blkSz, err := blk.ProtoSizeMinExecuted()
 			if err != nil {
 				if errors.Is(err, nom.ErrMaxDescendantDepth) {
 					return vmerr.UncommittedBodyError(vmerr.ErrMContentTooBig)
 				}
 				return vmerr.InternalError(err)
 			}
-			totalProtoBytes += uint64(len(raw))
-			if totalProtoBytes > maxContentBytes {
+			totalMinProtoBytes += uint64(blkSz)
+			if totalMinProtoBytes > maxContentBytes {
 				return vmerr.UncommittedBodyError(vmerr.ErrMContentTooBig)
 			}
+		}
 
+		var contractBlockCount uint64
+		var totalBasePlasma uint64
+		var usedFused uint64
+		var usedWork uint64
+
+		for _, blk := range detailed.AccountBlocks {
 			if types.IsEmbeddedAddress(blk.Address) {
 				contractBlockCount++
 				if contractBlockCount > maxContractBlocks {
@@ -446,14 +508,28 @@ func verifyMomentumContent(
 
 	// Verify per-address gap-free Previous() contiguity strictly in Content order
 	// (guaranteed equal to AccountBlocks order by VerifyDetailedContentMatch).
-	return verifyPerAddressContiguity(momentumStore, detailed.AccountBlocks)
+	return verifyPerAddressContiguity(momentumStore, detailed.AccountBlocks, contractReceiveRules)
 }
 
 func isBatchedContractSend(blk *nom.AccountBlock) bool {
 	return blk != nil && blk.BlockType == nom.BlockTypeContractSend && types.IsEmbeddedAddress(blk.Address)
 }
 
-func verifyPerAddressContiguity(ms *chain.MomentumStore, blocks []*nom.AccountBlock) error {
+func leafPrevious(blk *nom.AccountBlock) (types.HashHeight, bool) {
+	cur := blk
+	for len(cur.DescendantBlocks) > 0 {
+		if cur.DescendantBlocks[0] == nil {
+			return types.ZeroHashHeight, false
+		}
+		cur = cur.DescendantBlocks[0]
+	}
+	if cur.Height == 0 {
+		return types.ZeroHashHeight, false
+	}
+	return cur.Previous(), true
+}
+
+func verifyPerAddressContiguity(ms *chain.MomentumStore, blocks []*nom.AccountBlock, contractReceiveRules bool) error {
 	if len(blocks) == 0 {
 		return nil
 	}
@@ -475,14 +551,26 @@ func verifyPerAddressContiguity(ms *chain.MomentumStore, blocks []*nom.AccountBl
 			if blk.BlockType != nom.BlockTypeContractReceive {
 				return vmerr.ErrABDescendantMustBeZero
 			}
-			for _, desc := range blk.DescendantBlocks {
-				if desc == nil || desc.Height == 0 {
+			if contractReceiveRules {
+				for _, desc := range blk.DescendantBlocks {
+					if desc == nil || desc.Height == 0 {
+						return vmerr.DescendantVerifyError(vmerr.ErrABMHeightMissing)
+					}
+					if desc.Address != blk.Address || desc.Previous() != expectedPrev {
+						return vmerr.DescendantVerifyError(vmerr.ErrABPreviousMissing)
+					}
+					expectedPrev = desc.Identifier()
+				}
+			} else {
+				leafPrev, valid := leafPrevious(blk)
+				if !valid {
 					return vmerr.DescendantVerifyError(vmerr.ErrABMHeightMissing)
 				}
-				if desc.Address != blk.Address || desc.Previous() != expectedPrev {
-					return vmerr.DescendantVerifyError(vmerr.ErrABPreviousMissing)
+				if leafPrev != expectedPrev {
+					return vmerr.ErrABPreviousMissing
 				}
-				expectedPrev = desc.Identifier()
+				frontiers[blk.Address] = blk.Identifier()
+				continue
 			}
 		}
 

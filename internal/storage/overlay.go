@@ -521,6 +521,9 @@ func ReleaseOverlay(o *FlatOverlay) {
 // Runs in O(log N + matches) over the staged B-tree without scanning or cloning
 // out-of-range keys.
 func (o *FlatOverlay) NewIter(lower, upper []byte) (KVIterator, error) {
+	if upper != nil && (len(upper) == 0 || (lower != nil && bytes.Compare(lower, upper) >= 0)) {
+		return &overlayIterator{ovIdx: -1}, nil
+	}
 	var baseIter KVIterator
 	if o.base != nil {
 		var physLower, physUpper []byte

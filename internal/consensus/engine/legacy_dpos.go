@@ -4,15 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"sync"
 	"sync/atomic"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -284,6 +285,9 @@ func (e *LegacyDposV1) VerifyMomentumProducer(parent *chain.MomentumStore, m *no
 
 	tick, err := e.ticker.ToTick(m.TimestampUnix)
 	if err != nil {
+		if errors.Is(err, election.ErrElectionBeforeGenesis) {
+			return err
+		}
 		return fmt.Errorf("%w: %v", ErrMProducerInvalid, err)
 	}
 
@@ -595,8 +599,8 @@ func (e *LegacyDposV1) GetPillarDelegationsByEpoch(
 	}
 
 	var (
-		sumPillarWeight map[string]common.Uint256
-		sumBackerWeight map[string]map[types.Address]common.Uint256
+		sumPillarWeight map[string]*big.Int
+		sumBackerWeight map[string]map[types.Address]*big.Int
 	)
 
 	usedFast := false
@@ -711,19 +715,29 @@ func (e *LegacyDposV1) GetPillarDelegationsByEpoch(
 		}
 	}
 
-	divisor := common.FromUint64(numTicks)
+	divBig := new(big.Int).SetUint64(numTicks)
 	out := make(map[string]*PillarDelegationDetail, len(sumPillarWeight))
 	for name, totalW := range sumPillarWeight {
-		avgW, _, err := totalW.DivMod(divisor)
-		if err != nil {
-			return nil, err
+		var avgW common.Uint256
+		if totalW != nil && totalW.Sign() > 0 {
+			avgBig := new(big.Int).Quo(totalW, divBig)
+			var cErr error
+			avgW, cErr = common.FromBigInt(avgBig)
+			if cErr != nil {
+				return nil, fmt.Errorf("%w: pillar %q", ErrWeightOverflow, name)
+			}
 		}
 		bMap := sumBackerWeight[name]
 		avgBackers := make(map[types.Address]common.Uint256, len(bMap))
 		for addr, bw := range bMap {
-			avgB, _, err := bw.DivMod(divisor)
-			if err != nil {
-				return nil, err
+			var avgB common.Uint256
+			if bw != nil && bw.Sign() > 0 {
+				avgBig := new(big.Int).Quo(bw, divBig)
+				var cErr error
+				avgB, cErr = common.FromBigInt(avgBig)
+				if cErr != nil {
+					return nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, name, addr)
+				}
 			}
 			avgBackers[addr] = avgB
 		}
@@ -741,46 +755,50 @@ func (e *LegacyDposV1) GetPillarDelegationsByEpoch(
 }
 
 func mergeEpochBackerSums(
-	dstPillar map[string]common.Uint256,
-	dstBacker map[string]map[types.Address]common.Uint256,
-	srcPillar map[string]common.Uint256,
-	srcBacker map[string]map[types.Address]common.Uint256,
-) (map[string]common.Uint256, map[string]map[types.Address]common.Uint256, error) {
+	dstPillar map[string]*big.Int,
+	dstBacker map[string]map[types.Address]*big.Int,
+	srcPillar map[string]*big.Int,
+	srcBacker map[string]map[types.Address]*big.Int,
+) (map[string]*big.Int, map[string]map[types.Address]*big.Int, error) {
 	if dstPillar == nil {
-		dstPillar = make(map[string]common.Uint256, len(srcPillar))
+		dstPillar = make(map[string]*big.Int, len(srcPillar))
 	}
 	if dstBacker == nil {
-		dstBacker = make(map[string]map[types.Address]common.Uint256, len(srcBacker))
+		dstBacker = make(map[string]map[types.Address]*big.Int, len(srcBacker))
 	}
 	for pName, w := range srcPillar {
 		cur, exists := dstPillar[pName]
-		if !exists {
-			dstPillar[pName] = w
+		if !exists || cur == nil {
+			cp := new(big.Int)
+			if w != nil {
+				cp.Set(w)
+			}
+			dstPillar[pName] = cp
 			continue
 		}
-		sum, ov := cur.Add(w)
-		if ov {
-			return nil, nil, fmt.Errorf("%w: pillar %q", ErrWeightOverflow, pName)
+		if w != nil {
+			cur.Add(cur, w)
 		}
-		dstPillar[pName] = sum
 	}
 	for pName, bMap := range srcBacker {
 		dst := dstBacker[pName]
 		if dst == nil {
-			dst = make(map[types.Address]common.Uint256, len(bMap))
+			dst = make(map[types.Address]*big.Int, len(bMap))
 			dstBacker[pName] = dst
 		}
 		for addr, bw := range bMap {
 			cur, exists := dst[addr]
-			if !exists {
-				dst[addr] = bw
+			if !exists || cur == nil {
+				cp := new(big.Int)
+				if bw != nil {
+					cp.Set(bw)
+				}
+				dst[addr] = cp
 				continue
 			}
-			sum, ov := cur.Add(bw)
-			if ov {
-				return nil, nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, pName, addr)
+			if bw != nil {
+				cur.Add(cur, bw)
 			}
-			dst[addr] = sum
 		}
 	}
 	return dstPillar, dstBacker, nil
@@ -796,7 +814,7 @@ func (e *LegacyDposV1) computeEpochBackersIncremental(
 	runs []epochProofRun,
 	fastBackerIdx *chain.DelegationIndex,
 	stepper *chain.HistoricalStepper,
-) (map[string]common.Uint256, map[string]map[types.Address]common.Uint256, error) {
+) (map[string]*big.Int, map[string]map[types.Address]*big.Int, error) {
 	h0 := runs[0].hh
 
 	var msH0 *chain.MomentumStore
@@ -871,8 +889,8 @@ func (e *LegacyDposV1) computeEpochBackersIncremental(
 		backerSince[addr] = 0
 	}
 
-	sumPillarWeight := make(map[string]common.Uint256, len(activePillars))
-	sumBackerWeight := make(map[string]map[types.Address]common.Uint256, len(activePillars))
+	sumPillarWeight := make(map[string]*big.Int, len(activePillars))
+	sumBackerWeight := make(map[string]map[types.Address]*big.Int, len(activePillars))
 
 	flushBacker := func(addr types.Address, pName string, curElapsed uint64) error {
 		since := backerSince[addr]
@@ -886,31 +904,27 @@ func (e *LegacyDposV1) computeEpochBackersIncremental(
 		}
 		dst := sumBackerWeight[pName]
 		if dst == nil {
-			dst = make(map[types.Address]common.Uint256, len(pillarBackers[pName]))
+			dst = make(map[types.Address]*big.Int, len(pillarBackers[pName]))
 			sumBackerWeight[pName] = dst
 		}
 		bal := knownBal[addr]
 		if bal.IsZero() {
 			if _, exists := dst[addr]; !exists {
-				dst[addr] = common.ZeroUint256()
+				dst[addr] = new(big.Int)
 			}
 			return nil
 		}
-		contrib, ov := bal.Mul(common.FromUint64(dt))
-		if ov {
-			return fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, pName, addr)
+		contrib := new(big.Int).Mul(bal.ToBigInt(), new(big.Int).SetUint64(dt))
+		if curB := dst[addr]; curB != nil {
+			curB.Add(curB, contrib)
+		} else {
+			dst[addr] = new(big.Int).Set(contrib)
 		}
-		nextB, ov := dst[addr].Add(contrib)
-		if ov {
-			return fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, pName, addr)
+		if curP := sumPillarWeight[pName]; curP != nil {
+			curP.Add(curP, contrib)
+		} else {
+			sumPillarWeight[pName] = new(big.Int).Set(contrib)
 		}
-		dst[addr] = nextB
-
-		nextP, ov := sumPillarWeight[pName].Add(contrib)
-		if ov {
-			return fmt.Errorf("%w: pillar %q", ErrWeightOverflow, pName)
-		}
-		sumPillarWeight[pName] = nextP
 		return nil
 	}
 
@@ -920,7 +934,7 @@ func (e *LegacyDposV1) computeEpochBackersIncremental(
 		for pName, active := range activePillars {
 			if active {
 				if _, exists := sumPillarWeight[pName]; !exists {
-					sumPillarWeight[pName] = common.ZeroUint256()
+					sumPillarWeight[pName] = new(big.Int)
 				}
 			}
 		}
@@ -1054,7 +1068,7 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 	runs []epochProofRun,
 	fastBackerIdx *chain.DelegationIndex,
 	customBackers bool,
-) (map[string]common.Uint256, map[string]map[types.Address]common.Uint256, error) {
+) (map[string]*big.Int, map[string]map[types.Address]*big.Int, error) {
 	var stepper *chain.HistoricalStepper
 	defer func() {
 		if stepper != nil {
@@ -1062,12 +1076,12 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 		}
 	}()
 
-	sumPillarWeight := make(map[string]common.Uint256)
-	sumBackerWeight := make(map[string]map[types.Address]common.Uint256)
+	sumPillarWeight := make(map[string]*big.Int)
+	sumBackerWeight := make(map[string]map[types.Address]*big.Int)
 
 	for _, run := range runs {
 		proofHH := run.hh
-		mult := common.FromUint64(run.count)
+		multBig := new(big.Int).SetUint64(run.count)
 
 		loadTarget := func() (*chain.MomentumStore, func(), error) {
 			if proofHH == msHH {
@@ -1126,7 +1140,7 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 			for pName, active := range snap.ActivePillars {
 				if active {
 					if _, exists := sumPillarWeight[pName]; !exists {
-						sumPillarWeight[pName] = common.ZeroUint256()
+						sumPillarWeight[pName] = new(big.Int)
 					}
 				}
 			}
@@ -1136,25 +1150,21 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 				}
 				dst := sumBackerWeight[pName]
 				if dst == nil {
-					dst = make(map[types.Address]common.Uint256)
+					dst = make(map[types.Address]*big.Int)
 					sumBackerWeight[pName] = dst
 				}
 				bal := snap.BackerBalance[addr]
-				contrib, ov := bal.Mul(mult)
-				if ov {
-					return nil, nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, pName, addr)
+				contrib := new(big.Int).Mul(bal.ToBigInt(), multBig)
+				if curB := dst[addr]; curB != nil {
+					curB.Add(curB, contrib)
+				} else {
+					dst[addr] = new(big.Int).Set(contrib)
 				}
-				nextB, ov := dst[addr].Add(contrib)
-				if ov {
-					return nil, nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, pName, addr)
+				if curP := sumPillarWeight[pName]; curP != nil {
+					curP.Add(curP, contrib)
+				} else {
+					sumPillarWeight[pName] = new(big.Int).Set(contrib)
 				}
-				dst[addr] = nextB
-
-				nextP, ov := sumPillarWeight[pName].Add(contrib)
-				if ov {
-					return nil, nil, fmt.Errorf("%w: pillar %q", ErrWeightOverflow, pName)
-				}
-				sumPillarWeight[pName] = nextP
 			}
 			continue
 		}
@@ -1176,21 +1186,12 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 			return nil, nil, err
 		}
 		for _, d := range dels {
-			contribP, ov := d.Weight.Mul(mult)
-			if ov {
-				if rel != nil {
-					rel()
-				}
-				return nil, nil, fmt.Errorf("%w: pillar %q", ErrWeightOverflow, d.Name)
+			contribP := new(big.Int).Mul(d.Weight.ToBigInt(), multBig)
+			if curP := sumPillarWeight[d.Name]; curP != nil {
+				curP.Add(curP, contribP)
+			} else {
+				sumPillarWeight[d.Name] = new(big.Int).Set(contribP)
 			}
-			nextP, ov := sumPillarWeight[d.Name].Add(contribP)
-			if ov {
-				if rel != nil {
-					rel()
-				}
-				return nil, nil, fmt.Errorf("%w: pillar %q", ErrWeightOverflow, d.Name)
-			}
-			sumPillarWeight[d.Name] = nextP
 
 			backers, bErr := e.backers.ComputePillarBackers(ts, d.Name)
 			if bErr != nil {
@@ -1201,25 +1202,16 @@ func (e *LegacyDposV1) computeEpochBackersFallback(
 			}
 			dst := sumBackerWeight[d.Name]
 			if dst == nil {
-				dst = make(map[types.Address]common.Uint256, len(backers))
+				dst = make(map[types.Address]*big.Int, len(backers))
 				sumBackerWeight[d.Name] = dst
 			}
 			for addr, bal := range backers {
-				contribB, ov := bal.Mul(mult)
-				if ov {
-					if rel != nil {
-						rel()
-					}
-					return nil, nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, d.Name, addr)
+				contribB := new(big.Int).Mul(bal.ToBigInt(), multBig)
+				if curB := dst[addr]; curB != nil {
+					curB.Add(curB, contribB)
+				} else {
+					dst[addr] = new(big.Int).Set(contribB)
 				}
-				nextB, ov := dst[addr].Add(contribB)
-				if ov {
-					if rel != nil {
-						rel()
-					}
-					return nil, nil, fmt.Errorf("%w: pillar %q backer %s", ErrWeightOverflow, d.Name, addr)
-				}
-				dst[addr] = nextB
 			}
 		}
 		if rel != nil {

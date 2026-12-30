@@ -1,28 +1,30 @@
 package supervisor
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
-// Canonical 4-byte selectors for the 5 post-DynamicPlasmaSpork send validation
-// gates (spec/05 §4 #2, spec/07 §3, §5, §6).
+// Canonical 4-byte selectors for the 6 post-DynamicPlasmaSpork send validation
+// gates (spec/05 §4 #2, spec/07 §3, §5, §6, and #151 RemoveTokenPair).
 var (
 	selLiquiditySetTokenTuple     = [4]byte{0xf0, 0xad, 0x68, 0xdb} // SetTokenTuple(string[],uint32[],uint32[],uint256[])
 	selHtlcUnlock                 = [4]byte{0xd3, 0x37, 0x91, 0xd3} // Unlock(hash,bytes)
@@ -30,6 +32,7 @@ var (
 	selBridgeUnwrapToken          = [4]byte{0xb6, 0x06, 0x94, 0x01} // UnwrapToken(uint32,uint32,hash,uint32,address,string,uint256,string)
 	selNominateGuardians          = [4]byte{0x68, 0x8a, 0xc6, 0x08} // NominateGuardians(address[])
 	selBridgeChangeTssECDSAPubKey = [4]byte{0x15, 0xa0, 0xc6, 0x41} // ChangeTssECDSAPubKey(string,string,string)
+	selBridgeRemoveTokenPair      = [4]byte{0xb4, 0x97, 0xbf, 0x39} // RemoveTokenPair(uint32,uint32,tokenStandard,string)
 )
 
 const sporkGatedSendABISchemaJSON = `[
@@ -64,6 +67,12 @@ const sporkGatedSendABISchemaJSON = `[
 		{"name":"pubKey","type":"string"},
 		{"name":"oldPubKeySignature","type":"string"},
 		{"name":"newPubKeySignature","type":"string"}
+	]},
+	{"type":"function","name":"RemoveTokenPair","inputs":[
+		{"name":"networkClass","type":"uint32"},
+		{"name":"chainId","type":"uint32"},
+		{"name":"tokenStandard","type":"tokenStandard"},
+		{"name":"tokenAddress","type":"string"}
 	]}
 ]`
 
@@ -243,15 +252,9 @@ func resolvePlasmaSnapshot(
 
 	// Priority 3: Exact historical MomentumStore snapshot via StoreLoader.
 	// Fail closed (NEVER silently substitute frontier ms!) when unavailable.
-	if ctx.storeLoader == nil {
-		return common.ZeroUint256(), common.ZeroUint256(), vmerr.InternalError(chain.ErrMomentumNotFound)
-	}
-	histMS, release, loadErr := ctx.storeLoader(ma)
+	histMS, release, loadErr := loadHistoricalMomentumStore(ctx, ma)
 	if loadErr != nil {
-		return common.ZeroUint256(), common.ZeroUint256(), vmerr.InternalError(loadErr)
-	}
-	if histMS == nil {
-		return common.ZeroUint256(), common.ZeroUint256(), vmerr.InternalError(chain.ErrMomentumNotFound)
+		return common.ZeroUint256(), common.ZeroUint256(), loadErr
 	}
 	defer release()
 
@@ -264,6 +267,59 @@ func resolvePlasmaSnapshot(
 		return common.ZeroUint256(), common.ZeroUint256(), err
 	}
 	return fq, cp, nil
+}
+
+// ErrHistoricalMomentumStoreUnavailable reports that execution anchored at a
+// historical momentum (a delayed embedded receive's MomentumAcknowledged, or a
+// historical plasma snapshot) could not obtain that exact MomentumStore. It is
+// always wrapped by vmerr.InternalError, so it is never a peer validation
+// verdict, and it also wraps chain.ErrMomentumNotFound when the loader is
+// missing or returns no snapshot (or a snapshot at another momentum).
+var ErrHistoricalMomentumStoreUnavailable = errors.New("supervisor: historical MomentumStore snapshot unavailable")
+
+// loadHistoricalMomentumStore resolves the exact MomentumStore snapshot at ma
+// through ctx.storeLoader. It fails closed with vmerr.InternalError when no
+// loader is configured, the loader errors, returns a nil store, or returns a
+// store positioned anywhere other than ma, and it NEVER substitutes the newer
+// frontier MomentumStore. On success the returned release is non-nil and must
+// be called exactly once by the caller; on failure, and on a panic before
+// ownership transfers (e.g. a corrupt snapshot reader panicking inside
+// Identifier()), the loader's release has already been called exactly once.
+func loadHistoricalMomentumStore(ctx *AccountVmContext, ma types.HashHeight) (*chain.MomentumStore, func(), error) {
+	noop := func() {}
+	if ctx.storeLoader == nil {
+		return nil, noop, vmerr.InternalError(fmt.Errorf("%w at %v: no MomentumStoreLoader configured: %w",
+			ErrHistoricalMomentumStoreUnavailable, ma, chain.ErrMomentumNotFound))
+	}
+	histMS, release, err := ctx.storeLoader(ma)
+	if release == nil {
+		release = noop
+	}
+	// This function owns the loader's handle until it is handed to the caller:
+	// every early return AND any panic below releases it exactly once.
+	transferred := false
+	defer func() {
+		if !transferred {
+			release()
+		}
+	}()
+	if err != nil {
+		return nil, noop, vmerr.InternalError(fmt.Errorf("%w at %v: %w", ErrHistoricalMomentumStoreUnavailable, ma, err))
+	}
+	if histMS == nil {
+		return nil, noop, vmerr.InternalError(fmt.Errorf("%w at %v: loader returned no store: %w",
+			ErrHistoricalMomentumStoreUnavailable, ma, chain.ErrMomentumNotFound))
+	}
+	got, err := histMS.Identifier()
+	if err != nil {
+		return nil, noop, vmerr.InternalError(fmt.Errorf("%w at %v: %w", ErrHistoricalMomentumStoreUnavailable, ma, err))
+	}
+	if got != ma {
+		return nil, noop, vmerr.InternalError(fmt.Errorf("%w at %v: loader returned store at %v: %w",
+			ErrHistoricalMomentumStoreUnavailable, ma, got, chain.ErrMomentumNotFound))
+	}
+	transferred = true
+	return histMS, release, nil
 }
 
 func readBeneficiaryFusedQsrFromStore(ms *chain.MomentumStore, beneficiary types.Address) (common.Uint256, error) {
@@ -362,8 +418,8 @@ func (vm *VM) ApplyTransfer(ctx *AccountVmContext, block *nom.AccountBlock) erro
 	return ctx.SubBalance(block.TokenStandard, block.Amount)
 }
 
-// checkSporkGatedSendRules enforces all 5 post-DynamicPlasmaSpork send-block
-// validation rules specified in spec/05 §4 #2 (including PR #347 secp256k1).
+// checkSporkGatedSendRules enforces all 6 post-DynamicPlasmaSpork send-block
+// validation rules specified in spec/05 §4 #2 (including PR #347 secp256k1 and #151).
 func checkSporkGatedSendRules(block *nom.AccountBlock) error {
 	if block == nil || len(block.Data) < 4 {
 		return nil
@@ -483,6 +539,21 @@ func checkSporkGatedSendRules(block *nom.AccountBlock) error {
 		if _, err := crypto.DecompressPubkey(raw); err != nil {
 			return vmerr.ErrInvalidCompressedECDSAPubKey
 		}
+
+	// 6. Bridge.RemoveTokenPair (#151): ZeroTokenStandard is rejected post-DynamicPlasmaSpork.
+	case block.ToAddress == types.BridgeContract && sel == selBridgeRemoveTokenPair:
+		var param struct {
+			NetworkClass  uint32
+			ChainId       uint32
+			TokenStandard types.ZenonTokenStandard
+			TokenAddress  string
+		}
+		if err := schema.UnpackMethod(&param, "RemoveTokenPair", block.Data); err != nil {
+			return vmerr.ErrUnpackError
+		}
+		if param.TokenStandard == types.ZeroTokenStandard {
+			return vmerr.ErrForbiddenParam
+		}
 	}
 
 	return nil
@@ -535,12 +606,12 @@ func (vm *VM) GenerateEmbeddedReceive(
 	targetMA types.HashHeight,
 ) (tx *chain.AccountBlockTransaction, rollbackCause error, fatalErr error) {
 	if ctx == nil || ctx.GetMomentumStore() == nil {
-		return nil, nil, chain.ErrNilStore
+		return nil, nil, vmerr.InternalError(chain.ErrNilStore)
 	}
 	ms := ctx.GetMomentumStore()
 	sendBlock, err := ms.GetAccountBlockByHash(fromBlockHash)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, vmerr.InternalError(err)
 	}
 	if sendBlock == nil {
 		return nil, nil, vmerr.ErrABFromBlockMissing
@@ -548,7 +619,7 @@ func (vm *VM) GenerateEmbeddedReceive(
 
 	confHeight, ok, err := ms.GetBlockConfirmationHeight(fromBlockHash)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, vmerr.InternalError(err)
 	}
 	if !ok {
 		return nil, nil, vmerr.ErrABFromBlockMissing
@@ -560,29 +631,29 @@ func (vm *VM) GenerateEmbeddedReceive(
 		maHeight := confHeight
 		if ctx.address == types.TokenContract &&
 			types.IsEmbeddedAddress(sendBlock.Address) &&
-			len(sendBlock.Data) >= len(vmerr.TokenBurnSelector) {
-			var sel [4]byte
-			copy(sel[:], sendBlock.Data[:4])
-			if sel == vmerr.TokenBurnSelector {
-				activeAtSend, err := isSporkActiveAtHeight(ms, confHeight, refundSporkID)
-				if err != nil {
-					return nil, nil, err
-				}
-				if !activeAtSend {
-					if recH, found, recErr := verifier.EmbeddedRefundRecoveryHeightWithParams(ms, confHeight, ctx.Params()); recErr != nil {
-						return nil, nil, recErr
-					} else if found {
-						maHeight = recH
-					}
+			sendBlock.ToAddress == types.TokenContract &&
+			!sendBlock.Amount.IsZero() &&
+			bytes.Equal(sendBlock.Data, vmerr.TokenBurnSelector[:]) {
+			activeAtSend, err := isSporkActiveAtHeight(ms, confHeight, refundSporkID)
+			if err != nil {
+				return nil, nil, vmerr.InternalError(err)
+			}
+			if !activeAtSend {
+				if recH, found, recErr := verifier.EmbeddedRefundRecoveryHeightWithParams(ms, confHeight, ctx.Params()); recErr != nil {
+					return nil, nil, vmerr.InternalError(recErr)
+				} else if found {
+					maHeight = recH
 				}
 			}
 		}
 		if ctx.frontierMomentum != nil && ctx.frontierMomentum.Height == maHeight {
 			maMom = ctx.frontierMomentum
+		} else if fm, fErr := ms.FrontierHeader(); fErr == nil && fm != nil && fm.Height == maHeight {
+			maMom = fm
 		} else {
-			maMom, err = ms.ByHeight(maHeight)
+			maMom, err = ms.HeaderByHeight(maHeight)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, vmerr.InternalError(err)
 			}
 			if maMom == nil {
 				return nil, nil, vmerr.ErrABMAMissing
@@ -595,10 +666,12 @@ func (vm *VM) GenerateEmbeddedReceive(
 		}
 		if ctx.frontierMomentum != nil && ctx.frontierMomentum.Identifier() == targetMA {
 			maMom = ctx.frontierMomentum
+		} else if fm, fErr := ms.FrontierHeader(); fErr == nil && fm != nil && fm.Identifier() == targetMA {
+			maMom = fm
 		} else {
-			maMom, err = ms.ByHeight(targetMA.Height)
+			maMom, err = ms.HeaderByHeight(targetMA.Height)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, vmerr.InternalError(err)
 			}
 			if maMom == nil || maMom.Hash != targetMA.Hash {
 				return nil, nil, vmerr.ErrABMAMissing
@@ -609,7 +682,30 @@ func (vm *VM) GenerateEmbeddedReceive(
 		}
 	}
 
-	// Bind spork & frontier context strictly to canonical targetMA.
+	// Anchor cross-account MomentumStore reads (e.g. AcceleratorContract reading
+	// PillarContract, Pillar.Update reading delegations) strictly at targetMA
+	// whenever ms is ahead of it, exactly like go-zenon's newEmbeddedBlockContext
+	// (GetMomentumStore(block.MomentumAcknowledged)). Resolved BEFORE any context
+	// or state mutation and fail closed: a delayed receive is NEVER executed
+	// against the newer frontier ms, and a failed lookup leaves ctx untouched
+	// (issue #74 / LUP-225).
+	msHH, err := ms.Identifier()
+	if err != nil {
+		return nil, nil, vmerr.InternalError(err)
+	}
+	if msHH != targetMA {
+		maStore, releaseMA, err := loadHistoricalMomentumStore(ctx, targetMA)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer releaseMA()
+		origMS := ctx.momentumStore
+		ctx.momentumStore = maStore
+		defer func() { ctx.momentumStore = origMS }()
+	}
+
+	// Bind spork & frontier context strictly to canonical targetMA, only once
+	// the anchored snapshot is in hand.
 	ctx.sporkHeight = targetMA.Height
 	ctx.frontierMomentum = maMom
 	ctx.frontierResolved = true
@@ -618,32 +714,13 @@ func (vm *VM) GenerateEmbeddedReceive(
 	mailbox := ms.GetAccountMailbox(ctx.address)
 	frontHdr, err := ctx.GetAccountStore().SequencerPopFront(mailbox)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, vmerr.InternalError(err)
 	}
 	if frontHdr == nil {
 		return nil, nil, vmerr.ErrABSequencerNothing
 	}
 	if *frontHdr != sendBlock.Header() {
 		return nil, nil, vmerr.ErrABSequencerNotNext
-	}
-
-	// Anchor cross-account MomentumStore reads (e.g. AcceleratorContract reading
-	// PillarContract) strictly at targetMA whenever ms is ahead of targetMA.
-	if msHH, idErr := ms.Identifier(); idErr == nil && msHH != targetMA && ctx.storeLoader != nil {
-		maStore, releaseMA, lErr := ctx.storeLoader(targetMA)
-		if lErr != nil {
-			return nil, nil, vmerr.InternalError(lErr)
-		}
-		if maStore != nil {
-			if releaseMA != nil {
-				defer releaseMA()
-			}
-			origMS := ctx.momentumStore
-			ctx.momentumStore = maStore
-			defer func() { ctx.momentumStore = origMS }()
-		} else if releaseMA != nil {
-			releaseMA()
-		}
 	}
 
 	// Step 2: Post-EmbeddedRefundSpork contract-to-contract empty-data refund deposit.
@@ -653,6 +730,7 @@ func (vm *VM) GenerateEmbeddedReceive(
 	}
 	if refundActive &&
 		types.IsEmbeddedAddress(sendBlock.Address) &&
+		types.IsEmbeddedAddress(sendBlock.ToAddress) &&
 		len(sendBlock.Data) == 0 {
 		if err := ctx.AddBalance(sendBlock.TokenStandard, sendBlock.Amount); err != nil {
 			return nil, nil, err
@@ -793,7 +871,7 @@ func (vm *VM) finalizeEmbedded(
 ) (*chain.AccountBlockTransaction, error) {
 	prevHH, err := ctx.GetAccountStore().Identifier()
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 
 	version := ctx.Params().Config().AccountBlockVersion
@@ -865,7 +943,9 @@ func isInternalReceiveErr(err error) bool {
 		errors.Is(err, chain.ErrMomentumNotFound) ||
 		errors.Is(err, chain.ErrMomentumPoolClosed) ||
 		errors.Is(err, chain.ErrNilStore) ||
-		errors.Is(err, storage.ErrClosed)
+		errors.Is(err, storage.ErrClosed) ||
+		errors.Is(err, abi.ErrInvalidVariableData) ||
+		errors.Is(err, abi.ErrVariableNotFound)
 }
 
 func resolveChainID(ctx *AccountVmContext) uint64 {

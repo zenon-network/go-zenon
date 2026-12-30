@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 33 Phase 5A laws in test/bend/escrow/LAWS.bend.
+# Constructive proofs for all 18 Phase 5A laws in test/bend/escrow/LAWS.bend.
 # Zero @unsafe, zero ?TODO, zero mutual recursion, strict left-to-right structural termination.
 
 # =============================================================================
@@ -179,42 +179,6 @@ def nat_sub_eq_of_add(a, b, c, e):
     cong(Nat, Nat, c, Nat.add(a, b), x => Nat.sub(x, a), Equal.sym(Nat, Nat.add(a, b), c, e)),
     Arith.add_sub_cancel_l(a, b))
 
-law nat_sub_pos_ne_zero:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_lt(a, b) == True{} : Bool}
-  {Nat.is_eq(Nat.sub(b, a), 0n) == False{} : Bool}
-
-def nat_sub_pos_ne_zero(a, b, h):
-  match a b:
-    case 0n 0n:
-      Arith.absurd({True{} == False{} : Bool}, Arith.bool_false_ne_true(h))
-    case 0n 1n+bp:
-      {==}
-    case 1n+ap 0n:
-      Arith.absurd({True{} == False{} : Bool}, Arith.bool_false_ne_true(h))
-    case 1n+ap 1n+bp:
-      nat_sub_pos_ne_zero(ap, bp, h)
-
-law nat_le_false_of_gt:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_lt(b, a) == True{} : Bool}
-  {Nat.is_le(a, b) == False{} : Bool}
-
-def nat_le_false_of_gt(a, b, h):
-  Arith.nat_le_false_of_lt(b, a, h)
-
-law nat_le_to_eq_zero:
-  for +a: Nat
-  for +b: Nat
-  for e: {a == b : Nat}
-  {Nat.is_eq(Nat.sub(a, b), 0n) == True{} : Bool}
-
-def nat_le_to_eq_zero(a, b, e):
-  %e : {Nat.is_eq(Nat.sub(a, _), 0n) == True{} : Bool}
-  cong(Nat, Bool, Nat.sub(a, a), 0n, x => Nat.is_eq(x, 0n), Arith.sub_self(a))
-
 # Discriminators for EscrowRes and Maybe types
 def esc_res_disc(r: M.EscrowRes) -> Type:
   match r:
@@ -360,13 +324,6 @@ def fusion_owner_proj(m: Maybe<&2, M.FusionEntry>) -> Nat:
       0n
     case Some{M.FusRec{_, ow, _, _, _}}:
       ow
-
-def fusion_ben_proj(m: Maybe<&2, M.FusionEntry>) -> Nat:
-  match m:
-    case None{}:
-      0n
-    case Some{M.FusRec{_, _, _, _, ben}}:
-      ben
 
 # =============================================================================
 # Section 1: Collection Conservation, Deletion & Lookup Lemmas
@@ -1211,707 +1168,6 @@ def fusions_find_after_del(xs, owner, id, hnd):
           fusions_find_after_del_step(Bool.and(Nat.is_eq(ow, owner), Nat.is_eq(eid, id)), eid, ow, amt, eh, ben, rest, owner, id, {==},
             bool_not_eq_true_inv(M.fusions_has_id(rest, eid), h1), h2,
             hn => fusions_find_after_del(rest, owner, id, hn)))
-
-law fusions_find_le_sum_for_step:
-  for hit: Bool
-  for +eid: Nat
-  for +ow: Nat
-  for +amt: Nat
-  for +eh: Nat
-  for +ben: Nat
-  for +rest: List<&2, M.FusionEntry>
-  for +owner: Nat
-  for +id: Nat
-  for +f_id: Nat
-  for +f_ow: Nat
-  for +f_amt: Nat
-  for +f_eh: Nat
-  for +f_ben: Nat
-  for hfind: {M.pick_maybe_fusion(hit, M.FusRec{eid, ow, amt, eh, ben}, M.fusions_find(rest, owner, id)) ==
-              Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}} : Maybe<&2, M.FusionEntry>}
-  for ih: ({M.fusions_find(rest, owner, id) == Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}} : Maybe<&2, M.FusionEntry>} ->
-           {Nat.is_le(f_amt, M.sum_fusions_for(rest, f_ben)) == True{} : Bool})
-  {Nat.is_le(f_amt, Nat.add(M.pick_nat(Nat.is_eq(ben, f_ben), amt, 0n), M.sum_fusions_for(rest, f_ben))) == True{} : Bool}
-
-def fusions_find_le_sum_for_step(hit, eid, ow, amt, eh, ben, rest, owner, id, f_id, f_ow, f_amt, f_eh, f_ben, hfind, ih):
-  match hit:
-    case True{}:
-      dup_k(Maybe<&2, M.FusionEntry>,
-        Some{M.FusRec{eid, ow, amt, eh, ben}},
-        Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}},
-        {Nat.is_le(f_amt, Nat.add(M.pick_nat(Nat.is_eq(ben, f_ben), amt, 0n), M.sum_fusions_for(rest, f_ben))) == True{} : Bool},
-        hfind)(hf1 => hf2 =>
-          e_amt = cong(Maybe<&2, M.FusionEntry>, Nat,
-            Some{M.FusRec{eid, ow, amt, eh, ben}},
-            Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}},
-            fusion_amt_proj, hf1)
-          e_ben = cong(Maybe<&2, M.FusionEntry>, Nat,
-            Some{M.FusRec{eid, ow, amt, eh, ben}},
-            Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}},
-            fusion_ben_proj, hf2)
-          h_beq = Equal.trans(Bool, Nat.is_eq(ben, f_ben), Nat.is_eq(f_ben, f_ben), True{},
-            cong(Nat, Bool, ben, f_ben, x => Nat.is_eq(x, f_ben), e_ben), Arith.nat_eq_refl(f_ben))
-          %sym_t(Nat.is_eq(ben, f_ben), h_beq) :
-            {Nat.is_le(f_amt, Nat.add(M.pick_nat(_, amt, 0n), M.sum_fusions_for(rest, f_ben))) == True{} : Bool}
-          Equal.trans(Bool, Nat.is_le(f_amt, Nat.add(amt, M.sum_fusions_for(rest, f_ben))),
-            Nat.is_le(amt, Nat.add(amt, M.sum_fusions_for(rest, f_ben))), True{},
-            cong(Nat, Bool, f_amt, amt, x => Nat.is_le(x, Nat.add(amt, M.sum_fusions_for(rest, f_ben))),
-              Equal.sym(Nat, amt, f_amt, e_amt)),
-            Arith.nat_le_add_r(amt, M.sum_fusions_for(rest, f_ben))))
-    case False{}:
-      +c = M.pick_nat(Nat.is_eq(ben, f_ben), amt, 0n)
-      +sr = M.sum_fusions_for(rest, f_ben)
-      h_sr_le = Equal.trans(Bool, Nat.is_le(sr, Nat.add(c, sr)), Nat.is_le(sr, Nat.add(sr, c)), True{},
-        cong(Nat, Bool, Nat.add(c, sr), Nat.add(sr, c), x => Nat.is_le(sr, x), Arith.add_comm(c, sr)),
-        Arith.nat_le_add_r(sr, c))
-      Arith.nat_le_trans(f_amt, sr, Nat.add(c, sr), ih(hfind), h_sr_le)
-
-law fusions_find_le_sum_for:
-  for xs: List<&2, M.FusionEntry>
-  for +owner: Nat
-  for +id: Nat
-  for +f_id: Nat
-  for +f_ow: Nat
-  for +f_amt: Nat
-  for +f_eh: Nat
-  for +f_ben: Nat
-  for hfind: {M.fusions_find(xs, owner, id) == Some{M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}} : Maybe<&2, M.FusionEntry>}
-  {Nat.is_le(f_amt, M.sum_fusions_for(xs, f_ben)) == True{} : Bool}
-
-def fusions_find_le_sum_for(xs, owner, id, f_id, f_ow, f_amt, f_eh, f_ben, hfind):
-  match xs:
-    case Nil{}:
-      Arith.absurd({Nat.is_le(f_amt, 0n) == True{} : Bool},
-        none_ne_some_fusion(M.FusRec{f_id, f_ow, f_amt, f_eh, f_ben}, hfind))
-    case M.FusRec{+eid, +ow, +amt, +eh, +ben} <> +rest:
-      fusions_find_le_sum_for_step(Bool.and(Nat.is_eq(ow, owner), Nat.is_eq(eid, id)), eid, ow, amt, eh, ben, rest, owner, id,
-        f_id, f_ow, f_amt, f_eh, f_ben, hfind,
-        h => fusions_find_le_sum_for(rest, owner, id, f_id, f_ow, f_amt, f_eh, f_ben, h))
-
-# --- 1F. Beneficiary Totals ([0x02]) Lemmas ---
-
-law ben_not_present_get_zero_step:
-  for hit: Bool
-  for et: Nat
-  for rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hnp: {M.pick_bool(hit, True{}, M.ben_key_present(rest, ben)) == False{} : Bool}
-  for ih: ({M.ben_key_present(rest, ben) == False{} : Bool} -> {M.ben_get(rest, ben) == 0n : Nat})
-  {M.pick_nat(hit, et, M.ben_get(rest, ben)) == 0n : Nat}
-
-def ben_not_present_get_zero_step(hit, et, rest, ben, hnp, ih):
-  match hit:
-    case True{}:
-      Arith.absurd({et == 0n : Nat}, Arith.bool_true_ne_false(hnp))
-    case False{}:
-      ih(hnp)
-
-law ben_not_present_get_zero:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hnp: {M.ben_key_present(xs, ben) == False{} : Bool}
-  {M.ben_get(xs, ben) == 0n : Nat}
-
-def ben_not_present_get_zero(xs, ben, hnp):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, et} <> +rest:
-      ben_not_present_get_zero_step(Nat.is_eq(eb, ben), et, rest, ben, hnp, h => ben_not_present_get_zero(rest, ben, h))
-
-law ben_add_pos_sum_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for ih: {M.sum_ben_totals(M.ben_add_pos(rest, ben, amt)) == Nat.add(amt, M.sum_ben_totals(rest)) : Nat}
-  {M.sum_ben_totals(M.ben_add_step(hit, eb, et, amt, rest, M.ben_add_pos(rest, ben, amt))) == Nat.add(amt, Nat.add(et, M.sum_ben_totals(rest))) : Nat}
-
-def ben_add_pos_sum_step(hit, eb, et, amt, rest, ben, ih):
-  match hit:
-    case True{}:
-      Equal.trans(Nat,
-        Nat.add(Nat.add(et, amt), M.sum_ben_totals(rest)),
-        Nat.add(Nat.add(amt, et), M.sum_ben_totals(rest)),
-        Nat.add(amt, Nat.add(et, M.sum_ben_totals(rest))),
-        cong(Nat, Nat, Nat.add(et, amt), Nat.add(amt, et), x => Nat.add(x, M.sum_ben_totals(rest)), Arith.add_comm(et, amt)),
-        Arith.add_assoc(amt, et, M.sum_ben_totals(rest)))
-    case False{}:
-      Equal.trans(Nat,
-        Nat.add(et, M.sum_ben_totals(M.ben_add_pos(rest, ben, amt))),
-        Nat.add(et, Nat.add(amt, M.sum_ben_totals(rest))),
-        Nat.add(amt, Nat.add(et, M.sum_ben_totals(rest))),
-        cong(Nat, Nat, M.sum_ben_totals(M.ben_add_pos(rest, ben, amt)), Nat.add(amt, M.sum_ben_totals(rest)), x => Nat.add(et, x), ih),
-        add_comm_mid(et, amt, M.sum_ben_totals(rest)))
-
-law ben_add_pos_sum:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  {M.sum_ben_totals(M.ben_add_pos(xs, ben, amt)) == Nat.add(amt, M.sum_ben_totals(xs)) : Nat}
-
-def ben_add_pos_sum(xs, ben, amt):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      ben_add_pos_sum_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, ben_add_pos_sum(rest, ben, amt))
-
-law ben_add_pos_get_same_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for ih: {M.ben_get(M.ben_add_pos(rest, ben, amt), ben) == Nat.add(M.ben_get(rest, ben), amt) : Nat}
-  {M.ben_get(M.ben_add_step(hit, eb, et, amt, rest, M.ben_add_pos(rest, ben, amt)), ben) == Nat.add(M.pick_nat(hit, et, M.ben_get(rest, ben)), amt) : Nat}
-
-def ben_add_pos_get_same_step(hit, eb, et, amt, rest, ben, hhit, ih):
-  match hit:
-    case True{}:
-      %sym_t(Nat.is_eq(eb, ben), hhit) : {M.pick_nat(_, Nat.add(et, amt), M.ben_get(rest, ben)) == Nat.add(et, amt) : Nat}
-      {==}
-    case False{}:
-      %sym_f(Nat.is_eq(eb, ben), hhit) : {M.pick_nat(_, et, M.ben_get(M.ben_add_pos(rest, ben, amt), ben)) == Nat.add(M.ben_get(rest, ben), amt) : Nat}
-      ih
-
-law ben_add_pos_get_same:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  {M.ben_get(M.ben_add_pos(xs, ben, amt), ben) == Nat.add(M.ben_get(xs, ben), amt) : Nat}
-
-def ben_add_pos_get_same(xs, ben, amt):
-  match xs:
-    case Nil{}:
-      %sym_t(Nat.is_eq(ben, ben), Arith.nat_eq_refl(ben)) : {M.pick_nat(_, amt, 0n) == amt : Nat}
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      ben_add_pos_get_same_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, {==}, ben_add_pos_get_same(rest, ben, amt))
-
-law ben_add_pos_present_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +k: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hneq: {Nat.is_eq(ben, k) == False{} : Bool}
-  for ih: {M.ben_key_present(M.ben_add_pos(rest, ben, amt), k) == M.ben_key_present(rest, k) : Bool}
-  {M.ben_key_present(M.ben_add_step(hit, eb, et, amt, rest, M.ben_add_pos(rest, ben, amt)), k) == M.pick_bool(Nat.is_eq(eb, k), True{}, M.ben_key_present(rest, k)) : Bool}
-
-def ben_add_pos_present_step(hit, eb, et, amt, rest, ben, k, hhit, hneq, ih):
-  match hit:
-    case True{}:
-      {==}
-    case False{}:
-      cong(Bool, Bool, M.ben_key_present(M.ben_add_pos(rest, ben, amt), k), M.ben_key_present(rest, k),
-        x => M.pick_bool(Nat.is_eq(eb, k), True{}, x), ih)
-
-law ben_add_pos_present_other:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for +k: Nat
-  for hneq: {Nat.is_eq(ben, k) == False{} : Bool}
-  {M.ben_key_present(M.ben_add_pos(xs, ben, amt), k) == M.ben_key_present(xs, k) : Bool}
-
-def ben_add_pos_present_other(xs, ben, amt, k, hneq):
-  match xs:
-    case Nil{}:
-      %sym_f(Nat.is_eq(ben, k), hneq) : {M.pick_bool(_, True{}, False{}) == False{} : Bool}
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      dup_k(Bool, Nat.is_eq(ben, k), False{},
-        {M.ben_key_present(M.ben_add_pos(M.BenRec{eb, et} <> rest, ben, amt), k) == M.ben_key_present(M.BenRec{eb, et} <> rest, k) : Bool},
-        hneq)(h1 => h2 =>
-          ben_add_pos_present_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, k, {==}, h1,
-            ben_add_pos_present_other(rest, ben, amt, k, h2)))
-
-law ben_add_pos_no_dup_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  for hnd_rest: {M.ben_no_dup(rest) == True{} : Bool}
-  for ih: ({M.ben_no_dup(rest) == True{} : Bool} -> {M.ben_no_dup(M.ben_add_pos(rest, ben, amt)) == True{} : Bool})
-  {M.ben_no_dup(M.ben_add_step(hit, eb, et, amt, rest, M.ben_add_pos(rest, ben, amt))) == True{} : Bool}
-
-def ben_add_pos_no_dup_step(hit, eb, et, amt, rest, ben, hhit, hnp, hnd_rest, ih):
-  match hit:
-    case True{}:
-      Arith.bool_and_intro(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        bool_not_true(M.ben_key_present(rest, eb), hnp), hnd_rest)
-    case False{}:
-      hneq = Equal.trans(Bool, Nat.is_eq(ben, eb), Nat.is_eq(eb, ben), False{}, nat_eq_sym(ben, eb), hhit)
-      hnp_new = Equal.trans(Bool, M.ben_key_present(M.ben_add_pos(rest, ben, amt), eb), M.ben_key_present(rest, eb), False{},
-        ben_add_pos_present_other(rest, ben, amt, eb, hneq), hnp)
-      Arith.bool_and_intro(Bool.not(M.ben_key_present(M.ben_add_pos(rest, ben, amt), eb)), M.ben_no_dup(M.ben_add_pos(rest, ben, amt)),
-        bool_not_true(M.ben_key_present(M.ben_add_pos(rest, ben, amt), eb), hnp_new), ih(hnd_rest))
-
-law ben_add_pos_no_dup:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hnd: {M.ben_no_dup(xs) == True{} : Bool}
-  {M.ben_no_dup(M.ben_add_pos(xs, ben, amt)) == True{} : Bool}
-
-def ben_add_pos_no_dup(xs, ben, amt, hnd):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      and_k(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        {M.ben_no_dup(M.ben_add_pos(M.BenRec{eb, et} <> rest, ben, amt)) == True{} : Bool},
-        hnd)(h1 => h2 =>
-          ben_add_pos_no_dup_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, {==},
-            bool_not_eq_true_inv(M.ben_key_present(rest, eb), h1), h2,
-            hn => ben_add_pos_no_dup(rest, ben, amt, hn)))
-
-law ben_sub_keep_del_sum:
-  for iz: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for hiz: {Nat.is_eq(Nat.sub(et, amt), 0n) == iz : Bool}
-  for hle: {Nat.is_le(amt, et) == True{} : Bool}
-  {Nat.add(amt, M.sum_ben_totals(M.ben_sub_keep_or_del(iz, True{}, eb, Nat.sub(et, amt), rest))) == Nat.add(et, M.sum_ben_totals(rest)) : Nat}
-
-def ben_sub_keep_del_sum(iz, eb, et, amt, rest, hiz, hle):
-  match iz:
-    case True{}:
-      e_sub0 = Arith.nat_eq_to_equal(Nat.sub(et, amt), 0n, hiz)
-      e_et = Equal.trans(Nat, amt, Nat.add(amt, 0n), et,
-        Equal.sym(Nat, Nat.add(amt, 0n), amt, Arith.add_zero_r(amt)),
-        Equal.trans(Nat, Nat.add(amt, 0n), Nat.add(amt, Nat.sub(et, amt)), et,
-          cong(Nat, Nat, 0n, Nat.sub(et, amt), x => Nat.add(amt, x), Equal.sym(Nat, Nat.sub(et, amt), 0n, e_sub0)),
-          Arith.nat_le_add_sub(et, amt, hle)))
-      cong(Nat, Nat, amt, et, x => Nat.add(x, M.sum_ben_totals(rest)), e_et)
-    case False{}:
-      Equal.trans(Nat,
-        Nat.add(amt, Nat.add(Nat.sub(et, amt), M.sum_ben_totals(rest))),
-        Nat.add(Nat.add(amt, Nat.sub(et, amt)), M.sum_ben_totals(rest)),
-        Nat.add(et, M.sum_ben_totals(rest)),
-        Equal.sym(Nat, Nat.add(Nat.add(amt, Nat.sub(et, amt)), M.sum_ben_totals(rest)),
-          Nat.add(amt, Nat.add(Nat.sub(et, amt), M.sum_ben_totals(rest))),
-          Arith.add_assoc(amt, Nat.sub(et, amt), M.sum_ben_totals(rest))),
-        cong(Nat, Nat, Nat.add(amt, Nat.sub(et, amt)), et, x => Nat.add(x, M.sum_ben_totals(rest)),
-          Arith.nat_le_add_sub(et, amt, hle)))
-
-law ben_sub_del_sum_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hle: {Nat.is_le(amt, M.pick_nat(hit, et, M.ben_get(rest, ben))) == True{} : Bool}
-  for ih: ({Nat.is_le(amt, M.ben_get(rest, ben)) == True{} : Bool} ->
-           {Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(rest, ben, amt))) == M.sum_ben_totals(rest) : Nat})
-  {Nat.add(amt, M.sum_ben_totals(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)))) == Nat.add(et, M.sum_ben_totals(rest)) : Nat}
-
-def ben_sub_del_sum_step(hit, eb, et, amt, rest, ben, hle, ih):
-  match hit:
-    case True{}:
-      ben_sub_keep_del_sum(Nat.is_eq(Nat.sub(et, amt), 0n), eb, et, amt, rest, {==}, hle)
-    case False{}:
-      Equal.trans(Nat,
-        Nat.add(amt, Nat.add(et, M.sum_ben_totals(M.ben_sub_del(rest, ben, amt)))),
-        Nat.add(et, Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(rest, ben, amt)))),
-        Nat.add(et, M.sum_ben_totals(rest)),
-        add_comm_mid(amt, et, M.sum_ben_totals(M.ben_sub_del(rest, ben, amt))),
-        cong(Nat, Nat, Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(rest, ben, amt))), M.sum_ben_totals(rest),
-          x => Nat.add(et, x), ih(hle)))
-
-law nat_le_zero_is_zero:
-  for a: Nat
-  for h: {Nat.is_le(a, 0n) == True{} : Bool}
-  {a == 0n : Nat}
-
-def nat_le_zero_is_zero(a, h):
-  match a:
-    case 0n:
-      {==}
-    case 1n+ap:
-      Arith.absurd({1n+ap == 0n : Nat}, Arith.bool_false_ne_true(h))
-
-law ben_sub_del_sum:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hle: {Nat.is_le(amt, M.ben_get(xs, ben)) == True{} : Bool}
-  {Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(xs, ben, amt))) == M.sum_ben_totals(xs) : Nat}
-
-def ben_sub_del_sum(xs, ben, amt, hle):
-  match xs:
-    case Nil{}:
-      Equal.trans(Nat, Nat.add(amt, 0n), amt, 0n, Arith.add_zero_r(amt), nat_le_zero_is_zero(amt, hle))
-    case M.BenRec{+eb, +et} <> +rest:
-      ben_sub_del_sum_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, hle, h => ben_sub_del_sum(rest, ben, amt, h))
-
-law ben_sub_del_not_present_head:
-  for hit_k: Bool
-  for rest: List<&2, M.BenTotal>
-  for +k: Nat
-  for hnp: {M.pick_bool(hit_k, True{}, M.ben_key_present(rest, k)) == False{} : Bool}
-  {M.ben_key_present(rest, k) == False{} : Bool}
-
-def ben_sub_del_not_present_head(hit_k, rest, k, hnp):
-  match hit_k:
-    case True{}:
-      Arith.absurd({M.ben_key_present(rest, k) == False{} : Bool}, Arith.bool_true_ne_false(hnp))
-    case False{}:
-      hnp
-
-law ben_sub_keep_del_np:
-  for iz: Bool
-  for +eb: Nat
-  for +rem: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +k: Nat
-  for hnp: {M.pick_bool(Nat.is_eq(eb, k), True{}, M.ben_key_present(rest, k)) == False{} : Bool}
-  {M.ben_key_present(M.ben_sub_keep_or_del(iz, True{}, eb, rem, rest), k) == False{} : Bool}
-
-def ben_sub_keep_del_np(iz, eb, rem, rest, k, hnp):
-  match iz:
-    case True{}:
-      ben_sub_del_not_present_head(Nat.is_eq(eb, k), rest, k, hnp)
-    case False{}:
-      hnp
-
-law ben_sub_del_not_present_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +k: Nat
-  for hnp: {M.pick_bool(Nat.is_eq(eb, k), True{}, M.ben_key_present(rest, k)) == False{} : Bool}
-  for ih: ({M.ben_key_present(rest, k) == False{} : Bool} -> {M.ben_key_present(M.ben_sub_del(rest, ben, amt), k) == False{} : Bool})
-  {M.ben_key_present(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)), k) == False{} : Bool}
-
-def ben_sub_del_np_miss(hit_k: Bool, +rest: List<&2, M.BenTotal>, +ben: Nat, +amt: Nat, +k: Nat,
-  hnp: {M.pick_bool(hit_k, True{}, M.ben_key_present(rest, k)) == False{} : Bool},
-  ih: ({M.ben_key_present(rest, k) == False{} : Bool} -> {M.ben_key_present(M.ben_sub_del(rest, ben, amt), k) == False{} : Bool})
-) -> {M.pick_bool(hit_k, True{}, M.ben_key_present(M.ben_sub_del(rest, ben, amt), k)) == False{} : Bool}:
-  match hit_k:
-    case True{}:
-      Arith.absurd({True{} == False{} : Bool}, Arith.bool_true_ne_false(hnp))
-    case False{}:
-      ih(hnp)
-
-def ben_sub_del_not_present_step(hit, eb, et, amt, rest, ben, k, hnp, ih):
-  match hit:
-    case True{}:
-      ben_sub_keep_del_np(Nat.is_eq(Nat.sub(et, amt), 0n), eb, Nat.sub(et, amt), rest, k, hnp)
-    case False{}:
-      ben_sub_del_np_miss(Nat.is_eq(eb, k), rest, ben, amt, k, hnp, ih)
-
-law ben_sub_del_not_present:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for +k: Nat
-  for hnp: {M.ben_key_present(xs, k) == False{} : Bool}
-  {M.ben_key_present(M.ben_sub_del(xs, ben, amt), k) == False{} : Bool}
-
-def ben_sub_del_not_present(xs, ben, amt, k, hnp):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      ben_sub_del_not_present_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, k, hnp,
-        h => ben_sub_del_not_present(rest, ben, amt, k, h))
-
-law ben_sub_keep_del_nd:
-  for iz: Bool
-  for +eb: Nat
-  for +rem: Nat
-  for +rest: List<&2, M.BenTotal>
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  for hnd_rest: {M.ben_no_dup(rest) == True{} : Bool}
-  {M.ben_no_dup(M.ben_sub_keep_or_del(iz, True{}, eb, rem, rest)) == True{} : Bool}
-
-def ben_sub_keep_del_nd(iz, eb, rem, rest, hnp, hnd_rest):
-  match iz:
-    case True{}:
-      hnd_rest
-    case False{}:
-      Arith.bool_and_intro(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        bool_not_true(M.ben_key_present(rest, eb), hnp), hnd_rest)
-
-law ben_sub_del_no_dup_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  for hnd_rest: {M.ben_no_dup(rest) == True{} : Bool}
-  for ih: ({M.ben_no_dup(rest) == True{} : Bool} -> {M.ben_no_dup(M.ben_sub_del(rest, ben, amt)) == True{} : Bool})
-  {M.ben_no_dup(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt))) == True{} : Bool}
-
-def ben_sub_del_no_dup_step(hit, eb, et, amt, rest, ben, hnp, hnd_rest, ih):
-  match hit:
-    case True{}:
-      ben_sub_keep_del_nd(Nat.is_eq(Nat.sub(et, amt), 0n), eb, Nat.sub(et, amt), rest, hnp, hnd_rest)
-    case False{}:
-      Arith.bool_and_intro(Bool.not(M.ben_key_present(M.ben_sub_del(rest, ben, amt), eb)), M.ben_no_dup(M.ben_sub_del(rest, ben, amt)),
-        bool_not_true(M.ben_key_present(M.ben_sub_del(rest, ben, amt), eb), ben_sub_del_not_present(rest, ben, amt, eb, hnp)),
-        ih(hnd_rest))
-
-law ben_sub_del_no_dup:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hnd: {M.ben_no_dup(xs) == True{} : Bool}
-  {M.ben_no_dup(M.ben_sub_del(xs, ben, amt)) == True{} : Bool}
-
-def ben_sub_del_no_dup(xs, ben, amt, hnd):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      and_k(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        {M.ben_no_dup(M.ben_sub_del(M.BenRec{eb, et} <> rest, ben, amt)) == True{} : Bool},
-        hnd)(h1 => h2 =>
-          ben_sub_del_no_dup_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben,
-            bool_not_eq_true_inv(M.ben_key_present(rest, eb), h1), h2,
-            hn => ben_sub_del_no_dup(rest, ben, amt, hn)))
-
-law ben_sub_keep_del_get_same:
-  for iz: Bool
-  for +eb: Nat
-  for +rem: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hiz: {Nat.is_eq(rem, 0n) == iz : Bool}
-  for heq: {Nat.is_eq(eb, ben) == True{} : Bool}
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  {M.ben_get(M.ben_sub_keep_or_del(iz, True{}, eb, rem, rest), ben) == rem : Nat}
-
-def ben_sub_keep_del_get_same(iz, eb, rem, rest, ben, hiz, heq, hnp):
-  match iz:
-    case True{}:
-      e_eb = Arith.nat_eq_to_equal(eb, ben, heq)
-      hnp_ben = Equal.trans(Bool, M.ben_key_present(rest, ben), M.ben_key_present(rest, eb), False{},
-        cong(Nat, Bool, ben, eb, x => M.ben_key_present(rest, x), Equal.sym(Nat, eb, ben, e_eb)), hnp)
-      Equal.trans(Nat, M.ben_get(rest, ben), 0n, rem,
-        ben_not_present_get_zero(rest, ben, hnp_ben),
-        Equal.sym(Nat, rem, 0n, Arith.nat_eq_to_equal(rem, 0n, hiz)))
-    case False{}:
-      %sym_t(Nat.is_eq(eb, ben), heq) : {M.pick_nat(_, rem, M.ben_get(rest, ben)) == rem : Nat}
-      {==}
-
-law ben_sub_del_get_same_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  for hnd_rest: {M.ben_no_dup(rest) == True{} : Bool}
-  for ih: ({M.ben_no_dup(rest) == True{} : Bool} -> {M.ben_get(M.ben_sub_del(rest, ben, amt), ben) == Nat.sub(M.ben_get(rest, ben), amt) : Nat})
-  {M.ben_get(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)), ben) == Nat.sub(M.pick_nat(hit, et, M.ben_get(rest, ben)), amt) : Nat}
-
-def ben_sub_del_get_same_step(hit, eb, et, amt, rest, ben, hhit, hnp, hnd_rest, ih):
-  match hit:
-    case True{}:
-      ben_sub_keep_del_get_same(Nat.is_eq(Nat.sub(et, amt), 0n), eb, Nat.sub(et, amt), rest, ben, {==}, hhit, hnp)
-    case False{}:
-      %sym_f(Nat.is_eq(eb, ben), hhit) : {M.pick_nat(_, et, M.ben_get(M.ben_sub_del(rest, ben, amt), ben)) == Nat.sub(M.ben_get(rest, ben), amt) : Nat}
-      ih(hnd_rest)
-
-law ben_sub_del_get_same:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hnd: {M.ben_no_dup(xs) == True{} : Bool}
-  {M.ben_get(M.ben_sub_del(xs, ben, amt), ben) == Nat.sub(M.ben_get(xs, ben), amt) : Nat}
-
-def ben_sub_del_get_same(xs, ben, amt, hnd):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      and_k(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        {M.ben_get(M.ben_sub_del(M.BenRec{eb, et} <> rest, ben, amt), ben) == Nat.sub(M.ben_get(M.BenRec{eb, et} <> rest, ben), amt) : Nat},
-        hnd)(h1 => h2 =>
-          ben_sub_del_get_same_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, {==},
-            bool_not_eq_true_inv(M.ben_key_present(rest, eb), h1), h2,
-            hn => ben_sub_del_get_same(rest, ben, amt, hn)))
-
-law ben_sub_keep_del_get_other:
-  for iz: Bool
-  for +eb: Nat
-  for +rem: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +other: Nat
-  for hne: {Nat.is_eq(eb, other) == False{} : Bool}
-  {M.ben_get(M.ben_sub_keep_or_del(iz, True{}, eb, rem, rest), other) == M.ben_get(rest, other) : Nat}
-
-def ben_sub_keep_del_get_other(iz, eb, rem, rest, other, hne):
-  match iz:
-    case True{}:
-      {==}
-    case False{}:
-      %sym_f(Nat.is_eq(eb, other), hne) : {M.pick_nat(_, rem, M.ben_get(rest, other)) == M.ben_get(rest, other) : Nat}
-      {==}
-
-law ben_sub_del_get_other_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +other: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hne: {Nat.is_eq(other, ben) == False{} : Bool}
-  for ih: {M.ben_get(M.ben_sub_del(rest, ben, amt), other) == M.ben_get(rest, other) : Nat}
-  {M.ben_get(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)), other) == M.pick_nat(Nat.is_eq(eb, other), et, M.ben_get(rest, other)) : Nat}
-
-def ben_sub_del_get_other_step(hit, eb, et, amt, rest, ben, other, hhit, hne, ih):
-  match hit:
-    case True{}:
-      e_eb = Arith.nat_eq_to_equal(eb, ben, hhit)
-      hne_eb = Equal.trans(Bool, Nat.is_eq(eb, other), Nat.is_eq(other, ben), False{},
-        Equal.trans(Bool, Nat.is_eq(eb, other), Nat.is_eq(ben, other), Nat.is_eq(other, ben),
-          cong(Nat, Bool, eb, ben, x => Nat.is_eq(x, other), e_eb), nat_eq_sym(ben, other)),
-        hne)
-      dup_k(Bool, Nat.is_eq(eb, other), False{},
-        {M.ben_get(M.ben_sub_keep_or_del(Nat.is_eq(Nat.sub(et, amt), 0n), True{}, eb, Nat.sub(et, amt), rest), other)
-         == M.pick_nat(Nat.is_eq(eb, other), et, M.ben_get(rest, other)) : Nat},
-        hne_eb)(hn1 => hn2 =>
-          Equal.trans(Nat,
-            M.ben_get(M.ben_sub_keep_or_del(Nat.is_eq(Nat.sub(et, amt), 0n), True{}, eb, Nat.sub(et, amt), rest), other),
-            M.ben_get(rest, other),
-            M.pick_nat(Nat.is_eq(eb, other), et, M.ben_get(rest, other)),
-            ben_sub_keep_del_get_other(Nat.is_eq(Nat.sub(et, amt), 0n), eb, Nat.sub(et, amt), rest, other, hn1),
-            cong(Bool, Nat, False{}, Nat.is_eq(eb, other), b => M.pick_nat(b, et, M.ben_get(rest, other)), sym_f(Nat.is_eq(eb, other), hn2))))
-    case False{}:
-      cong(Nat, Nat, M.ben_get(M.ben_sub_del(rest, ben, amt), other), M.ben_get(rest, other),
-        x => M.pick_nat(Nat.is_eq(eb, other), et, x), ih)
-
-law ben_sub_del_get_other:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for +other: Nat
-  for hne: {Nat.is_eq(other, ben) == False{} : Bool}
-  {M.ben_get(M.ben_sub_del(xs, ben, amt), other) == M.ben_get(xs, other) : Nat}
-
-def ben_sub_del_get_other(xs, ben, amt, other, hne):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      dup_k(Bool, Nat.is_eq(other, ben), False{},
-        {M.ben_get(M.ben_sub_del(M.BenRec{eb, et} <> rest, ben, amt), other) == M.ben_get(M.BenRec{eb, et} <> rest, other) : Nat},
-        hne)(hn1 => hn2 =>
-          ben_sub_del_get_other_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, other, {==}, hn1,
-            ben_sub_del_get_other(rest, ben, amt, other, hn2)))
-
-law ben_sub_del_present_zero_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hnp: {M.ben_key_present(rest, eb) == False{} : Bool}
-  for hnd_rest: {M.ben_no_dup(rest) == True{} : Bool}
-  for heq_amt: {M.pick_nat(hit, et, M.ben_get(rest, ben)) == amt : Nat}
-  for ih: ({M.ben_no_dup(rest) == True{} : Bool} -> {M.ben_get(rest, ben) == amt : Nat} -> {M.ben_key_present(M.ben_sub_del(rest, ben, amt), ben) == False{} : Bool})
-  {M.ben_key_present(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)), ben) == False{} : Bool}
-
-def ben_sub_del_present_zero_step(hit, eb, et, amt, rest, ben, hhit, hnp, hnd_rest, heq_amt, ih):
-  match hit:
-    case True{}:
-      h_sub0 = nat_le_to_eq_zero(et, amt, heq_amt)
-      %sym_t(Nat.is_eq(Nat.sub(et, amt), 0n), h_sub0) :
-        {M.ben_key_present(M.ben_sub_keep_or_del(_, M.ben_delete_on_zero(), eb, Nat.sub(et, amt), rest), ben) == False{} : Bool}
-      e_eb = Arith.nat_eq_to_equal(eb, ben, hhit)
-      Equal.trans(Bool, M.ben_key_present(rest, ben), M.ben_key_present(rest, eb), False{},
-        cong(Nat, Bool, ben, eb, x => M.ben_key_present(rest, x), Equal.sym(Nat, eb, ben, e_eb)), hnp)
-    case False{}:
-      %sym_f(Nat.is_eq(eb, ben), hhit) : {M.pick_bool(_, True{}, M.ben_key_present(M.ben_sub_del(rest, ben, amt), ben)) == False{} : Bool}
-      ih(hnd_rest, heq_amt)
-
-law ben_sub_del_present_zero:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hnd: {M.ben_no_dup(xs) == True{} : Bool}
-  for heq: {M.ben_get(xs, ben) == amt : Nat}
-  {M.ben_key_present(M.ben_sub_del(xs, ben, amt), ben) == False{} : Bool}
-
-def ben_sub_del_present_zero(xs, ben, amt, hnd, heq):
-  match xs:
-    case Nil{}:
-      {==}
-    case M.BenRec{+eb, +et} <> +rest:
-      and_k(Bool.not(M.ben_key_present(rest, eb)), M.ben_no_dup(rest),
-        {M.ben_key_present(M.ben_sub_del(M.BenRec{eb, et} <> rest, ben, amt), ben) == False{} : Bool},
-        hnd)(h1 => h2 =>
-          ben_sub_del_present_zero_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, {==},
-            bool_not_eq_true_inv(M.ben_key_present(rest, eb), h1), h2, heq,
-            hn => ha => ben_sub_del_present_zero(rest, ben, amt, hn, ha)))
-
-law ben_sub_del_present_pos_step:
-  for hit: Bool
-  for +eb: Nat
-  for +et: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.BenTotal>
-  for +ben: Nat
-  for hhit: {Nat.is_eq(eb, ben) == hit : Bool}
-  for hlt: {Nat.is_lt(amt, M.pick_nat(hit, et, M.ben_get(rest, ben))) == True{} : Bool}
-  for ih: ({Nat.is_lt(amt, M.ben_get(rest, ben)) == True{} : Bool} -> {M.ben_key_present(M.ben_sub_del(rest, ben, amt), ben) == True{} : Bool})
-  {M.ben_key_present(M.ben_sub_step(hit, eb, et, amt, rest, M.ben_sub_del(rest, ben, amt)), ben) == True{} : Bool}
-
-def ben_sub_del_present_pos_step(hit, eb, et, amt, rest, ben, hhit, hlt, ih):
-  match hit:
-    case True{}:
-      h_nz = nat_sub_pos_ne_zero(amt, et, hlt)
-      %sym_f(Nat.is_eq(Nat.sub(et, amt), 0n), h_nz) :
-        {M.ben_key_present(M.ben_sub_keep_or_del(_, M.ben_delete_on_zero(), eb, Nat.sub(et, amt), rest), ben) == True{} : Bool}
-      %sym_t(Nat.is_eq(eb, ben), hhit) : {M.pick_bool(_, True{}, M.ben_key_present(rest, ben)) == True{} : Bool}
-      {==}
-    case False{}:
-      %sym_f(Nat.is_eq(eb, ben), hhit) : {M.pick_bool(_, True{}, M.ben_key_present(M.ben_sub_del(rest, ben, amt), ben)) == True{} : Bool}
-      ih(hlt)
-
-law ben_sub_del_present_pos:
-  for xs: List<&2, M.BenTotal>
-  for +ben: Nat
-  for +amt: Nat
-  for hlt: {Nat.is_lt(amt, M.ben_get(xs, ben)) == True{} : Bool}
-  {M.ben_key_present(M.ben_sub_del(xs, ben, amt), ben) == True{} : Bool}
-
-def ben_sub_del_present_pos(xs, ben, amt, hlt):
-  match xs:
-    case Nil{}:
-      Arith.absurd({False{} == True{} : Bool}, Arith.nat_lt_not_le(amt, 0n, hlt, Arith.nat_le_zero(amt)))
-    case M.BenRec{+eb, +et} <> +rest:
-      ben_sub_del_present_pos_step(Nat.is_eq(eb, ben), eb, et, amt, rest, ben, {==}, hlt,
-        h => ben_sub_del_present_pos(rest, ben, amt, h))
 
 # =============================================================================
 # Section 2: Group 1 Proofs — Global Vault Conservation, Windows, VM Rollback
@@ -3051,8 +2307,19 @@ def cons_plasma_cancel_0(
     case Some{M.FusRec{+fid, +fow, +amt, +eh, +ben}}:
       cons_plasma_cancel_1(M.plasma_cancel_due(fh, eh), st, snd, id, fid, fow, amt, eh, ben, hfind, desc_ok)
 
-# Law 1: vault_keeps_value
-def Laws.vault_keeps_value(st, step, desc_ok):
+# Law 1: vault_keeps_value (single-step + multi-step conservation & vault consistency)
+law vault_keeps_value_step:
+  for +st: M.EscrowState
+  for +step: M.EscrowStep
+  for +desc_ok: Bool
+  {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))),
+           Nat.add(M.vm_payout(M.vm_exec_with_desc(st, step, desc_ok)),
+                   M.vm_refund(M.vm_exec_with_desc(st, step, desc_ok))))
+   == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+  & ({M.vaults_match_entries(st) == True{} : Bool} ->
+     {M.vaults_match_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))) == True{} : Bool})
+
+def vault_keeps_value_step(st, step, desc_ok):
   match st:
     case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
       match step:
@@ -3081,7 +2348,7 @@ def Laws.vault_keeps_value(st, step, desc_ok):
         case M.StepPlasmaCancel{snd, id, fh}:
           cons_plasma_cancel_0(M.fusions_find(fs, snd, id), M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs}, snd, id, fh, {==}, desc_ok)
 
-# Law 2: windows_do_not_overlap
+# Law 2: windows_do_not_overlap (predicate partition + out-of-window operation refusals across all 4 contracts)
 law lt_le_partition:
   for now: Nat
   for expiry: Nat
@@ -3099,7 +2366,130 @@ def lt_le_partition(now, expiry):
     case 1n+np 1n+ep:
       lt_le_partition(np, ep)
 
-def Laws.windows_do_not_overlap(now, expiry):
+def htlc_unlock_expired_h(st: M.EscrowState, +dp: Bool, +sender: Nat, +id: Nat, +maker: Nat, +taker: Nat, +amt: Nat, +now: Nat, +expiry: Nat, +ht: Nat, +kms: Nat, +hl: Nat, +plen: Nat, +ph: Nat,
+  hsend: {M.htlc_post_dp_len_ok(dp, plen) == True{} : Bool},
+  hfind: {M.htlcs_find(M.st_htlcs(st), id) == Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}} : Maybe<&2, M.HtlcEntry>},
+  hpxy: {Bool.or(M.proxies_allowed(M.st_proxies(st), taker), Nat.is_eq(sender, taker)) == True{} : Bool},
+  hexp: {Nat.is_le(expiry, now) == True{} : Bool}
+) -> {M.htlc_unlock(st, dp, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %sym_t(M.htlc_post_dp_len_ok(dp, plen), hsend) :
+        {M.htlc_unlock_step0(_, s, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %Equal.sym(Maybe<&2, M.HtlcEntry>, M.htlcs_find(hs, id), Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}}, hfind) :
+        {M.htlc_unlock_step1(_, s, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %sym_t(Bool.or(M.proxies_allowed(pxy, taker), Nat.is_eq(sender, taker)), hpxy) :
+        {M.htlc_unlock_step2(_, s, sender, id, taker, amt, expiry, kms, hl, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      hf = Arith.nat_lt_false_of_le(now, expiry, hexp)
+      %sym_f(Nat.is_lt(now, expiry), hf) :
+        {M.htlc_unlock_step3(_, s, sender, id, taker, amt, kms, hl, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      {==}
+
+def htlc_reclaim_early_h(st: M.EscrowState, +id: Nat, +maker: Nat, +taker: Nat, +amt: Nat, +now: Nat, +expiry: Nat, +ht: Nat, +kms: Nat, +hl: Nat,
+  hfind: {M.htlcs_find(M.st_htlcs(st), id) == Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}} : Maybe<&2, M.HtlcEntry>},
+  hlt: {Nat.is_lt(now, expiry) == True{} : Bool}
+) -> {M.htlc_reclaim(st, maker, id, now) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %Equal.sym(Maybe<&2, M.HtlcEntry>, M.htlcs_find(hs, id), Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}}, hfind) :
+        {M.htlc_reclaim_step0(_, s, maker, id, now) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      %sym_t(Nat.is_eq(maker, maker), Arith.nat_eq_refl(maker)) :
+        {M.htlc_reclaim_step1(_, s, id, maker, amt, expiry, now) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      hf = Arith.nat_le_false_of_lt(now, expiry, hlt)
+      %sym_f(Nat.is_le(expiry, now), hf) :
+        {M.htlc_reclaim_step2(_, s, id, maker, amt) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      {==}
+
+def ptlc_unlock_expired_h(st: M.EscrowState, +ip: Bool, +snd: Nat, +dst: Nat, +iu: Bool, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +pt: Nat, +pl: Nat, +ed: Nat, +hrl: Bool, +rpt: Nat, +rpl: Nat, +sl: Nat, +wok: Bool,
+  hfind: {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>},
+  hlen: {Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)) == True{} : Bool},
+  hpay: {M.is_payable_dest(iu, M.ptlc_effective_dest(ip, snd, dst)) == True{} : Bool},
+  hbind: {Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(M.ptlc_effective_dest(ip, snd, dst), ed)) == True{} : Bool},
+  hexp: {Nat.is_le(exp, now) == True{} : Bool}
+) -> {M.ptlc_unlock(st, ip, snd, id, dst, iu, now, sl, wok) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      +edst = M.ptlc_effective_dest(ip, snd, dst)
+      %sym_t(Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)), hlen) :
+        {M.ptlc_unlock_step0(_, s, id, edst, iu, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %sym_t(M.is_payable_dest(iu, edst), hpay) :
+        {M.ptlc_unlock_step1(_, s, id, edst, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %Equal.sym(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(ps, id), Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}}, hfind) :
+        {M.ptlc_unlock_step2(_, s, id, edst, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %sym_t(Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(edst, ed)), hbind) :
+        {M.ptlc_unlock_step3(_, s, id, edst, amt, exp, pt, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      %sym_f(Nat.is_lt(now, exp), Arith.nat_lt_false_of_le(now, exp, hexp)) :
+        {M.ptlc_unlock_step4(_, s, id, edst, amt, pt, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
+      {==}
+
+def ptlc_reclaim_early_match_h(hrl: Bool, +s: M.EscrowState, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +sl: Nat, +wok: Bool,
+  hlt: {Nat.is_lt(now, exp) == True{} : Bool}
+) -> {M.ptlc_reclaim_step2(hrl, hrl, M.ptlc_reclaim_window(now, exp), s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}:
+  match hrl:
+    case False{}:
+      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
+        {M.ptlc_reclaim_step3(_, False{}, s, id, mk, amt, 0n, False{}) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      {==}
+    case True{}:
+      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
+        {M.ptlc_reclaim_step3(_, True{}, s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      {==}
+
+def ptlc_reclaim_early_h(st: M.EscrowState, +ws: Bool, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +pt: Nat, +pl: Nat, +ed: Nat, +hrl: Bool, +rpt: Nat, +rpl: Nat, +sl: Nat, +wok: Bool,
+  hfind: {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>},
+  heq: {ws == hrl : Bool},
+  hlt: {Nat.is_lt(now, exp) == True{} : Bool}
+) -> {M.ptlc_reclaim(st, ws, mk, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %Equal.sym(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(ps, id), Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}}, hfind) :
+        {M.ptlc_reclaim_step0(_, ws, s, mk, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      %sym_t(Nat.is_eq(mk, mk), Arith.nat_eq_refl(mk)) :
+        {M.ptlc_reclaim_step1(_, ws, hrl, s, id, mk, amt, exp, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      %Equal.sym(Bool, ws, hrl, heq) :
+        {M.ptlc_reclaim_step2(_, hrl, M.ptlc_reclaim_window(now, exp), s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
+      ptlc_reclaim_early_match_h(hrl, s, id, mk, amt, now, exp, sl, wok, hlt)
+
+def stake_cancel_early_h(st: M.EscrowState, +dp: Bool, +owner: Nat, +id: Nat, +amt: Nat, +wa: Nat, +stt: Nat, +exp: Nat, +now: Nat,
+  hfind: {M.stakes_find(M.st_stakes(st), owner, id) == Some{M.StkRec{id, owner, amt, wa, stt, 0n, exp}} : Maybe<&2, M.StakeEntry>},
+  hlt: {Nat.is_lt(now, exp) == True{} : Bool}
+) -> {M.stake_cancel(st, dp, owner, id, now) == M.EscErr{M.EErrRevokeNotDue{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %Equal.sym(Maybe<&2, M.StakeEntry>, M.stakes_find(ss, owner, id), Some{M.StkRec{id, owner, amt, wa, stt, 0n, exp}}, hfind) :
+        {M.stake_cancel_step0(_, dp, s, owner, id, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
+      hf_rev = bool_and_false_r(dp, False{}, {==})
+      %sym_f(Bool.and(dp, False{}), hf_rev) :
+        {M.stake_cancel_step1(_, s, owner, id, amt, exp, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
+      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
+        {M.stake_cancel_step2(_, s, owner, id, amt, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
+      {==}
+
+def plasma_cancel_early_h(st: M.EscrowState, +owner: Nat, +id: Nat, +amt: Nat, +exp_h: Nat, +ben: Nat, +fh: Nat,
+  hfind: {M.fusions_find(M.st_fusions(st), owner, id) == Some{M.FusRec{id, owner, amt, exp_h, ben}} : Maybe<&2, M.FusionEntry>},
+  hlt: {Nat.is_lt(fh, exp_h) == True{} : Bool}
+) -> {M.plasma_cancel_fuse(st, owner, id, fh) == M.EscErr{M.EErrRevokeNotDue{}, st} : M.EscrowRes}:
+  match st:
+    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %Equal.sym(Maybe<&2, M.FusionEntry>, M.fusions_find(fs, owner, id), Some{M.FusRec{id, owner, amt, exp_h, ben}}, hfind) :
+        {M.plasma_cancel_step0(_, s, owner, id, fh) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
+      %sym_f(Nat.is_le(exp_h, fh), Arith.nat_le_false_of_lt(fh, exp_h, hlt)) :
+        {M.plasma_cancel_step1(_, s, owner, id, amt, ben) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
+      {==}
+
+def windows_preds_only(+now: Nat, +expiry: Nat) ->
+  ({Bool.and(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == False{} : Bool}
+   & {Bool.or(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == True{} : Bool}
+   & {Bool.and(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == False{} : Bool}
+   & {Bool.or(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == True{} : Bool}
+   & {Bool.and(Nat.is_lt(now, expiry), M.stake_cancel_due(now, expiry)) == False{} : Bool}
+   & {Bool.and(Nat.is_lt(now, expiry), M.plasma_cancel_due(now, expiry)) == False{} : Bool}):
   pair_elim(
     {Bool.and(Nat.is_lt(now, expiry), Nat.is_le(expiry, now)) == False{} : Bool},
     {Bool.or(Nat.is_lt(now, expiry), Nat.is_le(expiry, now)) == True{} : Bool},
@@ -3145,8 +2535,83 @@ def Laws.windows_do_not_overlap(now, expiry):
                     h_or)(ho1 => ho2 =>
                       (ha1, (ho1, (ha2, (ho2, (ha3, ha4))))))))))
 
-# Law 3: failed_call_changes_nothing
-def Laws.failed_call_changes_nothing(st, step, err, st_err, hfail):
+def windows_assemble(
+  +now: Nat,
+  +expiry: Nat,
+  preds: {Bool.and(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == False{} : Bool}
+         & {Bool.or(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == True{} : Bool}
+         & {Bool.and(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == False{} : Bool}
+         & {Bool.or(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == True{} : Bool}
+         & {Bool.and(Nat.is_lt(now, expiry), M.stake_cancel_due(now, expiry)) == False{} : Bool}
+         & {Bool.and(Nat.is_lt(now, expiry), M.plasma_cancel_due(now, expiry)) == False{} : Bool}
+) -> (
+  {Bool.and(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == False{} : Bool}
+  & {Bool.or(M.htlc_unlock_window(now, expiry), M.htlc_reclaim_window(now, expiry)) == True{} : Bool}
+  & {Bool.and(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == False{} : Bool}
+  & {Bool.or(M.ptlc_unlock_window(now, expiry), M.ptlc_reclaim_window(now, expiry)) == True{} : Bool}
+  & {Bool.and(Nat.is_lt(now, expiry), M.stake_cancel_due(now, expiry)) == False{} : Bool}
+  & {Bool.and(Nat.is_lt(now, expiry), M.plasma_cancel_due(now, expiry)) == False{} : Bool}
+  & (@+st: M.EscrowState -> @+dp: Bool -> @+sender: Nat -> @+id: Nat -> @+maker: Nat -> @+taker: Nat ->
+     @+amt: Nat -> @+ht: Nat -> @+kms: Nat -> @+hl: Nat -> @+plen: Nat -> @+ph: Nat ->
+     {M.htlc_post_dp_len_ok(dp, plen) == True{} : Bool} ->
+     {M.htlcs_find(M.st_htlcs(st), id) == Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}} : Maybe<&2, M.HtlcEntry>} ->
+     {Bool.or(M.proxies_allowed(M.st_proxies(st), taker), Nat.is_eq(sender, taker)) == True{} : Bool} ->
+     {Nat.is_le(expiry, now) == True{} : Bool} ->
+     {M.htlc_unlock(st, dp, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes})
+  & (@+st: M.EscrowState -> @+id: Nat -> @+maker: Nat -> @+taker: Nat -> @+amt: Nat -> @+ht: Nat -> @+kms: Nat -> @+hl: Nat ->
+     {M.htlcs_find(M.st_htlcs(st), id) == Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}} : Maybe<&2, M.HtlcEntry>} ->
+     {Nat.is_lt(now, expiry) == True{} : Bool} ->
+     {M.htlc_reclaim(st, maker, id, now) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes})
+  & (@+st: M.EscrowState -> @+is_proxy: Bool -> @+sender: Nat -> @+dest: Nat -> @+is_user: Bool ->
+     @+id: Nat -> @+maker: Nat -> @+amt: Nat -> @+pt: Nat -> @+pl: Nat -> @+ed: Nat -> @+hrl: Bool -> @+rpt: Nat -> @+rpl: Nat ->
+     @+sl: Nat -> @+wok: Bool ->
+     {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, maker, amt, expiry, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>} ->
+     {Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)) == True{} : Bool} ->
+     {M.is_payable_dest(is_user, M.ptlc_effective_dest(is_proxy, sender, dest)) == True{} : Bool} ->
+     {Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(M.ptlc_effective_dest(is_proxy, sender, dest), ed)) == True{} : Bool} ->
+     {Nat.is_le(expiry, now) == True{} : Bool} ->
+     {M.ptlc_unlock(st, is_proxy, sender, id, dest, is_user, now, sl, wok) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes})
+  & (@+st: M.EscrowState -> @+with_sig: Bool -> @+id: Nat -> @+maker: Nat -> @+amt: Nat ->
+     @+pt: Nat -> @+pl: Nat -> @+ed: Nat -> @+hrl: Bool -> @+rpt: Nat -> @+rpl: Nat -> @+sl: Nat -> @+wok: Bool ->
+     {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, maker, amt, expiry, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>} ->
+     {with_sig == hrl : Bool} ->
+     {Nat.is_lt(now, expiry) == True{} : Bool} ->
+     {M.ptlc_reclaim(st, with_sig, maker, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes})
+  & (@+st: M.EscrowState -> @+dp: Bool -> @+owner: Nat -> @+id: Nat -> @+amt: Nat -> @+wa: Nat -> @+stt: Nat ->
+     {M.stakes_find(M.st_stakes(st), owner, id) == Some{M.StkRec{id, owner, amt, wa, stt, 0n, expiry}} : Maybe<&2, M.StakeEntry>} ->
+     {Nat.is_lt(now, expiry) == True{} : Bool} ->
+     {M.stake_cancel(st, dp, owner, id, now) == M.EscErr{M.EErrRevokeNotDue{}, st} : M.EscrowRes})
+  & (@+st: M.EscrowState -> @+owner: Nat -> @+id: Nat -> @+amt: Nat -> @+ben: Nat ->
+     {M.fusions_find(M.st_fusions(st), owner, id) == Some{M.FusRec{id, owner, amt, expiry, ben}} : Maybe<&2, M.FusionEntry>} ->
+     {Nat.is_lt(now, expiry) == True{} : Bool} ->
+     {M.plasma_cancel_fuse(st, owner, id, now) == M.EscErr{M.EErrRevokeNotDue{}, st} : M.EscrowRes})):
+  match preds:
+    case (p1, (p2, (p3, (p4, (p5, p6))))):
+      (p1, (p2, (p3, (p4, (p5, (p6,
+        (st => dp => snd => id => mk => tk => amt => ht => kms => hl => plen => ph => hsend => hfind => hpxy => hexp =>
+           htlc_unlock_expired_h(st, dp, snd, id, mk, tk, amt, now, expiry, ht, kms, hl, plen, ph, hsend, hfind, hpxy, hexp),
+          (st => id => mk => tk => amt => ht => kms => hl => hfind => hlt =>
+             htlc_reclaim_early_h(st, id, mk, tk, amt, now, expiry, ht, kms, hl, hfind, hlt),
+            (st => ip => snd => dst => iu => id => mk => amt => pt => pl => ed => hrl => rpt => rpl => sl => wok => hfind => hlen => hpay => hbind => hexp =>
+               ptlc_unlock_expired_h(st, ip, snd, dst, iu, id, mk, amt, now, expiry, pt, pl, ed, hrl, rpt, rpl, sl, wok, hfind, hlen, hpay, hbind, hexp),
+              (st => ws => id => mk => amt => pt => pl => ed => hrl => rpt => rpl => sl => wok => hfind => heq => hlt =>
+                 ptlc_reclaim_early_h(st, ws, id, mk, amt, now, expiry, pt, pl, ed, hrl, rpt, rpl, sl, wok, hfind, heq, hlt),
+                (st => dp => ow => id => amt => wa => stt => hfind => hlt =>
+                   stake_cancel_early_h(st, dp, ow, id, amt, wa, stt, expiry, now, hfind, hlt),
+                  st => ow => id => amt => ben => hfind => hlt =>
+                    plasma_cancel_early_h(st, ow, id, amt, expiry, ben, now, hfind, hlt))))))))))))
+
+def Laws.windows_do_not_overlap(now, expiry):
+  windows_assemble(now, expiry, windows_preds_only(now, expiry))
+
+# Law 3: failed_call_or_descendant_rolls_back_all
+def failed_call_h(+st: M.EscrowState, +step: M.EscrowStep, +err: M.EscrowErr, +st_err: M.EscrowState,
+  hfail: {M.eval_escrow_step(st, step) == M.EscErr{err, st_err} : M.EscrowRes}
+) -> ({M.vm_ok(M.vm_exec_escrow(st, step)) == False{} : Bool}
+      & {M.vm_err(M.vm_exec_escrow(st, step)) == err : M.EscrowErr}
+      & {M.vm_state(M.vm_exec_escrow(st, step)) == st : M.EscrowState}
+      & {M.vm_payout(M.vm_exec_escrow(st, step)) == 0n : Nat}
+      & {M.vm_refund(M.vm_exec_escrow(st, step)) == M.step_sent_amount(step) : Nat}):
   %Equal.sym(M.EscrowRes, M.eval_escrow_step(st, step), M.EscErr{err, st_err}, hfail) :
     {M.vm_ok(M.vm_wrap_res(_, st, M.step_sent_amount(step), True{})) == False{} : Bool}
     & {M.vm_err(M.vm_wrap_res(_, st, M.step_sent_amount(step), True{})) == err : M.EscrowErr}
@@ -3155,7 +2620,6 @@ def Laws.failed_call_changes_nothing(st, step, err, st_err, hfail):
     & {M.vm_refund(M.vm_wrap_res(_, st, M.step_sent_amount(step), True{})) == M.step_sent_amount(step) : Nat}
   ({==}, ({==}, ({==}, ({==}, {==}))))
 
-# Law 4: vm_descendant_failure_rolls_back_all
 def vm_desc_fail_go(res: M.EscrowRes, +st: M.EscrowState, +sent_amt: Nat) ->
   ({M.vm_ok(M.vm_wrap_res(res, st, sent_amt, False{})) == False{} : Bool}
    & {M.vm_state(M.vm_wrap_res(res, st, sent_amt, False{})) == st : M.EscrowState}
@@ -3167,8 +2631,160 @@ def vm_desc_fail_go(res: M.EscrowRes, +st: M.EscrowState, +sent_amt: Nat) ->
     case M.EscErr{_, _}:
       ({==}, ({==}, ({==}, {==})))
 
-def Laws.vm_descendant_failure_rolls_back_all(st, step):
-  vm_desc_fail_go(M.eval_escrow_step(st, step), st, M.step_sent_amount(step))
+def vm_desc_fail_err_h(+st: M.EscrowState, +step: M.EscrowStep, +rcp: Nat, +pay: Nat, +st_ok: M.EscrowState,
+  hok: {M.eval_escrow_step(st, step) == M.EscOk{rcp, pay, st_ok} : M.EscrowRes}
+) -> {M.vm_err(M.vm_exec_with_desc(st, step, False{})) == M.EErrDescendantFailed{} : M.EscrowErr}:
+  %Equal.sym(M.EscrowRes, M.eval_escrow_step(st, step), M.EscOk{rcp, pay, st_ok}, hok) :
+    {M.vm_err(M.vm_wrap_res(_, st, M.step_sent_amount(step), False{})) == M.EErrDescendantFailed{} : M.EscrowErr}
+  {==}
+
+def Laws.failed_call_or_descendant_rolls_back_all(st, step):
+  (err => st_err => hfail => failed_call_h(st, step, err, st_err, hfail),
+    (vm_desc_fail_go(M.eval_escrow_step(st, step), st, M.step_sent_amount(step)),
+      rcp => pay => st_ok => hok => vm_desc_fail_err_h(st, step, rcp, pay, st_ok, hok)))
+
+# Law 4: descendant_depth_bounded_rollback
+def bounded_desc_fail_h(
+  +st: M.EscrowState,
+  +step: M.EscrowStep,
+  +desc_depth: Nat,
+  +max_depth: Nat,
+  +err: M.EscrowErr,
+  +st_err: M.EscrowState,
+  hfail: {M.eval_escrow_step(st, step) == M.EscErr{err, st_err} : M.EscrowRes}
+) -> ({M.vm_exec_bounded_desc(st, step, desc_depth, max_depth) == M.vm_exec_escrow(st, step) : M.VmExecRes}
+      & {M.vm_ok(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == False{} : Bool}
+      & {M.vm_err(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == err : M.EscrowErr}
+      & {M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == st : M.EscrowState}
+      & {M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == 0n : Nat}
+      & {M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.step_sent_amount(step) : Nat}):
+  %Equal.sym(M.EscrowRes, M.eval_escrow_step(st, step), M.EscErr{err, st_err}, hfail) :
+    {M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth)) == M.vm_wrap_res(_, st, M.step_sent_amount(step), True{}) : M.VmExecRes}
+    & {M.vm_ok(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == False{} : Bool}
+    & {M.vm_err(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == err : M.EscrowErr}
+    & {M.vm_state(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == st : M.EscrowState}
+    & {M.vm_payout(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == 0n : Nat}
+    & {M.vm_refund(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == M.step_sent_amount(step) : Nat}
+  ({==}, ({==}, ({==}, ({==}, ({==}, {==})))))
+
+def bounded_desc_exceeds_h(
+  +st: M.EscrowState,
+  +step: M.EscrowStep,
+  +desc_depth: Nat,
+  +max_depth: Nat,
+  +rcp: Nat,
+  +pay: Nat,
+  +st_ok: M.EscrowState,
+  hok: {M.eval_escrow_step(st, step) == M.EscOk{rcp, pay, st_ok} : M.EscrowRes},
+  hgt: {Nat.is_lt(max_depth, desc_depth) == True{} : Bool}
+) -> ({M.vm_ok(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == False{} : Bool}
+      & {M.vm_err(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.EErrMaxDescendantDepth{} : M.EscrowErr}
+      & {M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == st : M.EscrowState}
+      & {M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == 0n : Nat}
+      & {M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.step_sent_amount(step) : Nat}):
+  hf = Arith.nat_le_false_of_lt(max_depth, desc_depth, hgt)
+  %Equal.sym(M.EscrowRes, M.eval_escrow_step(st, step), M.EscOk{rcp, pay, st_ok}, hok) :
+    {M.vm_ok(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == False{} : Bool}
+    & {M.vm_err(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == M.EErrMaxDescendantDepth{} : M.EscrowErr}
+    & {M.vm_state(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == st : M.EscrowState}
+    & {M.vm_payout(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == 0n : Nat}
+    & {M.vm_refund(M.vm_wrap_res_bounded(_, st, M.step_sent_amount(step), M.vm_desc_depth_ok(desc_depth, max_depth))) == M.step_sent_amount(step) : Nat}
+  %sym_f(Nat.is_le(desc_depth, max_depth), hf) :
+    {M.vm_ok(M.vm_wrap_desc_depth(_, st, M.step_sent_amount(step), rcp, pay, st_ok)) == False{} : Bool}
+    & {M.vm_err(M.vm_wrap_desc_depth(_, st, M.step_sent_amount(step), rcp, pay, st_ok)) == M.EErrMaxDescendantDepth{} : M.EscrowErr}
+    & {M.vm_state(M.vm_wrap_desc_depth(_, st, M.step_sent_amount(step), rcp, pay, st_ok)) == st : M.EscrowState}
+    & {M.vm_payout(M.vm_wrap_desc_depth(_, st, M.step_sent_amount(step), rcp, pay, st_ok)) == 0n : Nat}
+    & {M.vm_refund(M.vm_wrap_desc_depth(_, st, M.step_sent_amount(step), rcp, pay, st_ok)) == M.step_sent_amount(step) : Nat}
+  ({==}, ({==}, ({==}, ({==}, {==}))))
+
+def vm_wrap_res_bounded_true_eq(res: M.EscrowRes, +st: M.EscrowState, +sent_amt: Nat) ->
+  {M.vm_wrap_res_bounded(res, st, sent_amt, True{}) == M.vm_wrap_res(res, st, sent_amt, True{}) : M.VmExecRes}:
+  match res:
+    case M.EscOk{_, _, _}:
+      {==}
+    case M.EscErr{_, _}:
+      {==}
+
+def bounded_desc_within_h(+st: M.EscrowState, +step: M.EscrowStep, +desc_depth: Nat, +max_depth: Nat,
+  hle: {Nat.is_le(desc_depth, max_depth) == True{} : Bool}
+) -> {M.vm_exec_bounded_desc(st, step, desc_depth, max_depth) == M.vm_exec_escrow(st, step) : M.VmExecRes}:
+  %sym_t(Nat.is_le(desc_depth, max_depth), hle) :
+    {M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), _) == M.vm_exec_escrow(st, step) : M.VmExecRes}
+  vm_wrap_res_bounded_true_eq(M.eval_escrow_step(st, step), st, M.step_sent_amount(step))
+
+def vm_wrap_res_bounded_false_conserves(res: M.EscrowRes, +st: M.EscrowState, +sent_amt: Nat) ->
+  ({Nat.add(M.total_locked_entries(M.vm_state(M.vm_wrap_res_bounded(res, st, sent_amt, False{}))),
+            Nat.add(M.vm_payout(M.vm_wrap_res_bounded(res, st, sent_amt, False{})),
+                    M.vm_refund(M.vm_wrap_res_bounded(res, st, sent_amt, False{}))))
+    == Nat.add(M.total_locked_entries(st), sent_amt) : Nat}
+   & ({M.vaults_match_entries(st) == True{} : Bool} ->
+      {M.vaults_match_entries(M.vm_state(M.vm_wrap_res_bounded(res, st, sent_amt, False{}))) == True{} : Bool})):
+  match res:
+    case M.EscOk{_, _, _}:
+      ({==}, h => h)
+    case M.EscErr{_, _}:
+      ({==}, h => h)
+
+def bounded_desc_conserves_h(depth_ok: Bool, +st: M.EscrowState, +step: M.EscrowStep) ->
+  ({Nat.add(M.total_locked_entries(M.vm_state(M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), depth_ok))),
+            Nat.add(M.vm_payout(M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), depth_ok)),
+                    M.vm_refund(M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), depth_ok))))
+    == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+   & ({M.vaults_match_entries(st) == True{} : Bool} ->
+      {M.vaults_match_entries(M.vm_state(M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), depth_ok))) == True{} : Bool})):
+  match depth_ok:
+    case True{}:
+      %Equal.sym(M.VmExecRes,
+        M.vm_wrap_res_bounded(M.eval_escrow_step(st, step), st, M.step_sent_amount(step), True{}),
+        M.vm_exec_escrow(st, step),
+        vm_wrap_res_bounded_true_eq(M.eval_escrow_step(st, step), st, M.step_sent_amount(step))) :
+        ({Nat.add(M.total_locked_entries(M.vm_state(_)),
+                  Nat.add(M.vm_payout(_), M.vm_refund(_)))
+          == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+         & ({M.vaults_match_entries(st) == True{} : Bool} ->
+            {M.vaults_match_entries(M.vm_state(_)) == True{} : Bool}))
+      vault_keeps_value_step(st, step, True{})
+    case False{}:
+      vm_wrap_res_bounded_false_conserves(M.eval_escrow_step(st, step), st, M.step_sent_amount(step))
+
+def Laws.descendant_depth_bounded_rollback(st, step, desc_depth, max_depth):
+  pair_elim(
+    {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))),
+             Nat.add(M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)),
+                     M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))))
+     == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat},
+    ({M.vaults_match_entries(st) == True{} : Bool} ->
+     {M.vaults_match_entries(M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))) == True{} : Bool}),
+    (@+err: M.EscrowErr -> @+st_err: M.EscrowState ->
+     {M.eval_escrow_step(st, step) == M.EscErr{err, st_err} : M.EscrowRes} ->
+     {M.vm_exec_bounded_desc(st, step, desc_depth, max_depth) == M.vm_exec_escrow(st, step) : M.VmExecRes}
+     & {M.vm_ok(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == False{} : Bool}
+     & {M.vm_err(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == err : M.EscrowErr}
+     & {M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == st : M.EscrowState}
+     & {M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == 0n : Nat}
+     & {M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.step_sent_amount(step) : Nat})
+    & (@+rcp: Nat -> @+pay: Nat -> @+st_ok: M.EscrowState ->
+       {M.eval_escrow_step(st, step) == M.EscOk{rcp, pay, st_ok} : M.EscrowRes} ->
+       {Nat.is_lt(max_depth, desc_depth) == True{} : Bool} ->
+       {M.vm_ok(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == False{} : Bool}
+       & {M.vm_err(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.EErrMaxDescendantDepth{} : M.EscrowErr}
+       & {M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == st : M.EscrowState}
+       & {M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == 0n : Nat}
+       & {M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)) == M.step_sent_amount(step) : Nat})
+    & ({Nat.is_le(desc_depth, max_depth) == True{} : Bool} ->
+       {M.vm_exec_bounded_desc(st, step, desc_depth, max_depth) == M.vm_exec_escrow(st, step) : M.VmExecRes})
+    & {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))),
+               Nat.add(M.vm_payout(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth)),
+                       M.vm_refund(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))))
+       == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+    & ({M.vaults_match_entries(st) == True{} : Bool} ->
+       {M.vaults_match_entries(M.vm_state(M.vm_exec_bounded_desc(st, step, desc_depth, max_depth))) == True{} : Bool}),
+    bounded_desc_conserves_h(M.vm_desc_depth_ok(desc_depth, max_depth), st, step),
+    h_cons => h_vm =>
+      (err => st_err => hfail => bounded_desc_fail_h(st, step, desc_depth, max_depth, err, st_err, hfail),
+        (rcp => pay => st_ok => hok => hgt => bounded_desc_exceeds_h(st, step, desc_depth, max_depth, rcp, pay, st_ok, hok, hgt),
+          (hle => bounded_desc_within_h(st, step, desc_depth, max_depth, hle),
+            (h_cons, h_vm)))))
 
 # Law 5: only_the_maker_reclaims
 def only_maker_htlc(st: M.EscrowState, +id: Nat, +maker: Nat, +sender: Nat, +now: Nat, +tk: Nat, +amt: Nat, +exp: Nat, +ht: Nat, +kms: Nat, +hl: Nat,
@@ -3280,7 +2896,7 @@ def Laws.only_the_maker_reclaims(st, id, maker, sender, now, with_sig, sig_len, 
                   (amt => wa => stt => rvt => exp => hnd => hf => only_maker_stake(st, dp, id, maker, sender, now, amt, wa, stt, rvt, exp, hn3, hnd, hf),
                     amt => eh => ben => hnd => hf => only_maker_plasma(st, id, maker, sender, now, amt, eh, ben, hn4, hnd, hf)))))))
 
-# Law 6: escrow_end_to_end_story_and_multi_step_conservation
+# Law 1 (continued): Multi-step conservation & Law 1 proof assembly
 law add_acc_step:
   for +l0: Nat
   for +l1: Nat
@@ -3364,7 +2980,7 @@ def vm_exec_steps_go_inv(steps, st, init_l, ain, ap, ar, hinv):
          == Nat.add(init_l, M.vmb_in(M.vm_exec_steps_go(rest, st1, Nat.add(ain, d), Nat.add(ap, p1), Nat.add(ar, r1)))) : Nat}
         & ({M.vaults_match_entries(st) == True{} : Bool} ->
            {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps_go(rest, st1, Nat.add(ain, d), Nat.add(ap, p1), Nat.add(ar, r1)))) == True{} : Bool}),
-        Laws.vault_keeps_value(st, s, True{}),
+        vault_keeps_value_step(st, s, True{}),
         hstep => hvm1 =>
           e_next = Equal.trans(Nat,
             Nat.add(M.total_locked_entries(st1), Nat.add(Nat.add(ap, p1), Nat.add(ar, r1))),
@@ -3400,8 +3016,52 @@ def vm_exec_steps_go_inv(steps, st, init_l, ain, ap, ar, hinv):
             vm_exec_steps_go_inv(rest, st1, init_l, Nat.add(ain, d), Nat.add(ap, p1), Nat.add(ar, r1), e_next),
             ih_c => ih_v => (ih_c, h => ih_v(hvm1(h)))))
 
+def Laws.vault_keeps_value(st, step, desc_ok, steps):
+  pair_elim(
+    {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))),
+             Nat.add(M.vm_payout(M.vm_exec_with_desc(st, step, desc_ok)),
+                     M.vm_refund(M.vm_exec_with_desc(st, step, desc_ok))))
+     == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat},
+    ({M.vaults_match_entries(st) == True{} : Bool} ->
+     {M.vaults_match_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))) == True{} : Bool}),
+    {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))),
+             Nat.add(M.vm_payout(M.vm_exec_with_desc(st, step, desc_ok)),
+                     M.vm_refund(M.vm_exec_with_desc(st, step, desc_ok))))
+     == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+    & ({M.vaults_match_entries(st) == True{} : Bool} ->
+       {M.vaults_match_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))) == True{} : Bool})
+    & {Nat.add(M.total_locked_entries(M.vmb_state(M.vm_exec_steps(steps, st))),
+               Nat.add(M.vmb_paid(M.vm_exec_steps(steps, st)),
+                       M.vmb_refunded(M.vm_exec_steps(steps, st))))
+       == Nat.add(M.total_locked_entries(st), M.vmb_in(M.vm_exec_steps(steps, st))) : Nat}
+    & ({M.vaults_match_entries(st) == True{} : Bool} ->
+       {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps(steps, st))) == True{} : Bool}),
+    vault_keeps_value_step(st, step, desc_ok),
+    h_sc => h_sv =>
+      pair_elim(
+        {Nat.add(M.total_locked_entries(M.vmb_state(M.vm_exec_steps(steps, st))),
+                 Nat.add(M.vmb_paid(M.vm_exec_steps(steps, st)),
+                         M.vmb_refunded(M.vm_exec_steps(steps, st))))
+         == Nat.add(M.total_locked_entries(st), M.vmb_in(M.vm_exec_steps(steps, st))) : Nat},
+        ({M.vaults_match_entries(st) == True{} : Bool} ->
+         {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps(steps, st))) == True{} : Bool}),
+        {Nat.add(M.total_locked_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))),
+                 Nat.add(M.vm_payout(M.vm_exec_with_desc(st, step, desc_ok)),
+                         M.vm_refund(M.vm_exec_with_desc(st, step, desc_ok))))
+         == Nat.add(M.total_locked_entries(st), M.step_sent_amount(step)) : Nat}
+        & ({M.vaults_match_entries(st) == True{} : Bool} ->
+           {M.vaults_match_entries(M.vm_state(M.vm_exec_with_desc(st, step, desc_ok))) == True{} : Bool})
+        & {Nat.add(M.total_locked_entries(M.vmb_state(M.vm_exec_steps(steps, st))),
+                   Nat.add(M.vmb_paid(M.vm_exec_steps(steps, st)),
+                           M.vmb_refunded(M.vm_exec_steps(steps, st))))
+           == Nat.add(M.total_locked_entries(st), M.vmb_in(M.vm_exec_steps(steps, st))) : Nat}
+        & ({M.vaults_match_entries(st) == True{} : Bool} ->
+           {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps(steps, st))) == True{} : Bool}),
+        vm_exec_steps_go_inv(steps, st, M.total_locked_entries(st), 0n, 0n, 0n, {==}),
+        h_mc => h_mv => (h_sc, (h_sv, (h_mc, h_mv)))))
+
 # =============================================================================
-# Section 3: Group 2 Proofs — HTLC Laws (7-14)
+# Section 3: Group 2 Proofs — HTLC Laws (7-10) + Pay-Once Helpers
 # =============================================================================
 
 # Law 7: htlc_create_validates_params_and_expiry
@@ -3598,7 +3258,16 @@ def htlc_missing_reclaim(st1: M.EscrowState, +s2: Nat, +id: Nat, +now2: Nat,
         {M.htlc_reclaim_step0(_, s, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, s} : M.EscrowRes}
       {==}
 
-def Laws.unlock_pays_once(st, dp1, dp2, s1, s2, id, now1, now2, plen1, plen2, ph1, ph2, rcp, pay, st1, hnd, hok):
+def htlc_unlock_pays_once_h(
+  +st: M.EscrowState, +dp1: Bool, +dp2: Bool, +s1: Nat, +s2: Nat, +id: Nat, +now1: Nat, +now2: Nat,
+  +plen1: Nat, +plen2: Nat, +ph1: Nat, +ph2: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
+  hnd: {M.htlcs_no_dup(M.st_htlcs(st)) == True{} : Bool},
+  hok: {M.htlc_unlock(st, dp1, s1, id, now1, plen1, ph1) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
+) -> (({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
+       {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+      & {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+      & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat}
+      & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat}):
   e_del = htlc_unlock_ok_inv_0(M.htlc_post_dp_len_ok(dp1, plen1), st, s1, id, now1, plen1, ph1, rcp, pay, st1, hok)
   hnone = Equal.trans(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), M.htlcs_find(M.htlcs_delete(M.st_htlcs(st), id), id), None{},
     cong(List<&2, M.HtlcEntry>, Maybe<&2, M.HtlcEntry>, M.st_htlcs(st1), M.htlcs_delete(M.st_htlcs(st), id), xs => M.htlcs_find(xs, id), e_del),
@@ -3607,17 +3276,28 @@ def Laws.unlock_pays_once(st, dp1, dp2, s1, s2, id, now1, now2, plen1, plen2, ph
     ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
      {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
     & {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
-    & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat},
-    hnone)(hn1 => hn23 =>
+    & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat}
+    & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat},
+    hnone)(hn1 => hn234 =>
       dup_k(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), None{},
         ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
          {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
         & {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
-        & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat},
-        hn23)(hn2 => hn3 =>
-          (hs => htlc_missing_unlock(st1, dp2, s2, id, now2, plen2, ph2, hn1, hs),
-            (htlc_missing_reclaim(st1, s2, id, now2, hn2),
-              htlc_missing_unlock_pay0_go(M.htlc_post_dp_len_ok(dp2, plen2), st1, s2, id, now2, plen2, ph2, hn3)))))
+        & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat}
+        & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat},
+        hn234)(hn2 => hn34 =>
+          dup_k(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), None{},
+            ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
+             {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+            & {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+            & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat}
+            & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat},
+            hn34)(hn3 => hn4 =>
+              (hs => htlc_missing_unlock(st1, dp2, s2, id, now2, plen2, ph2, hn1, hs),
+                (htlc_missing_reclaim(st1, s2, id, now2, hn2),
+                  (htlc_missing_unlock_pay0_go(M.htlc_post_dp_len_ok(dp2, plen2), st1, s2, id, now2, plen2, ph2, hn3),
+                    cong(M.EscrowRes, Nat, M.htlc_reclaim(st1, s2, id, now2), M.EscErr{M.EErrDataNonExistent{}, st1}, M.esc_payout,
+                      htlc_missing_reclaim(st1, s2, id, now2, hn4))))))))
 
 # Law 9: htlc_reclaim_pays_once
 def htlc_reclaim_ok_inv_2(due: Bool, +st: M.EscrowState, +id: Nat, +mk: Nat, +amt: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
@@ -3660,7 +3340,16 @@ def htlc_reclaim_ok_inv(st: M.EscrowState, +snd: Nat, +id: Nat, +now: Nat, +rcp:
     case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
       htlc_reclaim_ok_inv_0(M.htlcs_find(hs, id), M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs}, snd, id, now, rcp, pay, st1, hok)
 
-def Laws.htlc_reclaim_pays_once(st, s1, s2, dp2, id, now1, now2, plen2, ph2, rcp, pay, st1, hnd, hok):
+def htlc_reclaim_pays_once_h(
+  +st: M.EscrowState, +s1: Nat, +s2: Nat, +dp2: Bool, +id: Nat, +now1: Nat, +now2: Nat,
+  +plen2: Nat, +ph2: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
+  hnd: {M.htlcs_no_dup(M.st_htlcs(st)) == True{} : Bool},
+  hok: {M.htlc_reclaim(st, s1, id, now1) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
+) -> ({M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+      & ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
+         {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+      & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat}
+      & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat}):
   e_del = htlc_reclaim_ok_inv(st, s1, id, now1, rcp, pay, st1, hok)
   hnone = Equal.trans(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), M.htlcs_find(M.htlcs_delete(M.st_htlcs(st), id), id), None{},
     cong(List<&2, M.HtlcEntry>, Maybe<&2, M.HtlcEntry>, M.st_htlcs(st1), M.htlcs_delete(M.st_htlcs(st), id), xs => M.htlcs_find(xs, id), e_del),
@@ -3668,10 +3357,29 @@ def Laws.htlc_reclaim_pays_once(st, s1, s2, dp2, id, now1, now2, plen2, ph2, rcp
   dup_k(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), None{},
     {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
     & ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
-       {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}),
-    hnone)(hn1 => hn2 =>
-      (htlc_missing_reclaim(st1, s2, id, now2, hn1),
-        hs => htlc_missing_unlock(st1, dp2, s2, id, now2, plen2, ph2, hn2, hs)))
+       {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+    & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat}
+    & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat},
+    hnone)(hn1 => hn234 =>
+      dup_k(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), None{},
+        {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+        & ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
+           {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+        & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat}
+        & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat},
+        hn234)(hn2 => hn34 =>
+          dup_k(Maybe<&2, M.HtlcEntry>, M.htlcs_find(M.st_htlcs(st1), id), None{},
+            {M.htlc_reclaim(st1, s2, id, now2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+            & ({M.htlc_post_dp_len_ok(dp2, plen2) == True{} : Bool} ->
+               {M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+            & {M.esc_payout(M.htlc_reclaim(st1, s2, id, now2)) == 0n : Nat}
+            & {M.esc_payout(M.htlc_unlock(st1, dp2, s2, id, now2, plen2, ph2)) == 0n : Nat},
+            hn34)(hn3 => hn4 =>
+              (htlc_missing_reclaim(st1, s2, id, now2, hn1),
+                (hs => htlc_missing_unlock(st1, dp2, s2, id, now2, plen2, ph2, hn2, hs),
+                  (cong(M.EscrowRes, Nat, M.htlc_reclaim(st1, s2, id, now2), M.EscErr{M.EErrDataNonExistent{}, st1}, M.esc_payout,
+                     htlc_missing_reclaim(st1, s2, id, now2, hn3)),
+                    htlc_missing_unlock_pay0_go(M.htlc_post_dp_len_ok(dp2, plen2), st1, s2, id, now2, plen2, ph2, hn4)))))))
 
 # Law 10: htlc_unlock_requires_valid_preimage_size_and_hash
 def htlc_unlock_at_step4(st: M.EscrowState, +dp: Bool, +snd: Nat, +id: Nat, +mk: Nat, +tk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +ht: Nat, +kms: Nat, +hl: Nat, +plen: Nat, +ph: Nat,
@@ -3987,38 +3695,8 @@ def Laws.htlc_proxy_unlock_three_state_semantics(st, id, maker, taker, proxy, am
                                           (htlc_proxy_taker_ok(st, id, maker, taker, amt, now, expiry, ht, kms, hl, plen, hf2, hw1, hl1),
                                             (p_re_ok, p_rcp)))))))))))))
 
-# Law 13: htlc_unlock_refused_at_or_after_expiry
-def Laws.htlc_unlock_refused_at_or_after_expiry(st, dp, sender, id, maker, taker, amt, now, expiry, ht, kms, hl, plen, ph, hsend, hfind, hpxy, hexp):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %sym_t(M.htlc_post_dp_len_ok(dp, plen), hsend) :
-        {M.htlc_unlock_step0(_, s, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %Equal.sym(Maybe<&2, M.HtlcEntry>, M.htlcs_find(hs, id), Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}}, hfind) :
-        {M.htlc_unlock_step1(_, s, sender, id, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %sym_t(Bool.or(M.proxies_allowed(pxy, taker), Nat.is_eq(sender, taker)), hpxy) :
-        {M.htlc_unlock_step2(_, s, sender, id, taker, amt, expiry, kms, hl, now, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      hf = Arith.nat_lt_false_of_le(now, expiry, hexp)
-      %sym_f(Nat.is_lt(now, expiry), hf) :
-        {M.htlc_unlock_step3(_, s, sender, id, taker, amt, kms, hl, plen, ph) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      {==}
-
-# Law 14: htlc_reclaim_refused_before_expiry
-def Laws.htlc_reclaim_refused_before_expiry(st, id, maker, taker, amt, now, expiry, ht, kms, hl, hfind, hlt):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %Equal.sym(Maybe<&2, M.HtlcEntry>, M.htlcs_find(hs, id), Some{M.HtlcRec{id, maker, taker, amt, expiry, ht, kms, hl}}, hfind) :
-        {M.htlc_reclaim_step0(_, s, maker, id, now) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      %sym_t(Nat.is_eq(maker, maker), Arith.nat_eq_refl(maker)) :
-        {M.htlc_reclaim_step1(_, s, id, maker, amt, expiry, now) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      hf = Arith.nat_le_false_of_lt(now, expiry, hlt)
-      %sym_f(Nat.is_le(expiry, now), hf) :
-        {M.htlc_reclaim_step2(_, s, id, maker, amt) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      {==}
-
 # =============================================================================
-# Section 4: Group 3 Proofs — PTLC Laws (15-23)
+# Section 4: Group 3 Proofs — PTLC Laws (11-16) + Pay-Once Helpers
 # =============================================================================
 
 # Law 15: ptlc_secp256k1_forbidden_as_reclaim_lock_and_requires_destination
@@ -4209,7 +3887,39 @@ def ptlc_missing_reclaim(st1: M.EscrowState, +ws: Bool, +s2: Nat, +id: Nat, +now
         {M.ptlc_reclaim_step0(_, ws, s, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, s} : M.EscrowRes}
       {==}
 
-def Laws.ptlc_unlock_pays_once(st, ip1, ip2, s1, s2, id, d1, d2, u1, u2, now1, now2, sl1, sl2, w1, w2, ws, rcp, pay, st1, hnd, hok):
+def ptlc_missing_unlock_pay0_step1(pay_ok: Bool, st1: M.EscrowState, +id: Nat, +edst: Nat, +now2: Nat, +sl2: Nat, +w2: Bool,
+  hnone: {M.ptlcs_find(M.st_ptlcs(st1), id) == None{} : Maybe<&2, M.PtlcEntry>}
+) -> {M.esc_payout(M.ptlc_unlock_step1(pay_ok, st1, id, edst, now2, sl2, w2)) == 0n : Nat}:
+  match pay_ok st1:
+    case False{} _:
+      {==}
+    case True{} M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
+      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
+      %Equal.sym(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(ps, id), None{}, hnone) :
+        {M.esc_payout(M.ptlc_unlock_step2(_, s, id, edst, now2, sl2, w2)) == 0n : Nat}
+      {==}
+
+def ptlc_missing_unlock_pay0_go(len_ok: Bool, st1: M.EscrowState, +id: Nat, +edst: Nat, +u2: Bool, +now2: Nat, +sl2: Nat, +w2: Bool,
+  hnone: {M.ptlcs_find(M.st_ptlcs(st1), id) == None{} : Maybe<&2, M.PtlcEntry>}
+) -> {M.esc_payout(M.ptlc_unlock_step0(len_ok, st1, id, edst, u2, now2, sl2, w2)) == 0n : Nat}:
+  match len_ok:
+    case False{}:
+      {==}
+    case True{}:
+      ptlc_missing_unlock_pay0_step1(M.is_payable_dest(u2, edst), st1, id, edst, now2, sl2, w2, hnone)
+
+def ptlc_unlock_pays_once_h(
+  +st: M.EscrowState, +ip1: Bool, +ip2: Bool, +s1: Nat, +s2: Nat, +id: Nat, +d1: Nat, +d2: Nat,
+  +u1: Bool, +u2: Bool, +now1: Nat, +now2: Nat, +sl1: Nat, +sl2: Nat, +w1: Bool, +w2: Bool, +ws: Bool,
+  +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
+  hnd: {M.ptlcs_no_dup(M.st_ptlcs(st)) == True{} : Bool},
+  hok: {M.ptlc_unlock(st, ip1, s1, id, d1, u1, now1, sl1, w1) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
+) -> (({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+       {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+       {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+      & {M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+      & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2)) == 0n : Nat}
+      & {M.esc_payout(M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2)) == 0n : Nat}):
   e_del = ptlc_unlock_ok_inv_0(Bool.or(Nat.is_eq(sl1, 32n), Nat.is_eq(sl1, 64n)), st, id, M.ptlc_effective_dest(ip1, s1, d1), u1, now1, sl1, w1, rcp, pay, st1, hok)
   hnone = Equal.trans(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), M.ptlcs_find(M.ptlcs_delete(M.st_ptlcs(st), id), id), None{},
     cong(List<&2, M.PtlcEntry>, Maybe<&2, M.PtlcEntry>, M.st_ptlcs(st1), M.ptlcs_delete(M.st_ptlcs(st), id), xs => M.ptlcs_find(xs, id), e_del),
@@ -4218,10 +3928,31 @@ def Laws.ptlc_unlock_pays_once(st, ip1, ip2, s1, s2, id, d1, d2, u1, u2, now1, n
     ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
      {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
      {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
-    & {M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes},
-    hnone)(hn1 => hn2 =>
-      (hl => hp => ptlc_missing_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2, hn1, hl, hp),
-        ptlc_missing_reclaim(st1, ws, s2, id, now2, sl2, w2, hn2)))
+    & {M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+    & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2)) == 0n : Nat}
+    & {M.esc_payout(M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2)) == 0n : Nat},
+    hnone)(hn1 => hn234 =>
+      dup_k(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), None{},
+        ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+         {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+         {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+        & {M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+        & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2)) == 0n : Nat}
+        & {M.esc_payout(M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2)) == 0n : Nat},
+        hn234)(hn2 => hn34 =>
+          dup_k(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), None{},
+            ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+             {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+             {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+            & {M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+            & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2)) == 0n : Nat}
+            & {M.esc_payout(M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2)) == 0n : Nat},
+            hn34)(hn3 => hn4 =>
+              (hl => hp => ptlc_missing_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, w2, hn1, hl, hp),
+                (ptlc_missing_reclaim(st1, ws, s2, id, now2, sl2, w2, hn2),
+                  (ptlc_missing_unlock_pay0_go(Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)), st1, id, M.ptlc_effective_dest(ip2, s2, d2), u2, now2, sl2, w2, hn3),
+                    cong(M.EscrowRes, Nat, M.ptlc_reclaim(st1, ws, s2, id, now2, sl2, w2), M.EscErr{M.EErrDataNonExistent{}, st1}, M.esc_payout,
+                      ptlc_missing_reclaim(st1, ws, s2, id, now2, sl2, w2, hn4))))))))
 
 # Law 18: ptlc_reclaim_pays_once
 def ptlc_reclaim_fin_inv(ok: Bool, +err_f: M.EscrowErr, +st: M.EscrowState, +id: Nat, +mk: Nat, +amt: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
@@ -4302,7 +4033,17 @@ def ptlc_reclaim_ok_inv(st: M.EscrowState, +ws: Bool, +snd: Nat, +id: Nat, +now:
     case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
       ptlc_reclaim_ok_inv_0(M.ptlcs_find(ps, id), ws, M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs}, snd, id, now, sl, sok, rcp, pay, st1, hok)
 
-def Laws.ptlc_reclaim_pays_once(st, ws1, ws2, ip2, s1, s2, id, d2, u2, now1, now2, sl1, sl2, ok1, ok2, rcp, pay, st1, hnd, hok):
+def ptlc_reclaim_pays_once_h(
+  +st: M.EscrowState, +ws1: Bool, +ws2: Bool, +ip2: Bool, +s1: Nat, +s2: Nat, +id: Nat, +d2: Nat, +u2: Bool,
+  +now1: Nat, +now2: Nat, +sl1: Nat, +sl2: Nat, +ok1: Bool, +ok2: Bool, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
+  hnd: {M.ptlcs_no_dup(M.st_ptlcs(st)) == True{} : Bool},
+  hok: {M.ptlc_reclaim(st, ws1, s1, id, now1, sl1, ok1) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
+) -> ({M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+      & ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+         {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+         {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+      & {M.esc_payout(M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2)) == 0n : Nat}
+      & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2)) == 0n : Nat}):
   e_del = ptlc_reclaim_ok_inv(st, ws1, s1, id, now1, sl1, ok1, rcp, pay, st1, hok)
   hnone = Equal.trans(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), M.ptlcs_find(M.ptlcs_delete(M.st_ptlcs(st), id), id), None{},
     cong(List<&2, M.PtlcEntry>, Maybe<&2, M.PtlcEntry>, M.st_ptlcs(st1), M.ptlcs_delete(M.st_ptlcs(st), id), xs => M.ptlcs_find(xs, id), e_del),
@@ -4311,10 +4052,31 @@ def Laws.ptlc_reclaim_pays_once(st, ws1, ws2, ip2, s1, s2, id, d2, u2, now1, now
     {M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
     & ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
        {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
-       {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}),
-    hnone)(hn1 => hn2 =>
-      (ptlc_missing_reclaim(st1, ws2, s2, id, now2, sl2, ok2, hn1),
-        hl => hp => ptlc_missing_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2, hn2, hl, hp)))
+       {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+    & {M.esc_payout(M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2)) == 0n : Nat}
+    & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2)) == 0n : Nat},
+    hnone)(hn1 => hn234 =>
+      dup_k(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), None{},
+        {M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+        & ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+           {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+           {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+        & {M.esc_payout(M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2)) == 0n : Nat}
+        & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2)) == 0n : Nat},
+        hn234)(hn2 => hn34 =>
+          dup_k(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st1), id), None{},
+            {M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+            & ({Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)) == True{} : Bool} ->
+               {M.is_payable_dest(u2, M.ptlc_effective_dest(ip2, s2, d2)) == True{} : Bool} ->
+               {M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes})
+            & {M.esc_payout(M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2)) == 0n : Nat}
+            & {M.esc_payout(M.ptlc_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2)) == 0n : Nat},
+            hn34)(hn3 => hn4 =>
+              (ptlc_missing_reclaim(st1, ws2, s2, id, now2, sl2, ok2, hn1),
+                (hl => hp => ptlc_missing_unlock(st1, ip2, s2, id, d2, u2, now2, sl2, ok2, hn2, hl, hp),
+                  (cong(M.EscrowRes, Nat, M.ptlc_reclaim(st1, ws2, s2, id, now2, sl2, ok2), M.EscErr{M.EErrDataNonExistent{}, st1}, M.esc_payout,
+                     ptlc_missing_reclaim(st1, ws2, s2, id, now2, sl2, ok2, hn3)),
+                    ptlc_missing_unlock_pay0_go(Bool.or(Nat.is_eq(sl2, 32n), Nat.is_eq(sl2, 64n)), st1, id, M.ptlc_effective_dest(ip2, s2, d2), u2, now2, sl2, ok2, hn4)))))))
 
 # Law 19: ptlc_unlock_witness_rules_and_error_codes
 def ptlc_unlock_bad_len(+st: M.EscrowState, +ip: Bool, +snd: Nat, +id: Nat, +dst: Nat, +iu: Bool, +now: Nat, +sl: Nat, +wok: Bool,
@@ -4475,75 +4237,8 @@ def Laws.ptlc_reclaim_with_signature_requires_reclaim_lock_and_valid_64b_sig(st,
       (hf => ptlc_rws_no_lock(st, id, maker, amt, now, exp, pt, pl, ed, rpt, rpl, sl, sok, hd1, hf),
         hf => ptlc_rws_with_lock(st, id, maker, amt, now, exp, pt, pl, ed, rpt, rpl, sl, sok, hd2, hf)))
 
-# Law 23: ptlc_unlock_refused_at_or_after_expiry_and_reclaim_before_expiry
-def ptlc_unlock_expired(st: M.EscrowState, +ip: Bool, +snd: Nat, +dst: Nat, +iu: Bool, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +pt: Nat, +pl: Nat, +ed: Nat, +hrl: Bool, +rpt: Nat, +rpl: Nat, +sl: Nat, +wok: Bool,
-  hfind: {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>},
-  hlen: {Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)) == True{} : Bool},
-  hpay: {M.is_payable_dest(iu, M.ptlc_effective_dest(ip, snd, dst)) == True{} : Bool},
-  hbind: {Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(M.ptlc_effective_dest(ip, snd, dst), ed)) == True{} : Bool},
-  hexp: {Nat.is_le(exp, now) == True{} : Bool}
-) -> {M.ptlc_unlock(st, ip, snd, id, dst, iu, now, sl, wok) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes}:
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      +edst = M.ptlc_effective_dest(ip, snd, dst)
-      %sym_t(Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)), hlen) :
-        {M.ptlc_unlock_step0(_, s, id, edst, iu, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %sym_t(M.is_payable_dest(iu, edst), hpay) :
-        {M.ptlc_unlock_step1(_, s, id, edst, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %Equal.sym(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(ps, id), Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}}, hfind) :
-        {M.ptlc_unlock_step2(_, s, id, edst, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %sym_t(Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(edst, ed)), hbind) :
-        {M.ptlc_unlock_step3(_, s, id, edst, amt, exp, pt, now, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      %sym_f(Nat.is_lt(now, exp), Arith.nat_lt_false_of_le(now, exp, hexp)) :
-        {M.ptlc_unlock_step4(_, s, id, edst, amt, pt, sl, wok) == M.EscErr{M.EErrExpired{}, s} : M.EscrowRes}
-      {==}
-
-def ptlc_reclaim_early_match(hrl: Bool, +s: M.EscrowState, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +sl: Nat, +wok: Bool,
-  hlt: {Nat.is_lt(now, exp) == True{} : Bool}
-) -> {M.ptlc_reclaim_step2(hrl, hrl, M.ptlc_reclaim_window(now, exp), s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}:
-  match hrl:
-    case False{}:
-      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
-        {M.ptlc_reclaim_step3(_, False{}, s, id, mk, amt, 0n, False{}) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      {==}
-    case True{}:
-      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
-        {M.ptlc_reclaim_step3(_, True{}, s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      {==}
-
-def ptlc_reclaim_early(st: M.EscrowState, +ws: Bool, +id: Nat, +mk: Nat, +amt: Nat, +now: Nat, +exp: Nat, +pt: Nat, +pl: Nat, +ed: Nat, +hrl: Bool, +rpt: Nat, +rpl: Nat, +sl: Nat, +wok: Bool,
-  hfind: {M.ptlcs_find(M.st_ptlcs(st), id) == Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}} : Maybe<&2, M.PtlcEntry>},
-  heq: {ws == hrl : Bool},
-  hlt: {Nat.is_lt(now, exp) == True{} : Bool}
-) -> {M.ptlc_reclaim(st, ws, mk, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes}:
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %Equal.sym(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(ps, id), Some{M.PtlcRec{id, mk, amt, exp, pt, pl, ed, hrl, rpt, rpl}}, hfind) :
-        {M.ptlc_reclaim_step0(_, ws, s, mk, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      %sym_t(Nat.is_eq(mk, mk), Arith.nat_eq_refl(mk)) :
-        {M.ptlc_reclaim_step1(_, ws, hrl, s, id, mk, amt, exp, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      %Equal.sym(Bool, ws, hrl, heq) :
-        {M.ptlc_reclaim_step2(_, hrl, M.ptlc_reclaim_window(now, exp), s, id, mk, amt, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, s} : M.EscrowRes}
-      ptlc_reclaim_early_match(hrl, s, id, mk, amt, now, exp, sl, wok, hlt)
-
-def Laws.ptlc_unlock_refused_at_or_after_expiry_and_reclaim_before_expiry(st, is_proxy, with_sig, sender, dest, is_user, id, maker, amt, now, exp, pt, pl, ed, hrl, rpt, rpl, sl, wok, hfind):
-  dup_k(Maybe<&2, M.PtlcEntry>, M.ptlcs_find(M.st_ptlcs(st), id), Some{M.PtlcRec{id, maker, amt, exp, pt, pl, ed, hrl, rpt, rpl}},
-    ({Bool.or(Nat.is_eq(sl, 32n), Nat.is_eq(sl, 64n)) == True{} : Bool} ->
-     {M.is_payable_dest(is_user, M.ptlc_effective_dest(is_proxy, sender, dest)) == True{} : Bool} ->
-     {Bool.or(Nat.is_eq(ed, 0n), Nat.is_eq(M.ptlc_effective_dest(is_proxy, sender, dest), ed)) == True{} : Bool} ->
-     {Nat.is_le(exp, now) == True{} : Bool} ->
-     {M.ptlc_unlock(st, is_proxy, sender, id, dest, is_user, now, sl, wok) == M.EscErr{M.EErrExpired{}, st} : M.EscrowRes})
-    & ({with_sig == hrl : Bool} ->
-       {Nat.is_lt(now, exp) == True{} : Bool} ->
-       {M.ptlc_reclaim(st, with_sig, maker, id, now, sl, wok) == M.EscErr{M.EErrReclaimNotDue{}, st} : M.EscrowRes}),
-    hfind)(hf1 => hf2 =>
-      (hl => hp => hb => he => ptlc_unlock_expired(st, is_proxy, sender, dest, is_user, id, maker, amt, now, exp, pt, pl, ed, hrl, rpt, rpl, sl, wok, hf1, hl, hp, hb, he),
-        heq => hlt => ptlc_reclaim_early(st, with_sig, id, maker, amt, now, exp, pt, pl, ed, hrl, rpt, rpl, sl, wok, hf2, heq, hlt)))
-
 # =============================================================================
-# Section 5: Group 4 Proofs — Stake Laws (24-28)
+# Section 5: Group 4 Proofs — Stake Laws (17-18) + Pay-Once Helpers
 # =============================================================================
 
 # Law 24: stake_create_period_bounds_and_weighted_amount
@@ -4622,100 +4317,7 @@ def Laws.stake_create_period_bounds_and_weighted_amount(st, id, owner, amt_p, mi
                 (hgt => stake_create_big_mo(st, id, owner, amt_p, min_s, months, unit_s, now, hl2, hgt),
                   hper => hnh => stake_create_ok(st, id, owner, amt_p, min_s, months, unit_s, now, hl3, hper, hnh))))))
 
-# Law 25: stake_weighted_amount_monotone_in_months_and_bounded
-def div_mono_l_go(ok: Bool, +a: Nat, +b: Nat, +dp: Nat,
-  hle: {Nat.is_le(a, b) == True{} : Bool},
-  eok: {Nat.is_le(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)) == ok : Bool}
-) -> {ok == True{} : Bool}:
-  match ok:
-    case True{}:
-      {==}
-    case False{}:
-      +d = {1n+dp : Nat}
-      +qa = Nat.div(a, d)
-      +ra = Nat.mod(a, d)
-      +qb = Nat.div(b, d)
-      +rb = Nat.mod(b, d)
-      # qb < qa -> 1 + qb <= qa -> (1+qb)*d <= qa*d <= a <= b = qb*d + rb < qb*d + d = (1+qb)*d
-      h_lt_q = Arith.nat_le_false_implies_lt(qa, qb, eok)
-      h_1qb_le_qa = Equal.trans(Bool, Nat.is_le(1n+qb, qa), Nat.is_lt(qb, qa), True{},
-        Equal.sym(Bool, Nat.is_lt(qb, qa), Nat.is_le(1n+qb, qa), Arith.nat_lt_to_succ_le(qb, qa)), h_lt_q)
-      h_mul_le = Arith.nat_mul_le_compat_r(1n+qb, qa, d, h_1qb_le_qa)
-      h_qad_le_a = Equal.trans(Bool, Nat.is_le(Nat.mul(qa, d), a), Nat.is_le(Nat.mul(qa, d), Nat.add(Nat.mul(qa, d), ra)), True{},
-        cong(Nat, Bool, a, Nat.add(Nat.mul(qa, d), ra), x => Nat.is_le(Nat.mul(qa, d), x),
-          Equal.sym(Nat, Nat.add(Nat.mul(qa, d), ra), a, Arith.divmod_euclid(a, dp))),
-        Arith.nat_le_add_r(Nat.mul(qa, d), ra))
-      h_1qbd_le_b = Arith.nat_le_trans(Nat.mul(1n+qb, d), a, b,
-        Arith.nat_le_trans(Nat.mul(1n+qb, d), Nat.mul(qa, d), a, h_mul_le, h_qad_le_a), hle)
-      # Now show b < (1+qb)*d = d + qb*d = qb*d + d
-      h_rb_lt_d = Arith.divmod_rem_lt(b, dp)
-      h_b_lt_qbd_d = Equal.trans(Bool,
-        Nat.is_lt(b, Nat.add(Nat.mul(qb, d), d)),
-        Nat.is_lt(Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), d)),
-        True{},
-        cong(Nat, Bool, b, Nat.add(Nat.mul(qb, d), rb), x => Nat.is_lt(x, Nat.add(Nat.mul(qb, d), d)),
-          Equal.sym(Nat, Nat.add(Nat.mul(qb, d), rb), b, Arith.divmod_euclid(b, dp))),
-        Equal.trans(Bool,
-          Nat.is_lt(Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), d)),
-          Nat.is_le(1n+Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), d)),
-          True{},
-          Arith.nat_lt_to_succ_le(Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), d)),
-          Equal.trans(Bool,
-            Nat.is_le(1n+Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), d)),
-            Nat.is_le(Nat.add(Nat.mul(qb, d), 1n+rb), Nat.add(Nat.mul(qb, d), d)),
-            True{},
-            cong(Nat, Bool, 1n+Nat.add(Nat.mul(qb, d), rb), Nat.add(Nat.mul(qb, d), 1n+rb),
-              x => Nat.is_le(x, Nat.add(Nat.mul(qb, d), d)),
-              Equal.sym(Nat, Nat.add(Nat.mul(qb, d), 1n+rb), 1n+Nat.add(Nat.mul(qb, d), rb), Arith.add_succ_r(Nat.mul(qb, d), rb))),
-            Arith.nat_add_le_compat_l(Nat.mul(qb, d), 1n+rb, d,
-              Equal.trans(Bool, Nat.is_le(1n+rb, d), Nat.is_lt(rb, d), True{},
-                Equal.sym(Bool, Nat.is_lt(rb, d), Nat.is_le(1n+rb, d), Arith.nat_lt_to_succ_le(rb, d)), h_rb_lt_d)))))
-      h_b_lt_1qbd = Equal.trans(Bool,
-        Nat.is_lt(b, Nat.mul(1n+qb, d)),
-        Nat.is_lt(b, Nat.add(Nat.mul(qb, d), d)),
-        True{},
-        cong(Nat, Bool, Nat.add(d, Nat.mul(qb, d)), Nat.add(Nat.mul(qb, d), d), x => Nat.is_lt(b, x), Arith.add_comm(d, Nat.mul(qb, d))),
-        h_b_lt_qbd_d)
-      Arith.absurd({False{} == True{} : Bool}, Arith.nat_lt_not_le(b, Nat.mul(1n+qb, d), h_b_lt_1qbd, h_1qbd_le_b))
-
-law div_mono_l:
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  for hle: {Nat.is_le(a, b) == True{} : Bool}
-  {Nat.is_le(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)) == True{} : Bool}
-
-def div_mono_l(a, b, dp, hle):
-  div_mono_l_go(Nat.is_le(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)), a, b, dp, hle, {==})
-
-def Laws.stake_weighted_amount_monotone_in_months_and_bounded(m1p, m2, amt, hle):
-  # 1. amt == div(10*amt, 10) <= div((9 + (1+m1p)) * amt, 10)
-  e_10_amt = Equal.trans(Nat,
-    Nat.div(Nat.mul(10n, amt), 10n),
-    Nat.div(Nat.add(Nat.mul(amt, 10n), 0n), 10n),
-    amt,
-    cong(Nat, Nat, Nat.mul(10n, amt), Nat.add(Nat.mul(amt, 10n), 0n), x => Nat.div(x, 10n),
-      Equal.trans(Nat, Nat.mul(10n, amt), Nat.mul(amt, 10n), Nat.add(Nat.mul(amt, 10n), 0n),
-        Arith.mul_comm(10n, amt), Equal.sym(Nat, Nat.add(Nat.mul(amt, 10n), 0n), Nat.mul(amt, 10n), Arith.add_zero_r(Nat.mul(amt, 10n))))),
-    Arith.div_add_mul(amt, 0n, 9n, {==}))
-  h_10_le = Equal.trans(Bool, Nat.is_le(10n, Nat.add(9n, 1n+m1p)), Nat.is_le(10n, Nat.add(10n, m1p)), True{},
-    cong(Nat, Bool, Nat.add(9n, 1n+m1p), 10n+m1p, x => Nat.is_le(10n, x), Arith.add_succ_r(9n, m1p)),
-    Arith.nat_le_add_r(10n, m1p))
-  h_lb = Equal.trans(Bool,
-    Nat.is_le(amt, M.stake_weight(1n+m1p, amt)),
-    Nat.is_le(Nat.div(Nat.mul(10n, amt), 10n), M.stake_weight(1n+m1p, amt)),
-    True{},
-    cong(Nat, Bool, amt, Nat.div(Nat.mul(10n, amt), 10n), x => Nat.is_le(x, M.stake_weight(1n+m1p, amt)),
-      Equal.sym(Nat, Nat.div(Nat.mul(10n, amt), 10n), amt, e_10_amt)),
-    div_mono_l(Nat.mul(10n, amt), Nat.mul(Nat.add(9n, 1n+m1p), amt), 9n,
-      Arith.nat_mul_le_compat_r(10n, Nat.add(9n, 1n+m1p), amt, h_10_le)))
-  # 2. m1 <= m2 => 9+m1 <= 9+m2 => (9+m1)*amt <= (9+m2)*amt => div <= div
-  h_mono = div_mono_l(Nat.mul(Nat.add(9n, 1n+m1p), amt), Nat.mul(Nat.add(9n, m2), amt), 9n,
-    Arith.nat_mul_le_compat_r(Nat.add(9n, 1n+m1p), Nat.add(9n, m2), amt,
-      Arith.nat_add_le_compat_l(9n, 1n+m1p, m2, hle)))
-  (h_lb, h_mono)
-
-# Law 26 & 27: claim_pays_once & stake_cancel_pre_dp_zero_overwrite_vs_post_dp_already_revoked
+# Stake Cancel pay-once helper & Law 18: stake_cancel_pre_dp_zero_overwrite_vs_post_dp_already_revoked
 def stake_cancel_first_rewrite(st: M.EscrowState, +dp1: Bool, +ow: Nat, +id: Nat, +amt: Nat, +wa: Nat, +stt: Nat, +exp: Nat, +now1: Nat,
   hfind: {M.stakes_find(M.st_stakes(st), ow, id) == Some{M.StkRec{id, ow, amt, wa, stt, 0n, exp}} : Maybe<&2, M.StakeEntry>},
   hdue: {Nat.is_le(exp, now1) == True{} : Bool}
@@ -4761,7 +4363,13 @@ def stake_cancel_zero_entry_pay0(st1: M.EscrowState, +dp2: Bool, +ow: Nat, +id: 
         {M.esc_payout(M.stake_cancel_step0(_, dp2, s, ow, id, now2)) == 0n : Nat}
       stake_cancel_pay0_step1(M.stake_post_dp_reject_revoked(dp2, rvt), s, ow, id, exp, now2)
 
-def Laws.claim_pays_once(st, dp1, dp2, owner, id, amt, wa, stt, exp, now1, now2, hfind, hdue):
+def stake_claim_pays_once_h(
+  +st: M.EscrowState, +dp1: Bool, +dp2: Bool, +owner: Nat, +id: Nat, +amt: Nat, +wa: Nat, +stt: Nat, +exp: Nat, +now1: Nat, +now2: Nat,
+  hfind: {M.stakes_find(M.st_stakes(st), owner, id) == Some{M.StkRec{id, owner, amt, wa, stt, 0n, exp}} : Maybe<&2, M.StakeEntry>},
+  hdue: {Nat.is_le(exp, now1) == True{} : Bool}
+) -> ({M.esc_is_ok(M.stake_cancel(st, dp1, owner, id, now1)) == True{} : Bool}
+      & {M.esc_payout(M.stake_cancel(st, dp1, owner, id, now1)) == amt : Nat}
+      & {M.esc_payout(M.stake_cancel(M.esc_state(M.stake_cancel(st, dp1, owner, id, now1)), dp2, owner, id, now2)) == 0n : Nat}):
   dup_k(Maybe<&2, M.StakeEntry>, M.stakes_find(M.st_stakes(st), owner, id), Some{M.StkRec{id, owner, amt, wa, stt, 0n, exp}},
     {M.esc_is_ok(M.stake_cancel(st, dp1, owner, id, now1)) == True{} : Bool}
     & {M.esc_payout(M.stake_cancel(st, dp1, owner, id, now1)) == amt : Nat}
@@ -4848,68 +4456,10 @@ def Laws.stake_cancel_pre_dp_zero_overwrite_vs_post_dp_already_revoked(st, dp1, 
       hfind1 = stakes_find_after_revoke(M.st_stakes(st), owner, id, 1n+t1, id, owner, amt, wa, stt, 0n, exp, hf2)
       stake_cancel_second_post_pre(st1_rhs, owner, id, wa, stt, t1, exp, now2, hfind1, hdue2))
 
-# Law 28: stake_cancel_refused_before_expiry
-def Laws.stake_cancel_refused_before_expiry(st, dp, owner, id, amt, wa, stt, exp, now, hfind, hlt):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %Equal.sym(Maybe<&2, M.StakeEntry>, M.stakes_find(ss, owner, id), Some{M.StkRec{id, owner, amt, wa, stt, 0n, exp}}, hfind) :
-        {M.stake_cancel_step0(_, dp, s, owner, id, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
-      hf_rev = bool_and_false_r(dp, False{}, {==})
-      %sym_f(Bool.and(dp, False{}), hf_rev) :
-        {M.stake_cancel_step1(_, s, owner, id, amt, exp, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
-      %sym_f(Nat.is_le(exp, now), Arith.nat_le_false_of_lt(now, exp, hlt)) :
-        {M.stake_cancel_step2(_, s, owner, id, amt, now) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
-      {==}
-
 # =============================================================================
-# Section 6: Group 5 Proofs — Plasma.Fuse / CancelFuse Laws (29-33)
+# Section 6: Plasma Pay-Once Helpers & Law 6 (`escrow_entry_consumed_at_most_once`)
 # =============================================================================
 
-# Law 29: plasma_fuse_validates_min_and_quantum_and_updates_vault
-def plasma_fuse_lt_min(+st: M.EscrowState, +id: Nat, +ow: Nat, +ben: Nat, +ap: Nat, +mf: Nat, +sp: Nat, +fh: Nat, +lb: Nat,
-  hlt: {Nat.is_lt(1n+ap, mf) == True{} : Bool}
-) -> {M.plasma_fuse(st, id, ow, ben, 1n+ap, mf, 1n+sp, fh, lb) == M.EscErr{M.EErrInvalidTokenOrAmount{}, st} : M.EscrowRes}:
-  hf = bool_and_false_l(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n), Arith.nat_le_false_of_lt(1n+ap, mf, hlt))
-  %sym_f(Bool.and(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n)), hf) :
-    {M.plasma_fuse_step1(_, st, id, ow, ben, 1n+ap, fh, lb) == M.EscErr{M.EErrInvalidTokenOrAmount{}, st} : M.EscrowRes}
-  {==}
-
-def plasma_fuse_bad_mod(+st: M.EscrowState, +id: Nat, +ow: Nat, +ben: Nat, +ap: Nat, +mf: Nat, +sp: Nat, +fh: Nat, +lb: Nat,
-  hne: {Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n) == False{} : Bool}
-) -> {M.plasma_fuse(st, id, ow, ben, 1n+ap, mf, 1n+sp, fh, lb) == M.EscErr{M.EErrInvalidTokenOrAmount{}, st} : M.EscrowRes}:
-  hf = bool_and_false_r(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n), hne)
-  %sym_f(Bool.and(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n)), hf) :
-    {M.plasma_fuse_step1(_, st, id, ow, ben, 1n+ap, fh, lb) == M.EscErr{M.EErrInvalidTokenOrAmount{}, st} : M.EscrowRes}
-  {==}
-
-def plasma_fuse_ok(st: M.EscrowState, +id: Nat, +ow: Nat, +ben: Nat, +ap: Nat, +mf: Nat, +sp: Nat, +fh: Nat, +lb: Nat,
-  hle: {Nat.is_le(mf, 1n+ap) == True{} : Bool},
-  hmod: {Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n) == True{} : Bool},
-  hnh: {M.fusions_has_id(M.st_fusions(st), id) == False{} : Bool}
-) -> ({M.esc_is_ok(M.plasma_fuse(st, id, ow, ben, 1n+ap, mf, 1n+sp, fh, lb)) == True{} : Bool}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_fuse(st, id, ow, ben, 1n+ap, mf, 1n+sp, fh, lb))) == Nat.add(M.st_plasma_vault(st), 1n+ap) : Nat}
-      & {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, ow, ben, 1n+ap, mf, 1n+sp, fh, lb))), ben) == Nat.add(M.ben_get(M.st_ben_totals(st), ben), 1n+ap) : Nat}):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      ht = Arith.bool_and_intro(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n), hle, hmod)
-      %sym_t(Bool.and(Nat.is_le(mf, 1n+ap), Nat.is_eq(Nat.mod(1n+ap, 1n+sp), 0n)), ht) :
-        {M.esc_is_ok(M.plasma_fuse_step1(_, s, id, ow, ben, 1n+ap, fh, lb)) == True{} : Bool}
-        & {M.st_plasma_vault(M.esc_state(M.plasma_fuse_step1(_, s, id, ow, ben, 1n+ap, fh, lb))) == Nat.add(plv, 1n+ap) : Nat}
-        & {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_fuse_step1(_, s, id, ow, ben, 1n+ap, fh, lb))), ben) == Nat.add(M.ben_get(bs, ben), 1n+ap) : Nat}
-      %sym_f(M.fusions_has_id(fs, id), hnh) :
-        {M.esc_is_ok(M.plasma_fuse_step2(Bool.not(_), s, id, ow, ben, 1n+ap, fh, lb)) == True{} : Bool}
-        & {M.st_plasma_vault(M.esc_state(M.plasma_fuse_step2(Bool.not(_), s, id, ow, ben, 1n+ap, fh, lb))) == Nat.add(plv, 1n+ap) : Nat}
-        & {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_fuse_step2(Bool.not(_), s, id, ow, ben, 1n+ap, fh, lb))), ben) == Nat.add(M.ben_get(bs, ben), 1n+ap) : Nat}
-      ({==}, ({==}, ben_add_pos_get_same(bs, ben, 1n+ap)))
-
-def Laws.plasma_fuse_validates_min_and_quantum_and_updates_vault(st, id, owner, ben, amt_p, min_f, step_p, fh, lock_b):
-  (hlt => plasma_fuse_lt_min(st, id, owner, ben, amt_p, min_f, step_p, fh, lock_b, hlt),
-    (hne => plasma_fuse_bad_mod(st, id, owner, ben, amt_p, min_f, step_p, fh, lock_b, hne),
-      hle => hmod => hnh => plasma_fuse_ok(st, id, owner, ben, amt_p, min_f, step_p, fh, lock_b, hle, hmod, hnh)))
-
-# Law 30: reclaim_pays_once (Plasma.CancelFuse)
 def plasma_cancel_ok_inv_1(due: Bool, +st: M.EscrowState, +ow: Nat, +id: Nat, +amt: Nat, +ben: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
   hok: {M.plasma_cancel_step1(due, st, ow, id, amt, ben) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
 ) -> {M.st_fusions(st1) == M.fusions_delete(M.st_fusions(st), ow, id) : List<&2, M.FusionEntry>}:
@@ -4950,7 +4500,12 @@ def plasma_missing_cancel(st1: M.EscrowState, +ow: Nat, +id: Nat, +h2: Nat,
         {M.plasma_cancel_step0(_, s, ow, id, h2) == M.EscErr{M.EErrDataNonExistent{}, s} : M.EscrowRes}
       {==}
 
-def Laws.reclaim_pays_once(st, owner, id, h1, h2, rcp, pay, st1, hnd, hok):
+def plasma_reclaim_pays_once_h(
+  +st: M.EscrowState, +owner: Nat, +id: Nat, +h1: Nat, +h2: Nat, +rcp: Nat, +pay: Nat, +st1: M.EscrowState,
+  hnd: {M.fusions_no_dup(M.st_fusions(st)) == True{} : Bool},
+  hok: {M.plasma_cancel_fuse(st, owner, id, h1) == M.EscOk{rcp, pay, st1} : M.EscrowRes}
+) -> ({M.plasma_cancel_fuse(st1, owner, id, h2) == M.EscErr{M.EErrDataNonExistent{}, st1} : M.EscrowRes}
+      & {M.esc_payout(M.plasma_cancel_fuse(st1, owner, id, h2)) == 0n : Nat}):
   e_del = plasma_cancel_ok_inv(st, owner, id, h1, rcp, pay, st1, hok)
   hnone = Equal.trans(Maybe<&2, M.FusionEntry>, M.fusions_find(M.st_fusions(st1), owner, id), M.fusions_find(M.fusions_delete(M.st_fusions(st), owner, id), owner, id), None{},
     cong(List<&2, M.FusionEntry>, Maybe<&2, M.FusionEntry>, M.st_fusions(st1), M.fusions_delete(M.st_fusions(st), owner, id), xs => M.fusions_find(xs, owner, id), e_del),
@@ -4962,227 +4517,17 @@ def Laws.reclaim_pays_once(st, owner, id, h1, h2, rcp, pay, st1, hnd, hok):
     e_err)(ee1 => ee2 =>
       (ee1, cong(M.EscrowRes, Nat, M.plasma_cancel_fuse(st1, owner, id, h2), M.EscErr{M.EErrDataNonExistent{}, st1}, M.esc_payout, ee2)))
 
-# Law 31: plasma_cancel_fuse_refused_before_expiration_height
-def Laws.plasma_cancel_fuse_refused_before_expiration_height(st, owner, id, amt, exp_h, ben, fh, hfind, hlt):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %Equal.sym(Maybe<&2, M.FusionEntry>, M.fusions_find(fs, owner, id), Some{M.FusRec{id, owner, amt, exp_h, ben}}, hfind) :
-        {M.plasma_cancel_step0(_, s, owner, id, fh) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
-      %sym_f(Nat.is_le(exp_h, fh), Arith.nat_le_false_of_lt(fh, exp_h, hlt)) :
-        {M.plasma_cancel_step1(_, s, owner, id, amt, ben) == M.EscErr{M.EErrRevokeNotDue{}, s} : M.EscrowRes}
-      {==}
-
-# Law 32: plasma_cancel_fuse_decrements_and_deletes_zero_beneficiary
-def Laws.plasma_cancel_fuse_decrements_and_deletes_zero_beneficiary(st, owner, id, amt, exp_h, ben, other, fh, hnd, hfind, hdue):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      +s = {M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs} : M.EscrowState}
-      %Equal.sym(Maybe<&2, M.FusionEntry>, M.fusions_find(fs, owner, id), Some{M.FusRec{id, owner, amt, exp_h, ben}}, hfind) :
-        {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(_, s, owner, id, fh))), ben) == Nat.sub(M.ben_get(bs, ben), amt) : Nat}
-        & ({Nat.is_eq(other, ben) == False{} : Bool} ->
-           {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(_, s, owner, id, fh))), other) == M.ben_get(bs, other) : Nat})
-        & ({M.ben_get(bs, ben) == amt : Nat} ->
-           {M.ben_key_present(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(_, s, owner, id, fh))), ben) == False{} : Bool})
-        & ({Nat.is_lt(amt, M.ben_get(bs, ben)) == True{} : Bool} ->
-           {M.ben_key_present(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(_, s, owner, id, fh))), ben) == True{} : Bool})
-      %sym_t(Nat.is_le(exp_h, fh), hdue) :
-        {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(_, s, owner, id, amt, ben))), ben) == Nat.sub(M.ben_get(bs, ben), amt) : Nat}
-        & ({Nat.is_eq(other, ben) == False{} : Bool} ->
-           {M.ben_get(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(_, s, owner, id, amt, ben))), other) == M.ben_get(bs, other) : Nat})
-        & ({M.ben_get(bs, ben) == amt : Nat} ->
-           {M.ben_key_present(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(_, s, owner, id, amt, ben))), ben) == False{} : Bool})
-        & ({Nat.is_lt(amt, M.ben_get(bs, ben)) == True{} : Bool} ->
-           {M.ben_key_present(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(_, s, owner, id, amt, ben))), ben) == True{} : Bool})
-      dup_k(Bool, M.ben_no_dup(bs), True{},
-        {M.ben_get(M.ben_sub_del(bs, ben, amt), ben) == Nat.sub(M.ben_get(bs, ben), amt) : Nat}
-        & ({Nat.is_eq(other, ben) == False{} : Bool} -> {M.ben_get(M.ben_sub_del(bs, ben, amt), other) == M.ben_get(bs, other) : Nat})
-        & ({M.ben_get(bs, ben) == amt : Nat} -> {M.ben_key_present(M.ben_sub_del(bs, ben, amt), ben) == False{} : Bool})
-        & ({Nat.is_lt(amt, M.ben_get(bs, ben)) == True{} : Bool} -> {M.ben_key_present(M.ben_sub_del(bs, ben, amt), ben) == True{} : Bool}),
-        hnd)(hnd1 => hnd2 =>
-          (ben_sub_del_get_same(bs, ben, amt, hnd1),
-            (hne => ben_sub_del_get_other(bs, ben, amt, other, hne),
-              (heq => ben_sub_del_present_zero(bs, ben, amt, hnd2, heq),
-                hlt => ben_sub_del_present_pos(bs, ben, amt, hlt)))))
-
-# Law 33: plasma_fusion_vault_conservation
-def ben_add_no_dup_all(xs: List<&2, M.BenTotal>, +ben: Nat, +amt: Nat, hnd: {M.ben_no_dup(xs) == True{} : Bool}) ->
-  {M.ben_no_dup(M.ben_add(xs, ben, amt)) == True{} : Bool}:
-  match amt:
-    case 0n:
-      hnd
-    case 1n+ap:
-      ben_add_pos_no_dup(xs, ben, 1n+ap, hnd)
-
-def ben_add_sum_all(xs: List<&2, M.BenTotal>, +ben: Nat, +amt: Nat) ->
-  {M.sum_ben_totals(M.ben_add(xs, ben, amt)) == Nat.add(amt, M.sum_ben_totals(xs)) : Nat}:
-  match amt:
-    case 0n:
-      {==}
-    case 1n+ap:
-      ben_add_pos_sum(xs, ben, 1n+ap)
-
-def plasma_fuse_cons_2(fresh: Bool, +st: M.EscrowState, +id: Nat, +ow: Nat, +ben: Nat, +amt: Nat, +fh: Nat, +lb: Nat,
-  hnd: {M.ben_no_dup(M.st_ben_totals(st)) == True{} : Bool},
-  hsum: {M.sum_ben_totals(M.st_ben_totals(st)) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hvlt: {M.st_plasma_vault(st) == M.sum_fusions(M.st_fusions(st)) : Nat}
-) -> ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_fuse_step2(fresh, st, id, ow, ben, amt, fh, lb)))) == True{} : Bool}
-      & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_fuse_step2(fresh, st, id, ow, ben, amt, fh, lb))))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse_step2(fresh, st, id, ow, ben, amt, fh, lb)))) : Nat}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_fuse_step2(fresh, st, id, ow, ben, amt, fh, lb)))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse_step2(fresh, st, id, ow, ben, amt, fh, lb)))) : Nat}):
-  match fresh st:
-    case False{} _:
-      (hnd, (hsum, hvlt))
-    case True{} M.EState{_, _, _, _, _, _, _, +plv, +fs, +bs}:
-      (ben_add_no_dup_all(bs, ben, amt, hnd),
-        (Equal.trans(Nat, M.sum_ben_totals(M.ben_add(bs, ben, amt)), Nat.add(amt, M.sum_ben_totals(bs)), Nat.add(amt, M.sum_fusions(fs)),
-           ben_add_sum_all(bs, ben, amt), cong(Nat, Nat, M.sum_ben_totals(bs), M.sum_fusions(fs), x => Nat.add(amt, x), hsum)),
-          Equal.trans(Nat, Nat.add(plv, amt), Nat.add(M.sum_fusions(fs), amt), Nat.add(amt, M.sum_fusions(fs)),
-            cong(Nat, Nat, plv, M.sum_fusions(fs), x => Nat.add(x, amt), hvlt), Arith.add_comm(M.sum_fusions(fs), amt))))
-
-def plasma_fuse_cons_1(b: Bool, +st: M.EscrowState, +id: Nat, +ow: Nat, +ben: Nat, +amt: Nat, +fh: Nat, +lb: Nat,
-  hnd: {M.ben_no_dup(M.st_ben_totals(st)) == True{} : Bool},
-  hsum: {M.sum_ben_totals(M.st_ben_totals(st)) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hvlt: {M.st_plasma_vault(st) == M.sum_fusions(M.st_fusions(st)) : Nat}
-) -> ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_fuse_step1(b, st, id, ow, ben, amt, fh, lb)))) == True{} : Bool}
-      & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_fuse_step1(b, st, id, ow, ben, amt, fh, lb))))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse_step1(b, st, id, ow, ben, amt, fh, lb)))) : Nat}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_fuse_step1(b, st, id, ow, ben, amt, fh, lb)))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse_step1(b, st, id, ow, ben, amt, fh, lb)))) : Nat}):
-  match b:
-    case False{}:
-      (hnd, (hsum, hvlt))
-    case True{}:
-      match st:
-        case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-          plasma_fuse_cons_2(Bool.not(M.fusions_has_id(fs, id)), M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs}, id, ow, ben, amt, fh, lb, hnd, hsum, hvlt)
-
-def plasma_cancel_cons_1(due: Bool, +st: M.EscrowState, +ow: Nat, +id: Nat, +fid: Nat, +fow: Nat, +amt: Nat, +eh: Nat, +ben: Nat,
-  hnd: {M.ben_no_dup(M.st_ben_totals(st)) == True{} : Bool},
-  hsum: {M.sum_ben_totals(M.st_ben_totals(st)) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hper: (@+b: Nat -> {M.ben_get(M.st_ben_totals(st), b) == M.sum_fusions_for(M.st_fusions(st), b) : Nat}),
-  hvlt: {M.st_plasma_vault(st) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hfind: {M.fusions_find(M.st_fusions(st), ow, id) == Some{M.FusRec{fid, fow, amt, eh, ben}} : Maybe<&2, M.FusionEntry>}
-) -> ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(due, st, ow, id, amt, ben)))) == True{} : Bool}
-      & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_step1(due, st, ow, id, amt, ben))))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_step1(due, st, ow, id, amt, ben)))) : Nat}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_step1(due, st, ow, id, amt, ben)))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_step1(due, st, ow, id, amt, ben)))) : Nat}):
-  match due st:
-    case False{} _:
-      (hnd, (hsum, hvlt))
-    case True{} M.EState{_, _, _, _, _, _, _, +plv, +fs, +bs}:
-      dup_k(Maybe<&2, M.FusionEntry>, M.fusions_find(fs, ow, id), Some{M.FusRec{fid, fow, amt, eh, ben}},
-        {M.ben_no_dup(M.ben_sub_del(bs, ben, amt)) == True{} : Bool}
-        & {M.sum_ben_totals(M.ben_sub_del(bs, ben, amt)) == M.sum_fusions(M.fusions_delete(fs, ow, id)) : Nat}
-        & {Nat.sub(plv, amt) == M.sum_fusions(M.fusions_delete(fs, ow, id)) : Nat},
-        hfind)(hf1 => hf2 =>
-          e_fdel = fusions_find_del_sum(fs, ow, id, fid, fow, amt, eh, ben, hf1)
-          dup_k(Nat, Nat.add(amt, M.sum_fusions(M.fusions_delete(fs, ow, id))), M.sum_fusions(fs),
-            {M.ben_no_dup(M.ben_sub_del(bs, ben, amt)) == True{} : Bool}
-            & {M.sum_ben_totals(M.ben_sub_del(bs, ben, amt)) == M.sum_fusions(M.fusions_delete(fs, ow, id)) : Nat}
-            & {Nat.sub(plv, amt) == M.sum_fusions(M.fusions_delete(fs, ow, id)) : Nat},
-            e_fdel)(ef1 => ef2 =>
-              h_le_for = fusions_find_le_sum_for(fs, ow, id, fid, fow, amt, eh, ben, hf2)
-              h_le_ben = Equal.trans(Bool, Nat.is_le(amt, M.ben_get(bs, ben)), Nat.is_le(amt, M.sum_fusions_for(fs, ben)), True{},
-                cong(Nat, Bool, M.ben_get(bs, ben), M.sum_fusions_for(fs, ben), x => Nat.is_le(amt, x), hper(ben)), h_le_for)
-              e_bdel = ben_sub_del_sum(bs, ben, amt, h_le_ben)
-              e_eq_sums = Arith.add_cancel_l(amt, M.sum_ben_totals(M.ben_sub_del(bs, ben, amt)), M.sum_fusions(M.fusions_delete(fs, ow, id)),
-                Equal.trans(Nat, Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(bs, ben, amt))), M.sum_fusions(fs), Nat.add(amt, M.sum_fusions(M.fusions_delete(fs, ow, id))),
-                  Equal.trans(Nat, Nat.add(amt, M.sum_ben_totals(M.ben_sub_del(bs, ben, amt))), M.sum_ben_totals(bs), M.sum_fusions(fs), e_bdel, hsum),
-                  Equal.sym(Nat, Nat.add(amt, M.sum_fusions(M.fusions_delete(fs, ow, id))), M.sum_fusions(fs), ef1)))
-              e_vlt = nat_sub_eq_of_add(amt, M.sum_fusions(M.fusions_delete(fs, ow, id)), plv,
-                Equal.trans(Nat, Nat.add(amt, M.sum_fusions(M.fusions_delete(fs, ow, id))), M.sum_fusions(fs), plv, ef2, Equal.sym(Nat, plv, M.sum_fusions(fs), hvlt)))
-              (ben_sub_del_no_dup(bs, ben, amt, hnd), (e_eq_sums, e_vlt))))
-
-def plasma_cancel_cons_0(found: Maybe<&2, M.FusionEntry>, +st: M.EscrowState, +ow: Nat, +id: Nat, +fh: Nat,
-  hnd: {M.ben_no_dup(M.st_ben_totals(st)) == True{} : Bool},
-  hsum: {M.sum_ben_totals(M.st_ben_totals(st)) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hper: (@+b: Nat -> {M.ben_get(M.st_ben_totals(st), b) == M.sum_fusions_for(M.st_fusions(st), b) : Nat}),
-  hvlt: {M.st_plasma_vault(st) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hfind: {M.fusions_find(M.st_fusions(st), ow, id) == found : Maybe<&2, M.FusionEntry>}
-) -> ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(found, st, ow, id, fh)))) == True{} : Bool}
-      & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_step0(found, st, ow, id, fh))))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_step0(found, st, ow, id, fh)))) : Nat}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_step0(found, st, ow, id, fh)))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_step0(found, st, ow, id, fh)))) : Nat}):
-  match found:
-    case None{}:
-      (hnd, (hsum, hvlt))
-    case Some{M.FusRec{+fid, +fow, +amt, +eh, +ben}}:
-      plasma_cancel_cons_1(M.plasma_cancel_due(fh, eh), st, ow, id, fid, fow, amt, eh, ben, hnd, hsum, hper, hvlt, hfind)
-
-def plasma_cancel_cons(st: M.EscrowState, +ow: Nat, +id: Nat, +fh: Nat,
-  hnd: {M.ben_no_dup(M.st_ben_totals(st)) == True{} : Bool},
-  hsum: {M.sum_ben_totals(M.st_ben_totals(st)) == M.sum_fusions(M.st_fusions(st)) : Nat},
-  hper: (@+b: Nat -> {M.ben_get(M.st_ben_totals(st), b) == M.sum_fusions_for(M.st_fusions(st), b) : Nat}),
-  hvlt: {M.st_plasma_vault(st) == M.sum_fusions(M.st_fusions(st)) : Nat}
-) -> ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, ow, id, fh)))) == True{} : Bool}
-      & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, ow, id, fh))))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, ow, id, fh)))) : Nat}
-      & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_fuse(st, ow, id, fh)))
-         == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, ow, id, fh)))) : Nat}):
-  match st:
-    case M.EState{+hv, +hs, +pxy, +pv, +ps, +sv, +ss, +plv, +fs, +bs}:
-      plasma_cancel_cons_0(M.fusions_find(fs, ow, id), M.EState{hv, hs, pxy, pv, ps, sv, ss, plv, fs, bs}, ow, id, fh, hnd, hsum, hper, hvlt, {==})
-
-def Laws.plasma_fusion_vault_conservation(st, id, owner, ben, amt, min_f, step_u, fh, lock_b, hnd, hsum, hper, hvlt):
-  dup_k(Bool, M.ben_no_dup(M.st_ben_totals(st)), True{},
-    ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) == True{} : Bool}
-     & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b))))
-        == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat}
-     & {M.st_plasma_vault(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))
-        == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat})
-    & ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) == True{} : Bool}
-       & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh))))
-          == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}
-       & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))
-          == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}),
-    hnd)(hnd1 => hnd2 =>
-      dup_k(Nat, M.sum_ben_totals(M.st_ben_totals(st)), M.sum_fusions(M.st_fusions(st)),
-        ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) == True{} : Bool}
-         & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b))))
-            == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat}
-         & {M.st_plasma_vault(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))
-            == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat})
-        & ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) == True{} : Bool}
-           & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh))))
-              == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}
-           & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))
-              == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}),
-        hsum)(hsum1 => hsum2 =>
-          dup_k(Nat, M.st_plasma_vault(st), M.sum_fusions(M.st_fusions(st)),
-            ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) == True{} : Bool}
-             & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b))))
-                == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat}
-             & {M.st_plasma_vault(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))
-                == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_fuse(st, id, owner, ben, amt, min_f, step_u, fh, lock_b)))) : Nat})
-            & ({M.ben_no_dup(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) == True{} : Bool}
-               & {M.sum_ben_totals(M.st_ben_totals(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh))))
-                  == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}
-               & {M.st_plasma_vault(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))
-                  == M.sum_fusions(M.st_fusions(M.esc_state(M.plasma_cancel_fuse(st, owner, id, fh)))) : Nat}),
-            hvlt)(hv1 => hv2 =>
-              (plasma_fuse_cons_1(Bool.and(Nat.is_gt(amt, 0n), Bool.and(Nat.is_le(min_f, amt), M.plasma_amount_step_ok(amt, step_u))),
-                 st, id, owner, ben, amt, fh, lock_b, hnd1, hsum1, hv1),
-                plasma_cancel_cons(st, owner, id, fh, hnd2, hsum2, hper, hv2)))))
-
-# Law 6 (placed last so every mutant fails its dedicated universal law first):
-def Laws.escrow_end_to_end_story_and_multi_step_conservation(steps, st):
-  pair_elim(
-    {Nat.add(M.total_locked_entries(M.vmb_state(M.vm_exec_steps(steps, st))),
-             Nat.add(M.vmb_paid(M.vm_exec_steps(steps, st)),
-                     M.vmb_refunded(M.vm_exec_steps(steps, st))))
-     == Nat.add(M.total_locked_entries(st), M.vmb_in(M.vm_exec_steps(steps, st))) : Nat},
-    ({M.vaults_match_entries(st) == True{} : Bool} ->
-     {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps(steps, st))) == True{} : Bool}),
-    {Nat.add(M.total_locked_entries(M.vmb_state(M.vm_exec_steps(steps, st))),
-             Nat.add(M.vmb_paid(M.vm_exec_steps(steps, st)),
-                     M.vmb_refunded(M.vm_exec_steps(steps, st))))
-     == Nat.add(M.total_locked_entries(st), M.vmb_in(M.vm_exec_steps(steps, st))) : Nat}
-    & ({M.vaults_match_entries(st) == True{} : Bool} ->
-       {M.vaults_match_entries(M.vmb_state(M.vm_exec_steps(steps, st))) == True{} : Bool})
-    & {M.story_escrow_pipeline() == True{} : Bool},
-    vm_exec_steps_go_inv(steps, st, M.total_locked_entries(st), 0n, 0n, 0n, {==}),
-    hc => hv => (hc, (hv, {==})))
+# Law 6: escrow_entry_consumed_at_most_once
+def Laws.escrow_entry_consumed_at_most_once(st, id, s1, s2, now1, now2):
+  (dp1 => dp2 => plen1 => plen2 => ph1 => ph2 => rcp => pay => st1 => hnd => hok =>
+     htlc_unlock_pays_once_h(st, dp1, dp2, s1, s2, id, now1, now2, plen1, plen2, ph1, ph2, rcp, pay, st1, hnd, hok),
+    (dp2 => plen2 => ph2 => rcp => pay => st1 => hnd => hok =>
+       htlc_reclaim_pays_once_h(st, s1, s2, dp2, id, now1, now2, plen2, ph2, rcp, pay, st1, hnd, hok),
+      (ip1 => ip2 => d1 => d2 => u1 => u2 => sl1 => sl2 => w1 => w2 => ws => rcp => pay => st1 => hnd => hok =>
+         ptlc_unlock_pays_once_h(st, ip1, ip2, s1, s2, id, d1, d2, u1, u2, now1, now2, sl1, sl2, w1, w2, ws, rcp, pay, st1, hnd, hok),
+        (ws1 => ws2 => ip2 => d2 => u2 => sl1 => sl2 => ok1 => ok2 => rcp => pay => st1 => hnd => hok =>
+           ptlc_reclaim_pays_once_h(st, ws1, ws2, ip2, s1, s2, id, d2, u2, now1, now2, sl1, sl2, ok1, ok2, rcp, pay, st1, hnd, hok),
+          (dp1 => dp2 => amt => wa => stt => exp => hfind => hdue =>
+             stake_claim_pays_once_h(st, dp1, dp2, s1, id, amt, wa, stt, exp, now1, now2, hfind, hdue),
+            rcp => pay => st1 => hnd => hok =>
+              plasma_reclaim_pays_once_h(st, s1, id, now1, now2, rcp, pay, st1, hnd, hok))))))

@@ -2,7 +2,7 @@ import Base
 import ../common/arith.bend as Arith
 import ./model.bend as M
 
-# Concrete witness checks for all 17 Phase 5A (`escrow`) mutants.
+# Concrete witness checks for Phase 5A (`escrow`) mutants.
 # Every witness evaluates to True{} on the unmutated model and flips to False{}
 # when its corresponding mutant is applied to model.bend.
 
@@ -116,6 +116,42 @@ def w_vm_failed_call_skips_refund() -> Bool:
   +r = M.vm_exec_escrow(M.empty_escrow(), M.StepHtlcCreate{1n, 10n, 20n, 50n, 100n, 50n, 0n, 32n, 64n, 777n})
   Bool.and(Bool.not(M.vm_ok(r)), Nat.is_eq(M.vm_refund(r), 50n))
 
+# 18. vm-descendant-depth-skips-limit
+def w_vm_descendant_depth_skips_limit() -> Bool:
+  +s1 = M.esc_state(M.htlc_create(M.empty_escrow(), 1n, 10n, 20n, 50n, 10n, 100n, 0n, 32n, 64n, 777n))
+  +step_unlock = {M.StepHtlcUnlock{True{}, 20n, 1n, 50n, 32n, 777n} : M.EscrowStep}
+  +r_over = M.vm_exec_bounded_desc(s1, step_unlock, 2n, 1n)
+  +r_at = M.vm_exec_bounded_desc(s1, step_unlock, 1n, 1n)
+  step_fail_unlock = {M.StepHtlcUnlock{True{}, 20n, 1n, 100n, 32n, 777n} : M.EscrowStep}
+  +r_fail_unlock = M.vm_exec_bounded_desc(s1, step_fail_unlock, 2n, 1n)
+  step_fail_create = {M.StepHtlcCreate{2n, 10n, 20n, 50n, 100n, 50n, 0n, 32n, 64n, 777n} : M.EscrowStep}
+  +r_fail_create = M.vm_exec_bounded_desc(s1, step_fail_create, 2n, 1n)
+  over_ok = Bool.and(
+    Bool.not(M.vm_ok(r_over)),
+    Bool.and(
+      M.escrow_err_eq(M.vm_err(r_over), M.EErrMaxDescendantDepth{}),
+      Bool.and(
+        Nat.is_eq(M.vm_payout(r_over), 0n),
+        Bool.and(
+          Nat.is_eq(M.st_htlc_vault(M.vm_state(r_over)), 50n),
+          M.htlcs_has(M.st_htlcs(M.vm_state(r_over)), 1n)))))
+  at_ok = Bool.and(
+    M.vm_ok(r_at),
+    Bool.and(
+      Nat.is_eq(M.vm_payout(r_at), 50n),
+      Nat.is_eq(M.st_htlc_vault(M.vm_state(r_at)), 0n)))
+  fail_unlock_ok = Bool.and(
+    Bool.not(M.vm_ok(r_fail_unlock)),
+    Bool.and(
+      M.escrow_err_eq(M.vm_err(r_fail_unlock), M.EErrExpired{}),
+      Nat.is_eq(M.st_htlc_vault(M.vm_state(r_fail_unlock)), 50n)))
+  fail_create_ok = Bool.and(
+    Bool.not(M.vm_ok(r_fail_create)),
+    Bool.and(
+      M.escrow_err_eq(M.vm_err(r_fail_create), M.EErrInvalidExpirationTime{}),
+      Nat.is_eq(M.vm_refund(r_fail_create), 50n)))
+  Bool.and(over_ok, Bool.and(at_ok, Bool.and(fail_unlock_ok, fail_create_ok)))
+
 def all_witnesses() -> Bool:
   Bool.and(w_htlc_unlock_allows_at_expiry(),
     Bool.and(w_htlc_unlock_keeps_entry(),
@@ -133,7 +169,8 @@ def all_witnesses() -> Bool:
                             Bool.and(w_stake_cancel_keeps_amount_nonzero(),
                               Bool.and(w_plasma_cancel_early_before_expiry(),
                                 Bool.and(w_plasma_cancel_keeps_zero_beneficiary(),
-                                  w_vm_failed_call_skips_refund()))))))))))))))))
+                                  Bool.and(w_vm_failed_call_skips_refund(),
+                                    w_vm_descendant_depth_skips_limit())))))))))))))))))
 
 def main() -> Bool:
   all_witnesses()

@@ -9,17 +9,17 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type mockEpochStats struct {
@@ -262,15 +262,15 @@ func TestPillarRegisterRevokeDelegateAndChainParity(t *testing.T) {
 		t.Fatalf("delegationInfo ABI bytes differ from chain.EncodeDelegationInfo")
 	}
 
-	// Revoke window boundaries: 7_171_199 -> RevokeNotDue; 7_171_200 -> OK; 7_776_000 -> RevokeNotDue!
+	// Revoke window boundaries: 7_171_199 -> ErrRevokeNotDue; 7_171_200 -> OK; 7_776_000 -> ErrRevokeNotDue!
 	revAlphaData, _ := pillar.ABI().PackMethod("Revoke", "Alpha")
 	ctx.frontier.TimestampUnix = t0 + 7_171_199
-	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner1, Data: revAlphaData}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("Revoke at +7171199 = %v, want RevokeNotDue", err)
+	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner1, Data: revAlphaData}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("Revoke at +7171199 = %v, want ErrRevokeNotDue", err)
 	}
 	ctx.frontier.TimestampUnix = t0 + 7_776_000
-	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner1, Data: revAlphaData}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("Revoke at +7776000 (new cycle) = %v, want RevokeNotDue", err)
+	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner1, Data: revAlphaData}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("Revoke at +7776000 (new cycle) = %v, want ErrRevokeNotDue", err)
 	}
 	ctx.frontier.TimestampUnix = t0 + 7_171_200
 	revOut, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner1, Data: revAlphaData})
@@ -565,7 +565,20 @@ func TestPillarUpdateRewardsEpochTermsZeroBackerFallbackAndCap50(t *testing.T) {
 	}
 
 	// Post-DP MaxRewardEpochsPerCall = 50 cap test vs pre-DP uncapped!
+	seedPillarsP1P2 := func(target abi_common.VmContext) {
+		_ = pillar.SavePillarInfo(target, &pillar.PillarInfo{
+			Name: "P1", BlockProducingAddress: prod1, RewardWithdrawAddress: rew1, StakeAddress: stake1,
+			Amount: common.FromUint64(1_500_000_000_000), RegistrationTime: int64(t0),
+			GiveBlockRewardPercentage: 10, GiveDelegateRewardPercentage: 50, PillarType: pillar.PillarTypeNormal,
+		})
+		_ = pillar.SavePillarInfo(target, &pillar.PillarInfo{
+			Name: "P2", BlockProducingAddress: prod2, RewardWithdrawAddress: rew2, StakeAddress: stake2,
+			Amount: common.FromUint64(1_500_000_000_000), RegistrationTime: int64(t0),
+			GiveBlockRewardPercentage: 40, GiveDelegateRewardPercentage: 60, PillarType: pillar.PillarTypeNormal,
+		})
+	}
 	ctxCap := newPillarTestCtx(300, t0+65*86_400+3_600, params)
+	seedPillarsP1P2(ctxCap)
 	ctxCap.provider = prov
 	ctxCap.sporks[types.DynamicPlasmaSpork] = true
 	if _, err := updM.ReceiveBlock(ctxCap, &nom.AccountBlock{Address: stake1, Data: abi_common.PackUpdate()}); err != nil {
@@ -577,6 +590,7 @@ func TestPillarUpdateRewardsEpochTermsZeroBackerFallbackAndCap50(t *testing.T) {
 	}
 
 	ctxPre := newPillarTestCtx(300, t0+65*86_400+3_600, params)
+	seedPillarsP1P2(ctxPre)
 	ctxPre.provider = prov
 	if _, err := updM.ReceiveBlock(ctxPre, &nom.AccountBlock{Address: stake1, Data: abi_common.PackUpdate()}); err != nil {
 		t.Fatalf("pre-DP Update(65 due): %v", err)
@@ -595,6 +609,11 @@ func TestPillarUpdateRewardsEpochTermsZeroBackerFallbackAndCap50(t *testing.T) {
 	}
 	ctxCustom := newPillarTestCtx(300, t0+86_400+3_600, doubleZnnParams)
 	ctxCustom.provider = prov
+	_ = pillar.SavePillarInfo(ctxCustom, &pillar.PillarInfo{
+		Name: "P1", BlockProducingAddress: prod1, RewardWithdrawAddress: rew1, StakeAddress: stake1,
+		Amount: common.FromUint64(1_500_000_000_000), RegistrationTime: int64(t0),
+		GiveBlockRewardPercentage: 10, GiveDelegateRewardPercentage: 50, PillarType: pillar.PillarTypeNormal,
+	})
 	_ = pillar.SavePillarInfo(ctxCustom, &pillar.PillarInfo{
 		Name: "P2", BlockProducingAddress: prod2, RewardWithdrawAddress: rew2, StakeAddress: stake2,
 		Amount: common.FromUint64(1_500_000_000_000), RegistrationTime: int64(t0),
@@ -736,6 +755,12 @@ func TestP4_02_PillarUpdateZeroWeightAndZeroToGiveBackersWriteRewardRecords(t *t
 		t.Fatalf("NewProtocolParams: %v", err)
 	}
 	ctxCustomDP := newPillarTestCtx(300, t0+65*86_400+3_600, customParams)
+	for _, nm := range []string{"P1", "P2", "P3"} {
+		info, _ := pillar.GetPillarInfo(ctx, nm)
+		if info != nil {
+			_ = pillar.SavePillarInfo(ctxCustomDP, info)
+		}
+	}
 	ctxCustomDP.provider = prov
 	ctxCustomDP.sporks[customDP] = true // ONLY custom ID active, NOT default global!
 	if _, err := pillar.NewContract(customParams).GetMethod(abi_common.SelectorUpdate); !err {
@@ -748,5 +773,216 @@ func TestP4_02_PillarUpdateZeroWeightAndZeroToGiveBackersWriteRewardRecords(t *t
 	le, _ := abi_common.GetLastEpochUpdate(ctxCustomDP)
 	if le.LastEpoch != 49 {
 		t.Fatalf("custom DP LastEpoch = %d, want 49 (50-epoch cap via custom ProtocolParams.DynamicPlasmaSporkID)", le.LastEpoch)
+	}
+}
+
+// TestPillarGiveSplitVectorsThroughProductionUpdate verifies Pillar reward split
+// boundary vectors ((0,0), (100,0), (0,100), (100,100)) AND fractional combined-numerator
+// flooring ((gb*blockReward + gd*delReward)/100, NOT floor(gb*blockReward/100)+floor(gd*delReward/100))
+// directly through production Pillar.Update().
+func TestPillarGiveSplitVectorsThroughProductionUpdate(t *testing.T) {
+	t.Parallel()
+
+	const t0 uint64 = 1_700_000_000
+
+	runSplitCase := func(
+		t *testing.T,
+		params *common.ProtocolParams,
+		gb, gd uint8,
+		produced, expected uint32,
+		pillarWeight, totalWeight uint64,
+		wantGive, wantOwner uint64,
+	) {
+		t.Helper()
+		contract := pillar.NewContract(params)
+		updM, ok := contract.GetMethod(pillar.SelectorUpdate)
+		if !ok {
+			t.Fatalf("missing Pillar.Update method")
+		}
+		ctx := newPillarTestCtx(300, t0+1*86_400+3_600, params)
+		stakeAddr := types.Address{0x00, 0xa1}
+		prodAddr := types.Address{0x00, 0xa2}
+		rewAddr := types.Address{0x00, 0xa3}
+		backerAddr := types.Address{0x00, 0xa4}
+
+		if err := pillar.SavePillarInfo(ctx, &pillar.PillarInfo{
+			Name:                         "SplitP",
+			BlockProducingAddress:        prodAddr,
+			RewardWithdrawAddress:        rewAddr,
+			StakeAddress:                 stakeAddr,
+			Amount:                       common.FromUint64(1_500_000_000_000),
+			RegistrationTime:             int64(t0),
+			GiveBlockRewardPercentage:    gb,
+			GiveDelegateRewardPercentage: gd,
+			PillarType:                   pillar.PillarTypeNormal,
+		}); err != nil {
+			t.Fatalf("SavePillarInfo: %v", err)
+		}
+		ctx.provider = &mockEpochStats{
+			ticker: election.NewTicker(t0),
+			stats: map[uint64]*engine.EpochStats{
+				0: {
+					TotalWeight: common.FromUint64(totalWeight),
+					Pillars: map[string]*engine.PillarEpochStat{
+						"SplitP": {
+							Name:             "SplitP",
+							ProducedBlockNum: produced,
+							ExpectedBlockNum: expected,
+							Weight:           common.FromUint64(pillarWeight),
+						},
+					},
+				},
+			},
+			delegations: map[uint64]map[string]*engine.PillarDelegationDetail{
+				0: {
+					"SplitP": {
+						Name:   "SplitP",
+						Weight: common.FromUint64(pillarWeight),
+						Backers: map[types.Address]common.Uint256{
+							backerAddr: common.FromUint64(pillarWeight),
+						},
+					},
+				},
+			},
+		}
+
+		if _, err := updM.ReceiveBlock(ctx, &nom.AccountBlock{Address: stakeAddr, Data: abi_common.PackUpdate()}); err != nil {
+			t.Fatalf("Pillar.Update(gb=%d, gd=%d): %v", gb, gd, err)
+		}
+		ownerRec, err := abi_common.GetRewardDepositHistory(ctx, rewAddr, 0)
+		if err != nil {
+			t.Fatalf("GetRewardDepositHistory(owner): %v", err)
+		}
+		backerRec, err := abi_common.GetRewardDepositHistory(ctx, backerAddr, 0)
+		if err != nil {
+			t.Fatalf("GetRewardDepositHistory(backer): %v", err)
+		}
+		gotOwner, _ := ownerRec.Znn.Uint64()
+		gotGive, _ := backerRec.Znn.Uint64()
+		if gotGive != wantGive || gotOwner != wantOwner {
+			t.Fatalf("give(%d,%d) through Pillar.Update = (give=%d, owner=%d), want (give=%d, owner=%d)",
+				gb, gd, gotGive, gotOwner, wantGive, wantOwner)
+		}
+	}
+
+	// 1. Alphanet epoch 0: prodPerMom = 83_333_333 (odd), delPerMom = 40_000_000.
+	//    With produced=1, expected=1, weight=1, totalWeight=1 => blockReward=83_333_333, delReward=40_000_000.
+	alphanet := common.AlphanetParams().WithGenesis(int64(t0), types.DefaultSporkAddress)
+	const alphaBR, alphaDR uint64 = 83_333_333, 40_000_000
+	boundaryCases := []struct {
+		name      string
+		gb, gd    uint8
+		wantGive  uint64
+		wantOwner uint64
+	}{
+		{"0_0", 0, 0, 0, alphaBR + alphaDR},
+		{"100_0", 100, 0, alphaBR, alphaDR},
+		{"0_100", 0, 100, alphaDR, alphaBR},
+		{"100_100", 100, 100, alphaBR + alphaDR, 0},
+	}
+	for _, tc := range boundaryCases {
+		t.Run("alphanet_"+tc.name, func(t *testing.T) {
+			runSplitCase(t, alphanet, tc.gb, tc.gd, 1, 1, 1, 1, tc.wantGive, tc.wantOwner)
+		})
+	}
+
+	// 2. Alphanet odd-reward fractional case:
+	//    weight=1, totalWeight=40_000_000 => blockReward=83_333_333, delReward=1.
+	//    At (50, 50): combined floor((50*83_333_333 + 50*1)/100) = 41_666_667 (owner = 41_666_667),
+	//    whereas separate flooring would erroneously yield 41_666_666!
+	t.Run("alphanet_fractional_50_50", func(t *testing.T) {
+		runSplitCase(t, alphanet, 50, 50, 1, 1, 1, 40_000_000, 41_666_667, 41_666_667)
+	})
+
+	// 3. Minimal unit fractional case: blockReward=1, delReward=1 at (50%, 50%) => toGive=1, owner=1
+	//    (separate flooring would give 0 toGive and 2 to owner).
+	unitParams, err := alphanet.With(func(c *common.ProtocolParamsConfig) {
+		c.PillarProducingZnnSharePct = 37
+		c.PillarDelegationZnnSharePct = 37
+		c.SentinelZnnSharePct = 13
+		c.LiquidityZnnSharePct = 13
+		c.NetworkZnnRewardConfig[0] = common.FromUint64(3 * c.MomentumsPerEpoch)
+	})
+	if err != nil {
+		t.Fatalf("custom unitParams: %v", err)
+	}
+	delU, prodU := unitParams.PillarRewardPerMomentum(0)
+	if delU != common.OneUint256() || prodU != common.OneUint256() {
+		t.Fatalf("unitParams PillarRewardPerMomentum(0) = (%s, %s), want (1, 1)", delU, prodU)
+	}
+	t.Run("unit_1_1_fractional_50_50", func(t *testing.T) {
+		runSplitCase(t, unitParams, 50, 50, 1, 1, 1, 1, 1, 1)
+	})
+}
+
+func TestListActivePillarsCanonicalOrderAndStoreLookup(t *testing.T) {
+	t.Parallel()
+
+	params := common.AlphanetParams()
+	ctx := newPillarTestCtx(100, 1_700_000_000, params)
+
+	names := []string{"Alpha", "Beta", "Gamma", "Delta"}
+	for i, name := range names {
+		revokeTs := int64(0)
+		if name == "Gamma" {
+			revokeTs = 1_700_000_050
+		}
+		if err := pillar.SavePillarInfo(ctx, &pillar.PillarInfo{
+			Name:                  name,
+			BlockProducingAddress: types.Address{0x00, byte(0x10 + i)},
+			RewardWithdrawAddress: types.Address{0x00, byte(0x20 + i)},
+			StakeAddress:          types.Address{0x00, byte(0x30 + i)},
+			Amount:                params.Config().PillarRegisterZnnAmount,
+			RegistrationTime:      1_700_000_000,
+			RevokeTime:            revokeTs,
+			PillarType:            pillar.PillarTypeNormal,
+		}); err != nil {
+			t.Fatalf("SavePillarInfo(%s): %v", name, err)
+		}
+	}
+
+	gotCtx, err := pillar.ListActivePillars(ctx)
+	if err != nil {
+		t.Fatalf("ListActivePillars: %v", err)
+	}
+	gotStore, err := pillar.ListActivePillarsFromStore(ctx.GetAccountStore())
+	if err != nil {
+		t.Fatalf("ListActivePillarsFromStore: %v", err)
+	}
+	if len(gotCtx) != 3 || len(gotStore) != 3 {
+		t.Fatalf("active counts = (%d, %d), want (3, 3)", len(gotCtx), len(gotStore))
+	}
+	for i := range gotCtx {
+		if gotCtx[i].Name != gotStore[i].Name {
+			t.Fatalf("idx %d mismatch: ctx=%s store=%s", i, gotCtx[i].Name, gotStore[i].Name)
+		}
+		if gotCtx[i].Name == "Gamma" {
+			t.Fatalf("revoked pillar Gamma must not appear in ListActivePillars")
+		}
+		if i > 0 {
+			prevK := pillar.PillarInfoKey(gotCtx[i-1].Name)
+			curK := pillar.PillarInfoKey(gotCtx[i].Name)
+			if bytes.Compare(prevK[:], curK[:]) >= 0 {
+				t.Fatalf("ListActivePillars not in ascending KV key order: %s (%x) >= %s (%x)",
+					gotCtx[i-1].Name, prevK, gotCtx[i].Name, curK)
+			}
+		}
+	}
+
+	// GetPillarInfoFromStore matches existing records and returns ErrDataNonExistent for absent/nil.
+	if info, err := pillar.GetPillarInfoFromStore(ctx.GetAccountStore(), "Alpha"); err != nil || info.Name != "Alpha" {
+		t.Fatalf("GetPillarInfoFromStore(Alpha) = (%+v, %v), want Alpha", info, err)
+	}
+	if _, err := pillar.GetPillarInfoFromStore(ctx.GetAccountStore(), "Missing"); !errors.Is(err, vmerr.ErrDataNonExistent) {
+		t.Fatalf("GetPillarInfoFromStore(Missing) = %v, want ErrDataNonExistent", err)
+	}
+	if _, err := pillar.GetPillarInfoFromStore(nil, "Alpha"); !errors.Is(err, vmerr.ErrDataNonExistent) {
+		t.Fatalf("GetPillarInfoFromStore(nil) = %v, want ErrDataNonExistent", err)
+	}
+	if list, err := pillar.ListActivePillarsFromStore(nil); err != nil || len(list) != 0 {
+		t.Fatalf("ListActivePillarsFromStore(nil) = (%v, %v), want (nil, nil)", list, err)
+	}
+	if _, err := pillar.ListActivePillars(nil); !vmerr.IsInternalError(err) {
+		t.Fatalf("ListActivePillars(nil) = %v, want InternalError", err)
 	}
 }

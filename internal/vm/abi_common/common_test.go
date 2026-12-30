@@ -4,18 +4,19 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"math"
 	"testing"
-	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type mockVmContext struct {
@@ -116,25 +117,54 @@ func TestCommonSelectorsMatchSHA3(t *testing.T) {
 func TestEpochTickerAndEmissionsTable(t *testing.T) {
 	t.Parallel()
 
-	const t0 int64 = 1_637_755_200
-	tk := abi_common.NewEpochTicker(t0)
+	const t0 uint64 = 1_637_755_200
+	tk := election.NewTicker(t0)
 
-	// ToTick(t): <= T0 returns 0; else floor((t - T0)/86400).
-	if got := tk.ToTick(time.Unix(t0-100, 0)); got != 0 {
-		t.Fatalf("ToTick(t0-100) = %d, want 0", got)
+	// ToEpochClamped: <= T0 returns 0; else floor((t - T0)/86400).
+	if got := tk.ToEpochClamped(t0 - 100); got != 0 {
+		t.Fatalf("ToEpochClamped(t0-100) = %d, want 0", got)
 	}
-	if got := tk.ToTick(time.Unix(t0, 0)); got != 0 {
-		t.Fatalf("ToTick(t0) = %d, want 0", got)
+	if got := tk.ToEpochClamped(t0); got != 0 {
+		t.Fatalf("ToEpochClamped(t0) = %d, want 0", got)
 	}
-	if got := tk.ToTick(time.Unix(t0+86_399, 0)); got != 0 {
-		t.Fatalf("ToTick(t0+86399) = %d, want 0", got)
+	if got := tk.ToEpochClamped(t0 + 86_399); got != 0 {
+		t.Fatalf("ToEpochClamped(t0+86399) = %d, want 0", got)
 	}
-	if got := tk.ToTick(time.Unix(t0+86_400, 0)); got != 1 {
-		t.Fatalf("ToTick(t0+86400) = %d, want 1", got)
+	if got := tk.ToEpochClamped(t0 + 86_400); got != 1 {
+		t.Fatalf("ToEpochClamped(t0+86400) = %d, want 1", got)
 	}
-	start, end := tk.ToTime(3)
-	if start.Unix() != t0+3*86_400 || end.Unix() != t0+4*86_400 {
-		t.Fatalf("ToTime(3) = [%d, %d), want [%d, %d)", start.Unix(), end.Unix(), t0+3*86_400, t0+4*86_400)
+	start, end := tk.EpochBoundsInt64(3)
+	if start != int64(t0+3*86_400) || end != int64(t0+4*86_400) {
+		t.Fatalf("EpochBoundsInt64(3) = [%d, %d), want [%d, %d)", start, end, t0+3*86_400, t0+4*86_400)
+	}
+
+	// Extreme-epoch CheckAndPerformUpdateEpochRecord never wraps negative or overflows.
+	paramsExtreme := common.AlphanetParams().WithGenesis(int64(t0), types.DefaultSporkAddress)
+	ctxExtreme := newMockVmContext(types.StakeContract, &nom.Momentum{Height: 500, TimestampUnix: math.MaxUint64}, paramsExtreme)
+	leMax := &abi_common.LastEpochUpdate{LastEpoch: math.MaxInt64}
+	if err := abi_common.CheckAndPerformUpdateEpochRecord(ctxExtreme, leMax); !errors.Is(err, vmerr.ErrEpochUpdateTooRecent) {
+		t.Fatalf("CheckAndPerformUpdateEpochRecord(MaxInt64) = %v, want ErrEpochUpdateTooRecent", err)
+	}
+	// Epoch whose end timestamp exceeds MaxUint64 must NOT appear due even at now=MaxUint64.
+	leHuge := &abi_common.LastEpochUpdate{LastEpoch: math.MaxInt64 / 100}
+	if err := abi_common.CheckAndPerformUpdateEpochRecord(ctxExtreme, leHuge); !errors.Is(err, vmerr.ErrEpochUpdateTooRecent) {
+		t.Fatalf("CheckAndPerformUpdateEpochRecord(huge epoch) = %v, want ErrEpochUpdateTooRecent", err)
+	}
+
+	// EpochTickerFromContext preserves custom EpochDurationSec even when GenesisTimestampSec == 0.
+	customDurParams, err := common.AlphanetParams().With(func(c *common.ProtocolParamsConfig) {
+		c.GenesisTimestampSec = 0
+		c.EpochDurationSec = 7_200
+		c.TicksPerEpoch = 24
+		c.MomentumsPerEpoch = 720
+	})
+	if err != nil {
+		t.Fatalf("params.With: %v", err)
+	}
+	ctxZeroGen := newMockVmContext(types.StakeContract, &nom.Momentum{Height: 1, TimestampUnix: 10_000}, customDurParams)
+	resolvedTk, err := abi_common.EpochTickerFromContext(ctxZeroGen)
+	if err != nil || resolvedTk.GenesisTs != 0 || resolvedTk.EpochDuration != 7_200 {
+		t.Fatalf("EpochTickerFromContext(zero genesis, custom dur) = (%+v, %v), want GenesisTs=0 EpochDuration=7200", resolvedTk, err)
 	}
 
 	// Spot-check exact ZNN & QSR emissions across all schedule boundaries (spec/06 §1.1).
@@ -556,5 +586,68 @@ func TestCheckSporkAuthorityWindows(t *testing.T) {
 		if !tc.wantOK && !errors.Is(err, vmerr.ErrPermissionDenied) {
 			t.Fatalf("chain=%d h=%d got %v, want ErrPermissionDenied", tc.chainID, tc.height, err)
 		}
+	}
+}
+
+// TestAddRewardUint256OverflowAndTimeChallengeOverflowSafe pins the post-
+// DynamicPlasmaSpork PR #359 guards in abi_common (matching rewards Law 29 and
+// bridge_swap Law 10):
+//   - AddReward rejects Uint256 overflow in either pending deposit or epoch history;
+//   - TimeChallenge uses overflow-safe subtraction (frontier - start <= delay)
+//     so ChallengeStartHeight + delay wrapping uint64 never executes early.
+func TestAddRewardUint256OverflowAndTimeChallengeOverflowSafe(t *testing.T) {
+	t.Parallel()
+
+	ctx := newMockVmContext(types.PillarContract, &nom.Momentum{Height: 100, TimestampUnix: 1_700_000_000}, nil)
+	ctx.sporks[types.DynamicPlasmaSpork] = true
+	addr := types.Address{0x00, 0x91}
+
+	// 1. AddReward pending ZNN overflow leaves pending deposit untouched.
+	maxU256 := common.MaxUint256()
+	if err := abi_common.SaveRewardDeposit(ctx, &abi_common.RewardDeposit{
+		Address: addr, Znn: maxU256, Qsr: common.ZeroUint256(),
+	}); err != nil {
+		t.Fatalf("SaveRewardDeposit: %v", err)
+	}
+	if err := abi_common.AddReward(ctx, 1, addr, common.OneUint256(), common.ZeroUint256()); err == nil {
+		t.Fatalf("AddReward pending ZNN overflow unexpectedly succeeded")
+	}
+	dep, err := abi_common.GetRewardDeposit(ctx, addr)
+	if err != nil || dep.Znn != maxU256 {
+		t.Fatalf("pending deposit mutated on overflow: (%+v, %v)", dep, err)
+	}
+
+	// 2. AddReward history QSR overflow rejects (even when pending fits).
+	addr2 := types.Address{0x00, 0x92}
+	if err := abi_common.SaveRewardDepositHistory(ctx, &abi_common.RewardDepositHistory{
+		Address: addr2, Epoch: 2, Znn: common.ZeroUint256(), Qsr: maxU256,
+	}); err != nil {
+		t.Fatalf("SaveRewardDepositHistory: %v", err)
+	}
+	if err := abi_common.AddReward(ctx, 2, addr2, common.ZeroUint256(), common.OneUint256()); err == nil {
+		t.Fatalf("AddReward history QSR overflow unexpectedly succeeded")
+	}
+	hist, err := abi_common.GetRewardDepositHistory(ctx, addr2, 2)
+	if err != nil || hist.Qsr != maxU256 {
+		t.Fatalf("history deposit mutated on overflow: (%+v, %v)", hist, err)
+	}
+
+	// 3. TimeChallenge uint64 wrap: start = MaxUint64-5, delay = 20 wraps start+delay to 14,
+	//    but frontier = MaxUint64-1 has frontier - start = 4 <= 20 -> ErrTimeChallengeNotDue!
+	pHash := types.Hash{0xcc, 0xdd}
+	const startH uint64 = math.MaxUint64 - 5
+	const delay uint64 = 20
+	ctx.frontier.Height = startH
+	started, err := abi_common.TimeChallenge(ctx, "SetTokenPair", pHash, delay)
+	if err != nil || !started {
+		t.Fatalf("TimeChallenge start near MaxUint64 = (%v, %v), want (true, nil)", started, err)
+	}
+	ctx.frontier.Height = math.MaxUint64 - 1
+	if _, err := abi_common.TimeChallenge(ctx, "SetTokenPair", pHash, delay); !errors.Is(err, vmerr.ErrTimeChallengeNotDue) {
+		t.Fatalf("TimeChallenge under uint64 wrap = %v, want ErrTimeChallengeNotDue", err)
+	}
+	tcInfo, err := abi_common.GetTimeChallengeInfo(ctx, "SetTokenPair")
+	if err != nil || tcInfo == nil || tcInfo.ParamsHash != pHash || tcInfo.ChallengeStartHeight != startH {
+		t.Fatalf("TimeChallenge state mutated on wrapped not-due call: (%+v, %v)", tcInfo, err)
 	}
 }

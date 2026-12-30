@@ -4,20 +4,21 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type accelTestCtx struct {
@@ -761,5 +762,126 @@ func TestP5_16_UpdatePhaseDoesNotRequireProjectStatusActive(t *testing.T) {
 	gotProj, _ := accelerator.GetProject(ctx, projID)
 	if gotProj == nil || len(gotProj.PhaseIds) != 1 || gotProj.PhaseIds[0] != newPhaseID {
 		t.Fatalf("updated project phases = %+v, want [%s]", gotProj, newPhaseID)
+	}
+}
+
+func TestVoteByProdAddressDeterministicSelectionOrder(t *testing.T) {
+	t.Parallel()
+
+	const genesisTs = int64(1_700_000_000)
+	params := common.AlphanetParams().WithGenesis(genesisTs, types.DefaultSporkAddress)
+	c := accelerator.NewContract(params, true)
+	voteProdM, _ := c.GetMethod(accelerator.SelectorVoteByProdAddress)
+	voteNameM, _ := c.GetMethod(accelerator.SelectorVoteByName)
+
+	sharedProd := testAddr(0x88)
+	candidates := []string{"PillarA", "PillarB", "PillarC", "PillarD", "PillarE"}
+
+	// Identify which candidate has the smallest [0x01] || SHA3_256(name) key,
+	// and mark that one revoked so the runner-up active pillar must always win.
+	type keyNamed struct {
+		name string
+		key  [1 + types.HashSize]byte
+	}
+	ordered := make([]keyNamed, len(candidates))
+	for i, nm := range candidates {
+		ordered[i] = keyNamed{name: nm, key: pillar.PillarInfoKey(nm)}
+	}
+	for i := 0; i < len(ordered); i++ {
+		for j := i + 1; j < len(ordered); j++ {
+			if bytes.Compare(ordered[j].key[:], ordered[i].key[:]) < 0 {
+				ordered[i], ordered[j] = ordered[j], ordered[i]
+			}
+		}
+	}
+	revokedFirst := ordered[0].name
+	wantWinner := ordered[1].name
+
+	// Run 50 fresh iterations to verify zero Go-map iteration nondeterminism.
+	for iter := 0; iter < 50; iter++ {
+		ctx := newAccelTestCtx(100, uint64(genesisTs+500), params)
+		projID := types.Hash{0x77, byte(iter)}
+		if err := abi_common.SaveVotableHash(ctx, projID); err != nil {
+			t.Fatalf("SaveVotableHash: %v", err)
+		}
+		for i, nm := range candidates {
+			revokeTs := int64(0)
+			if nm == revokedFirst {
+				revokeTs = genesisTs + 10
+			}
+			seedPillar(t, ctx, &pillar.PillarInfo{
+				Name:                  nm,
+				BlockProducingAddress: sharedProd,
+				RewardWithdrawAddress: testAddr(byte(0x90 + i)),
+				StakeAddress:          testAddr(byte(0xa0 + i)),
+				Amount:                params.Config().PillarRegisterZnnAmount,
+				RegistrationTime:      genesisTs,
+				RevokeTime:            revokeTs,
+				PillarType:            pillar.PillarTypeNormal,
+			})
+		}
+
+		voteData, err := accelerator.ABI().PackMethod("VoteByProdAddress", projID, accelerator.VoteYes)
+		if err != nil {
+			t.Fatalf("PackMethod VoteByProdAddress: %v", err)
+		}
+		if _, err := voteProdM.ReceiveBlock(ctx, &nom.AccountBlock{
+			Address: sharedProd,
+			Data:    voteData,
+		}); err != nil {
+			t.Fatalf("iter %d VoteByProdAddress: %v", iter, err)
+		}
+		gotVote, err := abi_common.GetPillarVote(ctx, projID, wantWinner)
+		if err != nil || gotVote == nil || gotVote.Name != wantWinner || gotVote.Vote != accelerator.VoteYes {
+			t.Fatalf("iter %d vote for winner %s = (%+v, %v), want deterministic selection of smallest-key active pillar", iter, wantWinner, gotVote, err)
+		}
+		for _, other := range ordered[2:] {
+			if v, err := abi_common.GetPillarVote(ctx, projID, other.name); err == nil && v != nil {
+				t.Fatalf("iter %d unexpectedly recorded vote under non-winning pillar %s", iter, other.name)
+			}
+		}
+	}
+
+	// Corrupt PillarContract record surfaces as vmerr.InternalError (not a contract error).
+	ctxCorrupt := newAccelTestCtx(100, uint64(genesisTs+500), params)
+	projID := types.Hash{0x78}
+	_ = abi_common.SaveVotableHash(ctxCorrupt, projID)
+	badKey := pillar.PillarInfoKey("Corrupt")
+	if err := ctxCorrupt.ms.GetAccountStore(types.PillarContract).SetStorage(badKey[:], []byte("not-valid-abi")); err != nil {
+		t.Fatalf("SetStorage corrupt pillar: %v", err)
+	}
+	voteProdData, _ := accelerator.ABI().PackMethod("VoteByProdAddress", projID, accelerator.VoteYes)
+	if _, err := voteProdM.ReceiveBlock(ctxCorrupt, &nom.AccountBlock{Address: sharedProd, Data: voteProdData}); !vmerr.IsInternalError(err) {
+		t.Fatalf("VoteByProdAddress on corrupt PillarContract = %v, want InternalError", err)
+	}
+	voteNameData, _ := accelerator.ABI().PackMethod("VoteByName", projID, "Corrupt", accelerator.VoteYes)
+	if _, err := voteNameM.ReceiveBlock(ctxCorrupt, &nom.AccountBlock{Address: sharedProd, Data: voteNameData}); !vmerr.IsInternalError(err) {
+		t.Fatalf("VoteByName on corrupt PillarContract = %v, want InternalError", err)
+	}
+}
+
+func TestIsAcceleratorRunningExtremeTimestamps(t *testing.T) {
+	t.Parallel()
+
+	const genesisTs = int64(1_700_000_000)
+	params := common.AlphanetParams().WithGenesis(genesisTs, types.DefaultSporkAddress)
+	dur := uint64(params.Config().AcceleratorDurationSec)
+
+	// Exact end boundary is inclusive; +1 is ended.
+	ctxAtEnd := newAccelTestCtx(100, uint64(genesisTs)+dur, params)
+	if ok, err := accelerator.IsAcceleratorRunning(ctxAtEnd, params); err != nil || !ok {
+		t.Fatalf("IsAcceleratorRunning(at end) = (%v, %v), want (true, nil)", ok, err)
+	}
+	ctxAfterEnd := newAccelTestCtx(100, uint64(genesisTs)+dur+1, params)
+	if ok, err := accelerator.IsAcceleratorRunning(ctxAfterEnd, params); err != nil || ok {
+		t.Fatalf("IsAcceleratorRunning(after end) = (%v, %v), want (false, nil)", ok, err)
+	}
+
+	// Timestamps >= 2^63 must NOT wrap negative and falsely report running.
+	for _, ts := range []uint64{1 << 63, math.MaxUint64} {
+		ctxHigh := newAccelTestCtx(100, ts, params)
+		if ok, err := accelerator.IsAcceleratorRunning(ctxHigh, params); err != nil || ok {
+			t.Fatalf("IsAcceleratorRunning(ts=%d) = (%v, %v), want (false, nil)", ts, ok, err)
+		}
 	}
 }

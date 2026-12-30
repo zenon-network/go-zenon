@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func makeIntegrationHash(tag byte, height uint64) types.Hash {
@@ -303,8 +303,7 @@ func TestPebbleVersionedStoreAddPopCrashReopenAndPhysicalDelete(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		logical := fmt.Sprintf("acct/%02d", i)
 		_, stillExpected := expectedByHeight[12][logical]
-		physKey := string(append([]byte{storage.PrefixFrontier}, logical...))
-		_, physicallyPresent := rawFrontier[physKey]
+		_, physicallyPresent := rawFrontier[string(append([]byte{storage.PrefixFrontier}, logical...))]
 		if !stillExpected && physicallyPresent {
 			t.Fatalf("deleted key %q still physically present in Pebble [0x55] after FullDelete+Compact", logical)
 		}
@@ -490,8 +489,7 @@ func TestPebbleVersionedStorePreserveEmptyValuesFlushCompactReopenPop(t *testing
 	if len(raw) != 1 {
 		t.Fatalf("raw Pebble [0x55] len = %d, want 1", len(raw))
 	}
-	bobPhys := string(append([]byte{storage.PrefixFrontier}, "bal/bob"...))
-	if got := raw[bobPhys]; !bytes.Equal(got, append([]byte{0x01}, "500"...)) {
+	if got := raw[string(append([]byte{storage.PrefixFrontier}, "bal/bob"...))]; !bytes.Equal(got, append([]byte{0x01}, "500"...)) {
 		t.Fatalf("raw Pebble bal/bob = %x, want 01||500", got)
 	}
 

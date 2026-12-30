@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/0x3639/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
 )
 
 // TokenBurnSelector is the 4-byte ABI selector for Token.Burn() (0x3395ab94),
@@ -18,7 +18,8 @@ import (
 var TokenBurnSelector = [4]byte{0x33, 0x95, 0xab, 0x94}
 
 // VM & Embedded Contract error sentinels (spec/05 §2.1, JSON-RPC code -32000).
-// Names and exact strings are verbatim from spec/05 §2.1.
+// Error strings are verbatim from spec/05 §2.1 (ErrReclaimNotDue and
+// ErrRevokeNotDue carry the Err prefix per Go convention).
 var (
 	ErrVmRunPanic                           = errors.New("supervisor - VM panic")
 	ErrAutoReceiveChangesHashMismatch       = errors.New("auto-received block has different changes-hash")
@@ -37,7 +38,7 @@ var (
 	ErrInvalidB64Decode                     = errors.New("invalid b64 decode")
 	ErrForbiddenParam                       = errors.New("forbidden parameter")
 	ErrNotEnoughSlots                       = errors.New("not enough slots left")
-	ReclaimNotDue                           = errors.New("entry is not expired")
+	ErrReclaimNotDue                        = errors.New("entry is not expired")
 	ErrInvalidExpirationTime                = errors.New("invalid expiration time")
 	ErrExpired                              = errors.New("expired")
 	ErrUpdateTooRecent                      = errors.New("last update was too recent")
@@ -51,7 +52,7 @@ var (
 	ErrIDNotUnique                          = errors.New("there is another token with the same id")
 	ErrTokenInvalidText                     = errors.New("invalid token name/symbol/domain/decimals")
 	ErrTokenInvalidAmount                   = errors.New("invalid token total/max supply")
-	RevokeNotDue                            = errors.New("staking period still active")
+	ErrRevokeNotDue                         = errors.New("staking period still active")
 	ErrStakeAlreadyRevoked                  = errors.New("stake entry is already revoked")
 	ErrInvalidStakingPeriod                 = errors.New("invalid staking period")
 	ErrBlockPlasmaLimitReached              = errors.New("plasma limit for account-block reached")
@@ -274,14 +275,6 @@ var verifierVerdicts = [...]error{
 	ErrMWorkPriceMismatch,
 }
 
-var verifierVerdictSet = func() map[error]struct{} {
-	m := make(map[error]struct{}, len(verifierVerdicts))
-	for _, v := range verifierVerdicts {
-		m[v] = struct{}{}
-	}
-	return m
-}()
-
 // AllVerifierVerdicts returns a fresh slice containing all 74 verifier verdict
 // sentinels (49 ErrAB* + 25 ErrM*).
 func AllVerifierVerdicts() []error {
@@ -408,7 +401,12 @@ func NewAutoReceiveMismatchError(cause error, detail string) *AutoReceiveMismatc
 	return &AutoReceiveMismatchError{Cause: cause, Detail: detail}
 }
 
+// Error returns "<nil>" for a nil receiver, matching what fmt already prints
+// for a nil pointer whose Error method panics.
 func (e *AutoReceiveMismatchError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
 	cause := e.Cause
 	if cause == nil {
 		cause = ErrAutoReceiveHashMismatch
@@ -419,7 +417,12 @@ func (e *AutoReceiveMismatchError) Error() string {
 	return cause.Error()
 }
 
+// Unwrap returns nil for a nil receiver, so errors.Is / errors.As traversal
+// of a typed-nil *AutoReceiveMismatchError does not dereference it.
 func (e *AutoReceiveMismatchError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	if e.Cause == nil {
 		return ErrAutoReceiveHashMismatch
 	}
@@ -446,7 +449,12 @@ func NewAutoReceiveFailedGenerationMismatchError(cause, executionErr error) *Aut
 	}
 }
 
+// Error returns "<nil>" for a nil receiver, matching what fmt already prints
+// for a nil pointer whose Error method panics.
 func (e *AutoReceiveFailedGenerationMismatchError) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
 	switch {
 	case e.Cause != nil && e.ExecutionErr != nil:
 		return fmt.Sprintf("%s (local generation failed: %s)", e.Cause.Error(), e.ExecutionErr.Error())
@@ -459,7 +467,13 @@ func (e *AutoReceiveFailedGenerationMismatchError) Error() string {
 	}
 }
 
+// Unwrap returns nil for a nil receiver, so errors.Is / errors.As traversal
+// of a typed-nil *AutoReceiveFailedGenerationMismatchError does not
+// dereference it.
 func (e *AutoReceiveFailedGenerationMismatchError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
 	return e.ExecutionErr
 }
 
@@ -473,6 +487,18 @@ func (e *AutoReceiveFailedGenerationMismatchError) Unwrap() error {
 //
 // It returns false for nil, ErrVerifierInternal / InternalError(...),
 // AutoReceiveFailedGenerationMismatchError (Issue #239), and arbitrary DB/IO errors.
+//
+// Classification never hashes or map-indexes err, nor the cause of an
+// UncommittedBodyError wrapper, so error values whose dynamic type is not
+// comparable or not hashable (slices, maps, funcs, or structs holding one,
+// directly or through an interface field) are classified without a
+// "hash of unhashable type" panic (Issue #75, LUP-226). This is not a blanket
+// no-panic guarantee: classification walks err with errors.Is / errors.As,
+// which call any custom Is, As, and Unwrap methods in err's chain, and a
+// panic raised by one of those methods propagates to the caller.
+// *AutoReceiveMismatchError and *AutoReceiveFailedGenerationMismatchError
+// guard their nil receivers, so a typed nil of either type is classified by
+// its type (true and false respectively) instead of panicking.
 func IsValidationError(err error) bool {
 	if err == nil {
 		return false
@@ -484,14 +510,6 @@ func IsValidationError(err error) bool {
 	if errors.As(err, &failedGen) {
 		return false
 	}
-	if _, ok := verifierVerdictSet[err]; ok {
-		return true
-	}
-	if u, ok := err.(*uncommittedBodyErr); ok {
-		if _, ok := verifierVerdictSet[u.cause]; ok {
-			return true
-		}
-	}
 	var mismatch *AutoReceiveMismatchError
 	if errors.As(err, &mismatch) {
 		return true
@@ -499,6 +517,12 @@ func IsValidationError(err error) bool {
 	if errors.Is(err, ErrAutoReceiveChangesHashMismatch) || errors.Is(err, ErrAutoReceiveHashMismatch) {
 		return true
 	}
+	// errors.Is is used rather than a map[error] lookup: indexing a map with an
+	// arbitrary error panics ("hash of unhashable type") when its dynamic type,
+	// or any interface field nested inside it, is not comparable (Issue #75,
+	// LUP-226). Every verdict target is a pointer, so errors.Is's own ==
+	// check against err (or anything in its chain) never panics; any custom
+	// Is or Unwrap methods in the chain are still called.
 	for _, v := range verifierVerdicts {
 		if errors.Is(err, v) {
 			return true

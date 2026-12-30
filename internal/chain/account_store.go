@@ -5,11 +5,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Shared Store Version Keys (used by both MomentumStore and AccountStore; spec/03 §4.2).
@@ -188,6 +189,48 @@ func (s *AccountStore) get(relKey []byte) ([]byte, bool, error) {
 	return out, true, nil
 }
 
+// KVReader returns a read-only storage.KVReader over this account's relative
+// logical keyspace without decoding or re-encoding stored protobuf values.
+func (s *AccountStore) KVReader() storage.KVReader {
+	if s == nil {
+		return emptyKVReader{}
+	}
+	if s.overlay == nil && s.hot == nil && len(s.prefix) == 0 && s.reader != nil {
+		return s.reader
+	}
+	return &accountStoreRawKVReader{as: s}
+}
+
+type accountStoreRawKVReader struct {
+	as *AccountStore
+}
+
+func (r *accountStoreRawKVReader) Get(relKey []byte) ([]byte, io.Closer, error) {
+	if r == nil || r.as == nil {
+		return nil, nopCloser{}, storage.ErrNotFound
+	}
+	if r.as.overlay == nil && r.as.hot == nil && r.as.reader != nil {
+		var stackBuf [128]byte
+		fullKey := storage.AppendPrefixedKey(stackBuf[:0], r.as.prefix, relKey)
+		return r.as.reader.Get(fullKey)
+	}
+	val, ok, err := r.as.get(relKey)
+	if err != nil {
+		return nil, nopCloser{}, err
+	}
+	if !ok {
+		return nil, nopCloser{}, storage.ErrNotFound
+	}
+	return val, nopCloser{}, nil
+}
+
+func (r *accountStoreRawKVReader) NewIter(lower, upper []byte) (storage.KVIterator, error) {
+	if r == nil || r.as == nil {
+		return emptyIterator{}, nil
+	}
+	return r.as.newIter(lower, upper, nil)
+}
+
 func (s *AccountStore) put(relKey, val []byte) error {
 	if s.overlay == nil {
 		return ErrReadOnly
@@ -217,6 +260,9 @@ func (s *AccountStore) del(relKey []byte) error {
 }
 
 func (s *AccountStore) newIter(relLower, relUpper []byte, extraStrip []byte) (storage.KVIterator, error) {
+	if relUpper != nil && (len(relUpper) == 0 || (relLower != nil && bytes.Compare(relLower, relUpper) >= 0)) {
+		return emptyIterator{}, nil
+	}
 	strip := storage.AppendPrefixedKey(nil, s.prefix, extraStrip)
 	physLower := storage.AppendPrefixedKey(nil, s.prefix, relLower)
 	var physUpper []byte

@@ -7,9 +7,9 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // TestPhase2_P211_BasePlasmaLookupOrderAndBlockTypeClassification verifies P2-11:
@@ -161,12 +161,12 @@ func TestPhase2_P212_P214_NextResourcePriceExactDifferentialAndEdgeCases(t *test
 		t.Fatalf("pct=250 step-down = %d, want %d", got, want)
 	}
 
-	// 3. uint64 overflow saturates cleanly at math.MaxUint64 without panic or wrap.
-	if got := NextResourcePrice(math.MaxUint64, 200, 100, vars); got != math.MaxUint64 {
-		t.Fatalf("overflow step-up = %d, want MaxUint64", got)
+	// 3. uint64 overflow matches go-zenon dp.NextResourcePrice ((*big.Int).Uint64() low-64-bit truncation).
+	if got, want := NextResourcePrice(math.MaxUint64, 200, 100, vars), refNextResourcePriceBig(math.MaxUint64, 200, 100, vars); got != want {
+		t.Fatalf("overflow step-up = %d, want %d", got, want)
 	}
-	if got := NextResourcePrice(math.MaxUint64, math.MaxUint64, 1, varsHighPct); got != math.MaxUint64 {
-		t.Fatalf("extreme overflow step-up = %d, want MaxUint64", got)
+	if got, want := NextResourcePrice(math.MaxUint64, math.MaxUint64, 1, varsHighPct), refNextResourcePriceBig(math.MaxUint64, math.MaxUint64, 1, varsHighPct); got != want {
+		t.Fatalf("extreme overflow step-up = %d, want %d", got, want)
 	}
 
 	// 4. Exhaustive edge + randomized differential parity vs exact math/big oracle.

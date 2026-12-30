@@ -116,9 +116,9 @@ type ringCore struct {
 	mask          uint64
 	size          uint64
 	head          atomic.Uint64
-	_pad0         [56]byte
+	_             [56]byte // cache-line padding separating head and tail
 	tail          uint64
-	_pad1         [56]byte
+	_             [56]byte // cache-line padding separating tail and inflight
 	inflight      atomic.Int64
 	dropped       atomic.Uint64
 	notify        chan struct{}

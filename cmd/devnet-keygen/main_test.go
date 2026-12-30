@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/node"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 func TestDeriveDevnetAccountsDeterministic(t *testing.T) {
@@ -313,5 +313,35 @@ func TestDevnetChainID_ProducerStakeRoles_AndCanonicalGenesisJSON(t *testing.T) 
 	}
 	if !strings.HasPrefix(strings.TrimSpace(string(rawDoc.GenesisBlocks)), "{") {
 		t.Fatalf("GenesisBlocks must be canonical object form, got %s", string(rawDoc.GenesisBlocks))
+	}
+}
+
+func TestGenerateWithHighTPSPlasmaProfile(t *testing.T) {
+	outDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if rc := run([]string{"-out", outDir, "-plasma-profile", "flat"}, &stdout, &stderr); rc != 0 {
+		t.Fatalf("generate -plasma-profile flat failed rc=%d stderr=%s", rc, stderr.String())
+	}
+	genPath := filepath.Join(outDir, "genesis.json")
+	cfg, err := genesis.LoadGenesisFile(genPath)
+	if err != nil {
+		t.Fatalf("LoadGenesisFile: %v", err)
+	}
+	if cfg.PlasmaConfig == nil || cfg.PlasmaConfig.Variables == nil {
+		t.Fatalf("expected PlasmaConfig.Variables in generated genesis.json")
+	}
+	if cfg.PlasmaConfig.Variables.MaxBasePlasmaInMomentum != 25_200_000 || cfg.PlasmaConfig.Variables.FusedPlasmaTarget != 21_000_000 {
+		t.Fatalf("unexpected genesis PlasmaConfig.Variables: %+v", cfg.PlasmaConfig.Variables)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if rc := run([]string{"-verify-genesis", genPath}, &stdout, &stderr); rc != 0 {
+		t.Fatalf("-verify-genesis failed on flat-profile genesis: rc=%d stderr=%s", rc, stderr.String())
+	}
+
+	// Invalid profile must fail cleanly.
+	stderr.Reset()
+	if rc := run([]string{"-out", t.TempDir(), "-plasma-profile", "invalid"}, &stdout, &stderr); rc == 0 {
+		t.Fatal("expected non-zero exit code for invalid -plasma-profile")
 	}
 }

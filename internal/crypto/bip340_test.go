@@ -164,6 +164,9 @@ func TestBIP340OfficialVectors(t *testing.T) {
 		if got := VerifyBIP340(pk, msg, sig); got != tc.valid {
 			t.Fatalf("vector %d (%s): VerifyBIP340 = %v, want %v", tc.index, tc.comment, got, tc.valid)
 		}
+		if got := VerifyBIP340Strict(pk, msg, sig); got != tc.valid {
+			t.Fatalf("vector %d (%s): VerifyBIP340Strict = %v, want %v", tc.index, tc.comment, got, tc.valid)
+		}
 
 		if tc.seckey != "" {
 			sk, _ := hex.DecodeString(tc.seckey)
@@ -226,7 +229,7 @@ func TestBIP340RawDigestNoDoubleHashAndLiftX(t *testing.T) {
 	if _, _, err := LiftX(zero[:]); err != ErrInvalidBIP340Pubkey {
 		t.Fatalf("LiftX(0) err = %v", err)
 	}
-	pBytes := toBE32(secpP)
+	pBytes := feP.toBE32()
 	if _, _, err := LiftX(pBytes[:]); err != ErrInvalidBIP340Pubkey {
 		t.Fatalf("LiftX(p) err = %v", err)
 	}
@@ -235,6 +238,57 @@ func TestBIP340RawDigestNoDoubleHashAndLiftX(t *testing.T) {
 	}
 	if VerifyBIP340(pk[:], rawMsg32[:31], sig[:]) {
 		t.Fatal("VerifyBIP340 accepted 31-byte message")
+	}
+}
+
+func TestBIP340ChallengeModNParity(t *testing.T) {
+	t.Parallel()
+
+	// Construct P = d*G and R = k*G with even Y coordinates, and challenge = secp256k1.N + 1
+	// (so challenge >= N, and challenge mod N == 1).
+	var dBytes [32]byte
+	dBytes[31] = 3
+	d, _ := scFromBE32Strict(dBytes[:])
+	ptP := fastScalarBaseMultCT(d)
+	px, py, _ := ptP.toAffine()
+	if py.isOdd() {
+		d = scNeg(d)
+		ptP = fastScalarBaseMultCT(d)
+		px, _, _ = ptP.toAffine()
+	}
+	pk := px.toBE32()
+
+	var kBytes [32]byte
+	kBytes[31] = 7
+	k, _ := scFromBE32Strict(kBytes[:])
+	ptR := fastScalarBaseMultCT(k)
+	rx, ry, _ := ptR.toAffine()
+	if ry.isOdd() {
+		k = scNeg(k)
+		ptR = fastScalarBaseMultCT(k)
+		rx, _, _ = ptR.toAffine()
+	}
+
+	nPlusOneBytes, err := hex.DecodeString("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364142")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chalHash [32]byte
+	copy(chalHash[:], nPlusOneBytes)
+	e := scReduce256(scFromBE32Raw(chalHash[:]))
+	s := scAdd(k, scMul(e, d))
+	sBytes := s.toBE32()
+	rBytes := rx.toBE32()
+
+	var sig [64]byte
+	copy(sig[0:32], rBytes[:])
+	copy(sig[32:64], sBytes[:])
+
+	if VerifyBIP340WithChallenge(pk[:], sig[:], chalHash, false) {
+		t.Fatal("pre-spork VerifyBIP340WithChallenge(strictModN=false) accepted challenge >= N")
+	}
+	if !VerifyBIP340WithChallenge(pk[:], sig[:], chalHash, true) {
+		t.Fatal("post-spork VerifyBIP340WithChallenge(strictModN=true) rejected valid challenge >= N")
 	}
 }
 

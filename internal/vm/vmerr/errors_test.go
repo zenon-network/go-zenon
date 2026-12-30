@@ -6,8 +6,8 @@ import (
 	"io"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func TestAllVMSentinelsVerbatim(t *testing.T) {
@@ -35,7 +35,7 @@ func TestAllVMSentinelsVerbatim(t *testing.T) {
 		{"ErrInvalidB64Decode", ErrInvalidB64Decode, "invalid b64 decode"},
 		{"ErrForbiddenParam", ErrForbiddenParam, "forbidden parameter"},
 		{"ErrNotEnoughSlots", ErrNotEnoughSlots, "not enough slots left"},
-		{"ReclaimNotDue", ReclaimNotDue, "entry is not expired"},
+		{"ErrReclaimNotDue", ErrReclaimNotDue, "entry is not expired"},
 		{"ErrInvalidExpirationTime", ErrInvalidExpirationTime, "invalid expiration time"},
 		{"ErrExpired", ErrExpired, "expired"},
 		{"ErrUpdateTooRecent", ErrUpdateTooRecent, "last update was too recent"},
@@ -49,7 +49,7 @@ func TestAllVMSentinelsVerbatim(t *testing.T) {
 		{"ErrIDNotUnique", ErrIDNotUnique, "there is another token with the same id"},
 		{"ErrTokenInvalidText", ErrTokenInvalidText, "invalid token name/symbol/domain/decimals"},
 		{"ErrTokenInvalidAmount", ErrTokenInvalidAmount, "invalid token total/max supply"},
-		{"RevokeNotDue", RevokeNotDue, "staking period still active"},
+		{"ErrRevokeNotDue", ErrRevokeNotDue, "staking period still active"},
 		{"ErrStakeAlreadyRevoked", ErrStakeAlreadyRevoked, "stake entry is already revoked"},
 		{"ErrInvalidStakingPeriod", ErrInvalidStakingPeriod, "invalid staking period"},
 		{"ErrBlockPlasmaLimitReached", ErrBlockPlasmaLimitReached, "plasma limit for account-block reached"},

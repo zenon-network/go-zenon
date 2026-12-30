@@ -3,7 +3,7 @@ package types
 import (
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // PillarDelegation represents a Pillar's producing address and total delegated ZNN weight

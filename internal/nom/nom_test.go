@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
-	"github.com/0x3639/go-zenon-v1/internal/codec/proto"
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func sampleHash(b byte) types.Hash {
@@ -424,15 +424,21 @@ func TestAccountBlockProtoRLPJSONAndTag16Skip(t *testing.T) {
 	if _, err := DecodeAccountBlockRLP(append(append([]byte(nil), rlpBytes...), 0x00)); !errors.Is(err, rlp.ErrTrailingBytes) {
 		t.Fatalf("RLP trailing byte err = %v", err)
 	}
-	// Amount == 2^255 must be rejected by DecodeAccountBlockRLP.
+	// Amount == 2^255 decodes on RLP wire (matching go-zenon go-ethereum/rlp;
+	// consensus MaxAmount 2^255-1 is enforced in verifier, not RLP decode).
 	badAmtBlk := sampleAccountBlock()
 	badAmtBlk.Amount = common.Uint256{0, 0, 0, 1 << 63}
 	badAmtRLP, err := badAmtBlk.EncodeRLP()
 	if err != nil {
 		t.Fatalf("EncodeRLP(2^255): %v", err)
 	}
-	if _, err := DecodeAccountBlockRLP(badAmtRLP); !errors.Is(err, rlp.ErrUintOverflow) {
-		t.Fatalf("DecodeAccountBlockRLP(2^255) err = %v, want rlp.ErrUintOverflow", err)
+	dec255, err := DecodeAccountBlockRLP(badAmtRLP)
+	if err != nil || dec255.Amount != badAmtBlk.Amount {
+		t.Fatalf("DecodeAccountBlockRLP(2^255) = (%v, %v), want exact round-trip", dec255, err)
+	}
+	// Null elements inside descendantBlocks JSON array are rejected (matching go-zenon).
+	if err := (&AccountBlock{}).UnmarshalJSON([]byte(`{"nonce":"0123456789abcdef","descendantBlocks":[null]}`)); err == nil {
+		t.Fatal("UnmarshalJSON accepted null descendantBlock")
 	}
 
 	// 3. JSON round-trip + schema checks (nil vs empty []byte, proto->null vs RLP->"", usedPlasma, required nonce, >77 digits, case-folding).
@@ -955,6 +961,73 @@ func TestMomentumComputeHashOptionalRLPAndGenesisWireStrip(t *testing.T) {
 	decodedNonGen, err := DecodeDetailedMomentumRLP(nonGenWire)
 	if err != nil || len(decodedNonGen.Momentum.Content) != 3 || len(decodedNonGen.AccountBlocks) != 1 {
 		t.Fatalf("Height=2 wire unexpectedly stripped content/blocks: %v", err)
+	}
+}
+
+func TestDeserializeMomentumHeaderProto(t *testing.T) {
+	content := make(MomentumContent, 1_200)
+	for i := range content {
+		var h types.Hash
+		h[0] = byte(i)
+		h[1] = byte(i >> 8)
+		var addr types.Address
+		addr[0] = byte(i % 200)
+		content[i] = types.AccountHeader{
+			Address:    addr,
+			HashHeight: types.HashHeight{Hash: h, Height: uint64(i + 1)},
+		}
+	}
+	m := &Momentum{
+		Version:         2,
+		ChainIdentifier: 73404,
+		PreviousHash:    sampleHash(0x11),
+		Height:          42,
+		TimestampUnix:   1_770_000_000,
+		Data:            []byte("high-tps"),
+		Content:         content,
+		ChangesHash:     sampleHash(0x22),
+		PublicKey:       bytes.Repeat([]byte{0xab}, 32),
+		Signature:       bytes.Repeat([]byte{0xcd}, 64),
+		NextFusionPrice: 1_070,
+		NextWorkPrice:   1_010,
+	}
+	m.Hash = m.ComputeHash()
+
+	raw, err := m.SerializeProto()
+	if err != nil {
+		t.Fatalf("SerializeProto: %v", err)
+	}
+	full, err := DeserializeMomentumProto(raw)
+	if err != nil {
+		t.Fatalf("DeserializeMomentumProto: %v", err)
+	}
+	hdr, err := DeserializeMomentumHeaderProto(raw)
+	if err != nil {
+		t.Fatalf("DeserializeMomentumHeaderProto: %v", err)
+	}
+	if len(hdr.Content) != 0 {
+		t.Fatalf("DeserializeMomentumHeaderProto populated Content len=%d, want 0", len(hdr.Content))
+	}
+	if hdr.Version != full.Version ||
+		hdr.ChainIdentifier != full.ChainIdentifier ||
+		hdr.Hash != full.Hash ||
+		hdr.PreviousHash != full.PreviousHash ||
+		hdr.Height != full.Height ||
+		hdr.TimestampUnix != full.TimestampUnix ||
+		!bytes.Equal(hdr.Data, full.Data) ||
+		hdr.ChangesHash != full.ChangesHash ||
+		!bytes.Equal(hdr.PublicKey, full.PublicKey) ||
+		!bytes.Equal(hdr.Signature, full.Signature) ||
+		hdr.NextFusionPrice != full.NextFusionPrice ||
+		hdr.NextWorkPrice != full.NextWorkPrice {
+		t.Fatalf("DeserializeMomentumHeaderProto header mismatch: got %+v, want %+v", hdr, full)
+	}
+
+	// Malformed wire type for field 8 (varint instead of bytes) must still fail closed.
+	bad := append([]byte(nil), raw...)
+	bad = append(bad, (8<<3)|byte(0), 0x01) // field 8 with WireVarint
+	if _, err := DeserializeMomentumHeaderProto(bad); !errors.Is(err, ErrInvalidWireType) {
+		t.Fatalf("bad field 8 wire type: got err=%v, want %v", err, ErrInvalidWireType)
 	}
 }
 

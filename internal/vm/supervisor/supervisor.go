@@ -3,15 +3,15 @@ package supervisor
 import (
 	"fmt"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // SupervisorConfig configures a stateless Supervisor instance (OWNERSHIP.tsv line 18).
@@ -357,7 +357,7 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	defer releaseFrontier()
 
 	// Anchor contract AccountStore strictly at d_0.Previous() when descendants
-	// are attached, else external.Previous() (matching verifier/account_block.go).
+	// are attached, else external.Previous() (matching verifier/context.go).
 	linkPrevHH := external.Previous()
 	if len(external.DescendantBlocks) > 0 {
 		first := external.DescendantBlocks[0]
@@ -395,9 +395,10 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	defer vmCtx.Release()
 
 	var generated *chain.AccountBlockTransaction
+	var rbCause error
 	execErr := runSafe(func() error {
 		var fErr error
-		generated, _, fErr = s.vm.GenerateEmbeddedReceive(vmCtx, external.FromBlockHash, external.MomentumAcknowledged)
+		generated, rbCause, fErr = s.vm.GenerateEmbeddedReceive(vmCtx, external.FromBlockHash, external.MomentumAcknowledged)
 		return fErr
 	})
 	if execErr != nil {
@@ -410,12 +411,18 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	}
 
 	if external.ChangesHash != generated.Block.ChangesHash {
+		if rbCause != nil {
+			return nil, vmerr.NewAutoReceiveFailedGenerationMismatchError(vmerr.ErrAutoReceiveChangesHashMismatch, rbCause)
+		}
 		return nil, vmerr.NewAutoReceiveMismatchError(
 			vmerr.ErrAutoReceiveChangesHashMismatch,
 			fmt.Sprintf("external=%s generated=%s", external.ChangesHash, generated.Block.ChangesHash),
 		)
 	}
 	if external.Hash != generated.Block.Hash {
+		if rbCause != nil {
+			return nil, vmerr.NewAutoReceiveFailedGenerationMismatchError(vmerr.ErrAutoReceiveHashMismatch, rbCause)
+		}
 		return nil, vmerr.NewAutoReceiveMismatchError(
 			vmerr.ErrAutoReceiveHashMismatch,
 			fmt.Sprintf("external=%s generated=%s", external.Hash, generated.Block.Hash),

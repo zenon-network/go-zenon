@@ -14,14 +14,16 @@ sidebar_position: 4
 | Transport | Stack | Capabilities |
 |---|---|---|
 | **Legacy DevP2P** (`internal/p2p/legacy`) | Discovery v4 + pre-EIP-8 RLPx | Genesis/pre-spork peering, `maxPeers = 60`, `maxPending = 10`, `16` active dials, `64` inbound bonds |
-| **Modern libp2p** (`internal/p2p/libp2p`) | `/znn/eth/1` + Kademlia DHT `/znn/kad/1.0.0` | `maxPeers = 60`, `reservedOut = 16`, `maxInPerOrigin = 11`, `peerDB <= 2,000` records, Noise + Yamux |
+| **Modern libp2p** (`internal/p2p/libp2p`) | `/znn/eth/1` + `/znn/eth/1/tiebreak` + Kademlia DHT `/znn/kad/1.0.0` | `maxPeers = 60`, `reservedOut = 16`, `maxInPerOrigin = 11`, `peerDB <= 2,000` records, Noise + Yamux, `500ms` Identify wait + `5s` antisymmetric `NodeID` simultaneous-dial tie-breaker |
 | **Live Switcher** (`internal/p2p/switcher`) | `SwitcherServer` | Polls `SporkIndex` every `1s`; when `Libp2pSpork` activates, stops legacy DevP2P outside `mu`, migrates peers, and binds libp2p on port `35995` cleanly without restarting the node |
 
 ### Peer Quarantine & Wire Hardening (`internal/protocol`)
 
 - Enforces strict per-peer lookup (`8,192/s`) and reply (`16 MiB/s`) token buckets and `1,024`-message / `16 MiB` broadcast queues.
-- Immediately rejects and disconnects/quarantines peers serving invalid Ed25519 pubkey lengths (PR #350), tampered `ChangesHash`, invalid side-chains (PR #83/#175/#244), oversized `GetBlocksMsg` (PR #84/#129), or corrupted protobuf frames (PR #141/#154).
-- Supports clean canonical rollbacks and competing-fork reorgs up to the `30`-block reorg window (`ChainCache` retains `100` heights of undo history).
+- Immediately rejects and disconnects/quarantines peers serving, on request, invalid Ed25519 pubkey lengths (PR #350), tampered `ChangesHash`, invalid side-chains (PR #83/#175/#244), oversized `GetBlocksMsg` (PR #84/#129), or corrupted protobuf frames (PR #141/#154).
+- Rejects an invalid momentum that arrives as unsolicited gossip without penalizing the peer that relayed it: `go-zenon` up to `v0.0.10` forwards momentums before validating them, so the sender is usually an honest relay. Such a message only shows that the peer holds the momentum's parent.
+- Supports clean canonical rollbacks and competing-fork reorgs up to the `30`-block reorg window (`ChainCache` retains `100` heights of undo history), bracketing speculative side-chain imports with tentative finality (`BeginTentativeImport`/`EndTentativeImport`) and retaining any valid imported prefix that strictly surpasses the old frontier.
+- Coalesces post-`DynamicPlasmaSpork` outbound `TxMsg` gossip in `25ms` / `64`-block / `512 KiB` frames and scales uncommitted user-block re-broadcasting with `MaxBasePlasmaInMomentum`.
 
 ## All 8 Implemented Sporks
 
@@ -31,7 +33,7 @@ sidebar_position: 4
 | `HtlcSpork` | Enables SHA3-256 & SHA-256 Hash Time-Locked Contracts |
 | `BridgeAndLiquiditySpork` | Enables Bridge (20 methods) and Liquidity (15 methods) embedded contracts |
 | `Libp2pSpork` | Triggers live DevP2P → libp2p transport cutover on port `35995` |
-| `DynamicPlasmaSpork` | Transitions `Momentum` `v1 → v2` (`NextFusionPrice`, `NextWorkPrice`), S-7 acknowledgment recency, PR #179 receive-with-data refusal, PR #339 canonical ABI re-pack |
+| `DynamicPlasmaSpork` | Transitions `Momentum` `v1 → v2` (`NextFusionPrice`, `NextWorkPrice`), S-7 acknowledgment recency, PR #179 receive-with-data refusal, PR #339 canonical ABI re-pack, and `0.0.11` consensus hardening (`Uint256` overflow/underflow checks per PR #359, `Bridge.Redeem`/`RemoveTokenPair`/`TimeChallenge`, `PTLC` BIP-340 `mod n`, `Pillar` `RegisterLegacy`/zero-backer refund) |
 | `PTLCSpork` | Enables Point Time-Locked Contracts (Ed25519, BIP-340 Schnorr, secp256k1, PR #216 `ReclaimLock`) |
 | `EmbeddedRefundSpork` | Enables deterministic refunds of failed embedded contract calls |
 | `EpochRewardTermsSpork` | Activates updated Pillar epoch reward-share term rules |

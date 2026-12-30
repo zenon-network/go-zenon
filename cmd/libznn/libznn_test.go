@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/node"
-	"github.com/0x3639/go-zenon-v1/internal/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon-v1/internal/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 type syncBuffer struct {
@@ -287,10 +287,9 @@ func TestControllerStopsServingOnFatalError(t *testing.T) {
 	}
 	defer sporkKP.Zeroize()
 
-	nowUnix := time.Now().Unix()
-	genesisTs := nowUnix - 5
-
-	kf, err := ks.EncryptAt(testPassword, genesisTs)
+	// Encrypt the keyfile (Argon2, slow under -race) BEFORE sampling the genesis
+	// time so that cost never eats into the slot windows below.
+	kf, err := ks.EncryptAt(testPassword, time.Now().Unix())
 	if err != nil {
 		t.Fatalf("EncryptAt: %v", err)
 	}
@@ -298,6 +297,12 @@ func TestControllerStopsServingOnFatalError(t *testing.T) {
 	if err := kf.Write(kfPath); err != nil {
 		t.Fatalf("Write keyfile: %v", err)
 	}
+
+	// Genesis 1s in the past: the node's own wall-clock slot scheduler can first
+	// produce height 2 (and hit the fatal spork itself) only at genesisTs+10, so
+	// node startup gets ~9s before it could race the explicit trigger below.
+	const slotSec = 10 // LegacyDposV1 BlockTimeSec
+	genesisTs := time.Now().Unix() - 1
 
 	// Build a genesis that boots cleanly at height 1 but enforces an unknown spork
 	// at height 2, triggering chain.ErrUnknownActiveSpork -> n.FatalDone() on height 2!
@@ -364,7 +369,17 @@ func TestControllerStopsServingOnFatalError(t *testing.T) {
 	}
 
 	// Trigger height 2 production -> ErrUnknownActiveSpork -> n.FatalDone()!
-	slotStart := time.Unix(genesisTs+10, 0).UTC()
+	// Sample the slot right before ProduceSlot (not before keyfile encryption and
+	// node startup): the worker drops any momentum not ready by StartTime + 3s
+	// (LUP-181), so the slot must not age during setup on a slow runner. Use the
+	// earliest on-grid slot after genesis that starts no earlier than now: it is
+	// on time (now <= StartTime), within MaxFutureTimestampSec (< 10s ahead),
+	// and on-grid for the seal verifier.
+	slotK := (time.Now().Unix() - genesisTs + slotSec - 1) / slotSec
+	if slotK < 1 {
+		slotK = 1
+	}
+	slotStart := time.Unix(genesisTs+slotK*slotSec, 0).UTC()
 	_, prodErr := n.PillarWorker().ProduceSlot(context.Background(), pillar.SlotEvent{
 		Producer:  prodKP.Address,
 		StartTime: slotStart,

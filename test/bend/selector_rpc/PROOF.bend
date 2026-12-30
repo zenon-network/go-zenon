@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 16 Phase 7 laws in test/bend/selector_rpc/LAWS.bend.
+# Constructive proofs for all 4 Phase 7 consensus laws in test/bend/selector_rpc/LAWS.bend.
 # Zero @unsafe, zero ?TODO, zero mutual recursion, strict left-to-right structural termination.
 
 # =============================================================================
@@ -36,27 +36,22 @@ def and_k(a, b, R, h):
     case False{}:
       Arith.absurd(({False{} == True{} : Bool} -> {b == True{} : Bool} -> R) -> R, Arith.bool_false_ne_true(h))
 
-def pair_elim(-A: Type, -B: Type, -R: Type, p: A & B, k: A -> B -> R) -> R:
-  match p:
-    case (a, b):
-      k(a, b)
-
 def cong(-A: Type, -B: Type, -a: A, -b: A, -f: A -> B, e: {a == b : A}) -> {f(a) == f(b) : B}:
   %e : {f(a) == f(_) : B}
   {==}
 
-law bool_and_false_r:
+law bool_or_true_l:
   for a: Bool
   for b: Bool
-  for hb: {b == False{} : Bool}
-  {Bool.and(a, b) == False{} : Bool}
+  for ha: {a == True{} : Bool}
+  {Bool.or(a, b) == True{} : Bool}
 
-def bool_and_false_r(a, b, hb):
+def bool_or_true_l(a, b, ha):
   match a:
     case True{}:
-      hb
-    case False{}:
       {==}
+    case False{}:
+      Arith.absurd({b == True{} : Bool}, Arith.bool_false_ne_true(ha))
 
 law bool_or_true_r:
   for a: Bool
@@ -97,40 +92,6 @@ def nat_eq_sym(a, b):
     case 1n+ap 1n+bp:
       nat_eq_sym(ap, bp)
 
-law nat_lt_not_le_bool:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_lt(a, b) == True{} : Bool}
-  {Nat.is_le(b, a) == False{} : Bool}
-
-def nat_lt_not_le_bool(a, b, h):
-  match a b:
-    case 0n 0n:
-      Arith.absurd({Nat.is_le(0n, 0n) == False{} : Bool}, Arith.bool_false_ne_true(h))
-    case 0n 1n+_:
-      {==}
-    case 1n+ap 0n:
-      Arith.absurd({Nat.is_le(0n, 1n+ap) == False{} : Bool}, Arith.bool_false_ne_true(h))
-    case 1n+ap 1n+bp:
-      nat_lt_not_le_bool(ap, bp, h)
-
-law nat_le_not_lt_bool:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_le(a, b) == True{} : Bool}
-  {Nat.is_lt(b, a) == False{} : Bool}
-
-def nat_le_not_lt_bool(a, b, h):
-  match a b:
-    case 0n 0n:
-      {==}
-    case 0n 1n+_:
-      {==}
-    case 1n+ap 0n:
-      Arith.absurd({Nat.is_lt(0n, 1n+ap) == False{} : Bool}, Arith.bool_false_ne_true(h))
-    case 1n+ap 1n+bp:
-      nat_le_not_lt_bool(ap, bp, h)
-
 law nat_lt_asym:
   for a: Nat
   for b: Nat
@@ -170,23 +131,6 @@ def nat_lt_trans(a, b, c, hab, hbc):
       Arith.absurd({Nat.is_lt(1n+ap, 0n) == True{} : Bool}, Arith.bool_false_ne_true(hbc))
     case 1n+ap 1n+bp 1n+cp:
       nat_lt_trans(ap, bp, cp, hab, hbc)
-
-law nat_lt_implies_succ_le:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_lt(a, b) == True{} : Bool}
-  {Nat.is_le(1n+a, b) == True{} : Bool}
-
-def nat_lt_implies_succ_le(a, b, h):
-  match a b:
-    case 0n 0n:
-      Arith.absurd({Nat.is_le(1n, 0n) == True{} : Bool}, Arith.bool_false_ne_true(h))
-    case 0n 1n+bp:
-      Arith.nat_le_zero(bp)
-    case 1n+ap 0n:
-      Arith.absurd({Nat.is_le(2n+ap, 0n) == True{} : Bool}, Arith.bool_false_ne_true(h))
-    case 1n+ap 1n+bp:
-      nat_lt_implies_succ_le(ap, bp, h)
 
 law cmp_gt_to_lt_rev:
   for a: Nat
@@ -246,10 +190,10 @@ def entry_cons_ne_nil(x, xs, e):
   Unit{}
 
 # =============================================================================
-# Section 1: Laws 1-9 (ContentSelector)
+# Section 1: Law 1 (`selector_momentum_spec`) — 8 ContentSelector Guarantees
 # =============================================================================
 
-# --- Law 1 Helpers: Phase Ordering ---
+# --- 1.1: Phase Ordering (Contracts strictly precede Users) ---
 
 law all_contracts_append:
   for xs: List<&2, M.SelectedEntry>
@@ -464,8 +408,14 @@ def select_users_all_users(us, u, b, sk):
         cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), M.all_users, e_join),
         all_users_append(M.sel_entries(step), M.sel_entries(tail_res), apply_one_user_all_users(uc, u, b, sk), select_users_all_users(rest, M.sel_usage(step), b, M.sel_skipped(step))))
 
-# Law 1
-def Laws.selector_contracts_precede_users(contracts, users, base_u, b):
+law selector_contracts_precede_users_pf:
+  for +contracts: List<&2, M.ContractBatch>
+  for +users: List<&2, M.UserCand>
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  {M.contracts_precede_users(M.sel_entries(M.select_momentum(contracts, users, base_u, b))) == True{} : Bool}
+
+def selector_contracts_precede_users_pf(contracts, users, base_u, b):
   +p1 = M.select_contracts(contracts, base_u, b, Nil{})
   +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
   e_join = join_phases_entries(p1, p2)
@@ -476,7 +426,7 @@ def Laws.selector_contracts_precede_users(contracts, users, base_u, b):
     cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(p1, p2)), M.entry_append(M.sel_entries(p1), M.sel_entries(p2)), M.contracts_precede_users, e_join),
     contracts_then_users_ok(M.sel_entries(p1), M.sel_entries(p2), select_contracts_all_contracts(contracts, base_u, b, Nil{}), select_users_all_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))))
 
-# --- Law 2 Helpers: Atomic Contract Batch ---
+# --- 1.2: Atomic Contract Batch ---
 
 law len_entry_append:
   for +xs: List<&2, M.SelectedEntry>
@@ -578,7 +528,7 @@ def batch_to_entries_batch_id(cb):
         descs_to_entries_batch_id(ds, bid),
         Arith.bool_and_intro(Nat.is_eq(bid, bid), True{}, Arith.nat_eq_refl(bid), {==}))
 
-law apply_cb_atomic_step:
+law apply_cb_atomic_len_step:
   for already: Bool
   for fits: Bool
   for +cb: M.ContractBatch
@@ -588,12 +538,11 @@ law apply_cb_atomic_step:
   {Bool.or(
      Nat.is_eq(List.length(&2, M.SelectedEntry, M.sel_entries(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk))), 0n),
      Nat.is_eq(List.length(&2, M.SelectedEntry, M.sel_entries(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk))), 1n+List.length(&2, M.DescSpec, M.cb_descs(cb)))) == True{} : Bool}
-  & {M.entries_all_batch_id(M.sel_entries(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk)), M.cb_id(cb)) == True{} : Bool}
 
-def apply_cb_atomic_step(already, fits, cb, u, b, sk):
+def apply_cb_atomic_len_step(already, fits, cb, u, b, sk):
   match already fits:
     case True{} _:
-      ({==}, {==})
+      {==}
     case False{} True{}:
       e_len = len_batch_to_entries(cb)
       h_eq = Equal.trans(Bool,
@@ -602,21 +551,63 @@ def apply_cb_atomic_step(already, fits, cb, u, b, sk):
         True{},
         cong(Nat, Bool, List.length(&2, M.SelectedEntry, M.batch_to_entries(cb)), 1n+List.length(&2, M.DescSpec, M.cb_descs(cb)), x => Nat.is_eq(x, 1n+List.length(&2, M.DescSpec, M.cb_descs(cb))), e_len),
         Arith.nat_eq_refl(1n+List.length(&2, M.DescSpec, M.cb_descs(cb))))
-      (bool_or_true_r(Nat.is_eq(List.length(&2, M.SelectedEntry, M.batch_to_entries(cb)), 0n), Nat.is_eq(List.length(&2, M.SelectedEntry, M.batch_to_entries(cb)), 1n+List.length(&2, M.DescSpec, M.cb_descs(cb))), h_eq),
-       batch_to_entries_batch_id(cb))
+      bool_or_true_r(Nat.is_eq(List.length(&2, M.SelectedEntry, M.batch_to_entries(cb)), 0n), Nat.is_eq(List.length(&2, M.SelectedEntry, M.batch_to_entries(cb)), 1n+List.length(&2, M.DescSpec, M.cb_descs(cb))), h_eq)
     case False{} False{}:
       match cb:
         case M.CBatch{_, _, _, _, _, _, _}:
-          ({==}, {==})
+          {==}
 
-# Law 2
-def Laws.selector_contract_batch_all_or_nothing(cb, u, b, sk):
+law apply_cb_atomic_id_step:
+  for already: Bool
+  for fits: Bool
+  for +cb: M.ContractBatch
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_all_batch_id(M.sel_entries(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk)), M.cb_id(cb)) == True{} : Bool}
+
+def apply_cb_atomic_id_step(already, fits, cb, u, b, sk):
+  match already fits:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      batch_to_entries_batch_id(cb)
+    case False{} False{}:
+      match cb:
+        case M.CBatch{_, _, _, _, _, _, _}:
+          {==}
+
+law selector_contract_batch_atomic_len_pf:
+  for +cb: M.ContractBatch
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {Bool.or(
+     Nat.is_eq(List.length(&2, M.SelectedEntry, M.sel_entries(M.apply_one_contract_batch(cb, u, b, sk))), 0n),
+     Nat.is_eq(
+       List.length(&2, M.SelectedEntry, M.sel_entries(M.apply_one_contract_batch(cb, u, b, sk))),
+       1n+List.length(&2, M.DescSpec, M.cb_descs(cb)))) == True{} : Bool}
+
+def selector_contract_batch_atomic_len_pf(cb, u, b, sk):
   match cb:
     case M.CBatch{bid, +pa, ph, pw, pp, ds, valid}:
       +cb_val = {M.CBatch{bid, pa, ph, pw, pp, ds, valid} : M.ContractBatch}
-      apply_cb_atomic_step(M.check_skipped_addr(sk, pa), Bool.and(valid, M.usage_fits(M.usage_add(u, M.batch_usage(cb_val)), b)), cb_val, u, b, sk)
+      apply_cb_atomic_len_step(M.check_skipped_addr(sk, pa), Bool.and(valid, M.usage_fits(M.usage_add(u, M.batch_usage(cb_val)), b)), cb_val, u, b, sk)
 
-# --- Law 3 & Law 4 Helpers: Skipped Address Contiguity ---
+law selector_contract_batch_atomic_id_pf:
+  for +cb: M.ContractBatch
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_all_batch_id(M.sel_entries(M.apply_one_contract_batch(cb, u, b, sk)), M.cb_id(cb)) == True{} : Bool}
+
+def selector_contract_batch_atomic_id_pf(cb, u, b, sk):
+  match cb:
+    case M.CBatch{bid, +pa, ph, pw, pp, ds, valid}:
+      +cb_val = {M.CBatch{bid, pa, ph, pw, pp, ds, valid} : M.ContractBatch}
+      apply_cb_atomic_id_step(M.check_skipped_addr(sk, pa), Bool.and(valid, M.usage_fits(M.usage_add(u, M.batch_usage(cb_val)), b)), cb_val, u, b, sk)
+
+# --- 1.3 & 1.4: Skipped Address Contiguity & Progress on Other Addresses ---
 
 law entries_has_addr_append_go:
   for c: Bool
@@ -785,29 +776,35 @@ def apply_one_user_nil_records_sk(uc, u, b, sk, hnil):
     case M.UCand{+addr, height, _, _, +wire, +proto, +plasma, valid}:
       apply_one_user_nil_records_sk_step(M.check_skipped_addr(sk, addr), Bool.and(valid, M.usage_fits(M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), b)), addr, height, wire, proto, plasma, u, sk, {==}, hnil)
 
-# Law 3
-def Laws.selector_skipped_address_preserves_height_contiguity(uc, rest, u, b, sk, target):
-  (hm => select_users_skipped_no_emit(rest, u, b, sk, target, hm),
-   hnil =>
-     +step = M.apply_one_user(uc, u, b, sk)
-     +tail_res = M.select_users(rest, M.sel_usage(step), b, M.sel_skipped(step))
-     dup_k(List<&2, M.SelectedEntry>, M.sel_entries(step), Nil{},
-       {M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)) == False{} : Bool},
-       hnil,
-       hn1 => hn2 =>
-         h_sk = apply_one_user_nil_records_sk(uc, u, b, sk, hn1)
-         e1 = cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), es => M.entries_has_addr(es, M.uc_addr(uc)), join_phases_entries(step, tail_res))
-         e2 = cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(step), Nil{}, es => M.entries_has_addr(M.entry_append(es, M.sel_entries(tail_res)), M.uc_addr(uc)), hn2)
-         Equal.trans(Bool,
-           M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)),
-           M.entries_has_addr(M.sel_entries(tail_res), M.uc_addr(uc)),
-           False{},
-           Equal.trans(Bool,
-             M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)),
-             M.entries_has_addr(M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), M.uc_addr(uc)),
-             M.entries_has_addr(M.sel_entries(tail_res), M.uc_addr(uc)),
-             e1, e2),
-           select_users_skipped_no_emit(rest, M.sel_usage(step), b, M.sel_skipped(step), M.uc_addr(uc), h_sk))))
+law select_users_nil_skips_tail_pf:
+  for +uc: M.UserCand
+  for +rest: List<&2, M.UserCand>
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  for hnil: {M.sel_entries(M.apply_one_user(uc, u, b, sk)) == Nil{} : List<&2, M.SelectedEntry>}
+  {M.entries_has_addr(M.sel_entries(M.select_users(uc <> rest, u, b, sk)), M.uc_addr(uc)) == False{} : Bool}
+
+def select_users_nil_skips_tail_pf(uc, rest, u, b, sk, hnil):
+  +step = M.apply_one_user(uc, u, b, sk)
+  +tail_res = M.select_users(rest, M.sel_usage(step), b, M.sel_skipped(step))
+  dup_k(List<&2, M.SelectedEntry>, M.sel_entries(step), Nil{},
+    {M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)) == False{} : Bool},
+    hnil,
+    hn1 => hn2 =>
+      h_sk = apply_one_user_nil_records_sk(uc, u, b, sk, hn1)
+      e1 = cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), es => M.entries_has_addr(es, M.uc_addr(uc)), join_phases_entries(step, tail_res))
+      e2 = cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(step), Nil{}, es => M.entries_has_addr(M.entry_append(es, M.sel_entries(tail_res)), M.uc_addr(uc)), hn2)
+      Equal.trans(Bool,
+        M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)),
+        M.entries_has_addr(M.sel_entries(tail_res), M.uc_addr(uc)),
+        False{},
+        Equal.trans(Bool,
+          M.entries_has_addr(M.sel_entries(M.join_phases(step, tail_res)), M.uc_addr(uc)),
+          M.entries_has_addr(M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), M.uc_addr(uc)),
+          M.entries_has_addr(M.sel_entries(tail_res), M.uc_addr(uc)),
+          e1, e2),
+        select_users_skipped_no_emit(rest, M.sel_usage(step), b, M.sel_skipped(step), M.uc_addr(uc), h_sk)))
 
 law law4_step1:
   for al1: Bool
@@ -872,11 +869,36 @@ def law4_step1(al1, a1, h1, w1, pr1, pl1, a2, h2, p2, hs2, w2, pr2, pl2, u, b, s
           (cong(Bool, Bool, Nat.is_eq(a2, a2), True{}, x => Bool.or(x, False{}), Arith.nat_eq_refl(a2)),
            bool_or_false_l(Nat.is_eq(a2, a1), False{}, Equal.trans(Bool, Nat.is_eq(a2, a1), Nat.is_eq(a1, a2), False{}, nat_eq_sym(a2, a1), hne2))))
 
-# Law 4
-def Laws.selector_skipped_address_continues_other_addresses(a1, h1, p1, hs1, w1, pr1, pl1, a2, h2, p2, hs2, w2, pr2, pl2, u, b, sk, h_neq, h_not_sk, h_fits2):
-  law4_step1(M.check_skipped_addr(sk, a1), a1, h1, w1, pr1, pl1, a2, h2, p2, hs2, w2, pr2, pl2, u, b, sk, h_neq, h_not_sk, h_fits2)
+law selector_skipped_continues_pf:
+  for +u1: M.UserCand
+  for +u2: M.UserCand
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  for hv1: {M.uc_valid(u1) == False{} : Bool}
+  for hv2: {M.uc_valid(u2) == True{} : Bool}
+  for h_neq: {Nat.is_eq(M.uc_addr(u1), M.uc_addr(u2)) == False{} : Bool}
+  for h_not_sk: {M.nat_list_mem(sk, M.uc_addr(u2)) == False{} : Bool}
+  for h_fits2: {M.usage_fits(M.usage_add(base_u, M.uc_usage(u2)), b) == True{} : Bool}
+  {M.entries_has_addr(M.sel_entries(M.select_users([u1, u2], base_u, b, sk)), M.uc_addr(u2)) == True{} : Bool}
+  & {M.entries_has_addr(M.sel_entries(M.select_users([u1, u2], base_u, b, sk)), M.uc_addr(u1)) == False{} : Bool}
 
-# --- Law 5 Helpers: All 5 Budgets Preserved ---
+def selector_skipped_continues_pf(u1, u2, base_u, b, sk, hv1, hv2, h_neq, h_not_sk, h_fits2):
+  match u1 u2:
+    case M.UCand{+a1, +h1, +p1, +hs1, +w1, +pr1, +pl1, True{}} M.UCand{+a2, +h2, +p2, +hs2, +w2, +pr2, +pl2, v2}:
+      Arith.absurd(
+        {M.entries_has_addr(M.sel_entries(M.select_users([M.UCand{a1, h1, p1, hs1, w1, pr1, pl1, True{}}, M.UCand{a2, h2, p2, hs2, w2, pr2, pl2, v2}], base_u, b, sk)), a2) == True{} : Bool}
+        & {M.entries_has_addr(M.sel_entries(M.select_users([M.UCand{a1, h1, p1, hs1, w1, pr1, pl1, True{}}, M.UCand{a2, h2, p2, hs2, w2, pr2, pl2, v2}], base_u, b, sk)), a1) == False{} : Bool},
+        Arith.bool_true_ne_false(hv1))
+    case M.UCand{+a1, +h1, +p1, +hs1, +w1, +pr1, +pl1, False{}} M.UCand{+a2, +h2, +p2, +hs2, +w2, +pr2, +pl2, False{}}:
+      Arith.absurd(
+        {M.entries_has_addr(M.sel_entries(M.select_users([M.UCand{a1, h1, p1, hs1, w1, pr1, pl1, False{}}, M.UCand{a2, h2, p2, hs2, w2, pr2, pl2, False{}}], base_u, b, sk)), a2) == True{} : Bool}
+        & {M.entries_has_addr(M.sel_entries(M.select_users([M.UCand{a1, h1, p1, hs1, w1, pr1, pl1, False{}}, M.UCand{a2, h2, p2, hs2, w2, pr2, pl2, False{}}], base_u, b, sk)), a1) == False{} : Bool},
+        Arith.bool_false_ne_true(hv2))
+    case M.UCand{+a1, +h1, +p1, +hs1, +w1, +pr1, +pl1, False{}} M.UCand{+a2, +h2, +p2, +hs2, +w2, +pr2, +pl2, True{}}:
+      law4_step1(M.check_skipped_addr(sk, a1), a1, h1, w1, pr1, pl1, a2, h2, p2, hs2, w2, pr2, pl2, base_u, b, sk, h_neq, h_not_sk, h_fits2)
+
+# --- 1.5: All 5 Budgets Preserved ---
 
 def FiveOk(+u: M.Usage, +b: M.Budgets) -> Type:
   {M.usage_within_wire(u, b) == True{} : Bool}
@@ -1014,15 +1036,22 @@ def select_users_five(us, u, b, sk, h5):
       %Equal.sym(M.Usage, M.sel_usage(M.join_phases(step, tail_res)), M.sel_usage(tail_res), join_phases_usage(step, tail_res)) : FiveOk(_, b)
       select_users_five(rest, M.sel_usage(step), b, M.sel_skipped(step), apply_one_user_five(uc, u, b, sk, h5))
 
-# Law 5
-def Laws.selector_respects_all_five_budgets(contracts, users, base_u, b, h_w, h_p, h_pl, h_cb, h_ab):
+law selector_five_budgets_pf:
+  for +contracts: List<&2, M.ContractBatch>
+  for +users: List<&2, M.UserCand>
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  for h5: FiveOk(base_u, b)
+  FiveOk(M.sel_usage(M.select_momentum(contracts, users, base_u, b)), b)
+
+def selector_five_budgets_pf(contracts, users, base_u, b, h5):
   +p1 = M.select_contracts(contracts, base_u, b, Nil{})
   +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
   %Equal.sym(M.Usage, M.sel_usage(M.join_phases(p1, p2)), M.sel_usage(p2), join_phases_usage(p1, p2)) : FiveOk(_, b)
   select_users_five(users, M.sel_usage(p1), b, M.sel_skipped(p1),
-    select_contracts_five(contracts, base_u, b, Nil{}, (h_w, (h_p, (h_pl, (h_cb, h_ab))))))
+    select_contracts_five(contracts, base_u, b, Nil{}, h5))
 
-# --- Law 6 Helpers: Exact Usage Accounting ---
+# --- 1.6: Exact Usage Accounting ---
 
 law usage_add_zero_r:
   for +u: M.Usage
@@ -1251,41 +1280,20 @@ def select_users_usage_exact(us, u, b, sk):
       +tail_res = M.select_users(rest, M.sel_usage(step), b, M.sel_skipped(step))
       join_usage_exact(u, step, tail_res, apply_one_user_usage_exact(uc, u, b, sk), select_users_usage_exact(rest, M.sel_usage(step), b, M.sel_skipped(step)))
 
-# Law 6
-def Laws.selector_usage_accounting_exact(contracts, users, base_u, b):
+law selector_usage_exact_pf:
+  for +contracts: List<&2, M.ContractBatch>
+  for +users: List<&2, M.UserCand>
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  {M.sel_usage(M.select_momentum(contracts, users, base_u, b))
+   == M.usage_add(base_u, M.entries_usage(M.sel_entries(M.select_momentum(contracts, users, base_u, b)))) : M.Usage}
+
+def selector_usage_exact_pf(contracts, users, base_u, b):
   +p1 = M.select_contracts(contracts, base_u, b, Nil{})
   +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
   join_usage_exact(base_u, p1, p2, select_contracts_usage_exact(contracts, base_u, b, Nil{}), select_users_usage_exact(users, M.sel_usage(p1), b, M.sel_skipped(p1)))
 
-# --- Law 7 & Law 8: Tie-Breaker Polarity & Strict Partial Order ---
-
-# Law 7
-def Laws.selector_tiebreak_prefers_larger_hash_vs_pool_smaller_hash(a1, h1, a2, h2, price, hash1, hash2, w1, p1, pl1, v1, w2, p2, pl2, v2, h_lt):
-  dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
-    {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
-    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
-    h_lt,
-    hlt1 => hlt2 => dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
-      {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
-      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
-      hlt2,
-      hlt2a => hlt2b => dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
-        {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
-        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
-        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
-        hlt2b,
-        hlt3a => hlt3b =>
-          %Equal.sym(Cmp, Nat.cmp(price, price), EQ{}, Arith.cmp_refl(price)) :
-            {M.priority_by_cmp(_, Nat.is_lt(hash1, hash2)) == True{} : Bool}
-            & {M.priority_by_cmp(_, Nat.is_lt(hash2, hash1)) == False{} : Bool}
-            & {M.priority_by_cmp(_, Nat.is_lt(hash1, hash2)) == True{} : Bool}
-            & {M.priority_by_cmp(_, Nat.is_lt(hash2, hash1)) == False{} : Bool}
-          (hlt1, (nat_lt_asym(hash1, hash2, hlt2a), (hlt3a, nat_lt_asym(hash1, hash2, hlt3b)))))))
+# --- 1.7: Priority Strict Partial Order ---
 
 law prio_asym_go:
   for cab: Cmp
@@ -1348,322 +1356,993 @@ def prio_trans_go(cab, cbc, pa, ha, pb, hb, pc, hc, hcab, hcbc, hab, hbc):
       %Equal.sym(Cmp, Nat.cmp(pa, pa), EQ{}, Arith.cmp_refl(pa)) : {M.priority_by_cmp(_, Nat.is_lt(hc, ha)) == True{} : Bool}
       nat_lt_trans(hc, hb, ha, hbc, hab)
 
-# Law 8
-def Laws.selector_priority_strict_order(a, b, c):
-  match a b c:
-    case M.UCand{_, _, +pa, +ha, _, _, _, _} M.UCand{_, _, +pb, +hb, _, _, _, _} M.UCand{_, _, +pc, +hc, _, _, _, _}:
-      p_irrefl = Equal.trans(Bool, M.priority_by_cmp(Nat.cmp(pa, pa), Nat.is_lt(ha, ha)), Nat.is_lt(ha, ha), False{},
+law prio_irrefl_pf:
+  for +a: M.UserCand
+  {M.selector_higher_priority(a, a) == False{} : Bool}
+
+def prio_irrefl_pf(a):
+  match a:
+    case M.UCand{_, _, +pa, +ha, _, _, _, _}:
+      Equal.trans(Bool, M.priority_by_cmp(Nat.cmp(pa, pa), Nat.is_lt(ha, ha)), Nat.is_lt(ha, ha), False{},
         cong(Cmp, Bool, Nat.cmp(pa, pa), EQ{}, x => M.priority_by_cmp(x, Nat.is_lt(ha, ha)), Arith.cmp_refl(pa)),
         Arith.nat_lt_irrefl(ha))
-      (p_irrefl,
-       (hab => prio_asym_go(Nat.cmp(pa, pb), pa, ha, pb, hb, {==}, hab),
-        hab => hbc => prio_trans_go(Nat.cmp(pa, pb), Nat.cmp(pb, pc), pa, ha, pb, hb, pc, hc, {==}, {==}, hab, hbc)))
 
-# Law 9
-def Laws.selector_valid_fitting_user_accepted(addr, height, price, hash, wire, proto, plasma, u, b, sk, h_not_sk, h_fits):
-  %Equal.sym(Bool, M.nat_list_mem(sk, addr), False{}, h_not_sk) :
-    {M.apply_one_user_step(_, M.usage_fits(M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), b), addr, height, wire, proto, plasma, u, sk)
-     == M.SRes{[M.SEntry{M.KindUser{}, addr, height, 0n, wire, proto, plasma}], M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), sk} : M.SelectRes}
-  %Equal.sym(Bool, M.usage_fits(M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), b), True{}, h_fits) :
-    {M.apply_one_user_step(False{}, _, addr, height, wire, proto, plasma, u, sk)
-     == M.SRes{[M.SEntry{M.KindUser{}, addr, height, 0n, wire, proto, plasma}], M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), sk} : M.SelectRes}
-  {==}
+law prio_asym_pf:
+  for +a: M.UserCand
+  for +b: M.UserCand
+  for hab: {M.selector_higher_priority(a, b) == True{} : Bool}
+  {M.selector_higher_priority(b, a) == False{} : Bool}
+
+def prio_asym_pf(a, b, hab):
+  match a b:
+    case M.UCand{_, _, +pa, +ha, _, _, _, _} M.UCand{_, _, +pb, +hb, _, _, _, _}:
+      prio_asym_go(Nat.cmp(pa, pb), pa, ha, pb, hb, {==}, hab)
+
+law prio_trans_pf:
+  for +a: M.UserCand
+  for +b: M.UserCand
+  for +c: M.UserCand
+  for hab: {M.selector_higher_priority(a, b) == True{} : Bool}
+  for hbc: {M.selector_higher_priority(b, c) == True{} : Bool}
+  {M.selector_higher_priority(a, c) == True{} : Bool}
+
+def prio_trans_pf(a, b, c, hab, hbc):
+  match a b c:
+    case M.UCand{_, _, +pa, +ha, _, _, _, _} M.UCand{_, _, +pb, +hb, _, _, _, _} M.UCand{_, _, +pc, +hc, _, _, _, _}:
+      prio_trans_go(Nat.cmp(pa, pb), Nat.cmp(pb, pc), pa, ha, pb, hb, pc, hc, {==}, {==}, hab, hbc)
+
+# --- 1.8: Valid Fitting User Accepted ---
+
+law selector_valid_fitting_user_pf:
+  for +u1: M.UserCand
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  for hv: {M.uc_valid(u1) == True{} : Bool}
+  for h_not_sk: {M.nat_list_mem(sk, M.uc_addr(u1)) == False{} : Bool}
+  for h_fits: {M.usage_fits(M.usage_add(base_u, M.uc_usage(u1)), b) == True{} : Bool}
+  {M.apply_one_user(u1, base_u, b, sk)
+   == M.SRes{[M.uc_to_entry(u1)], M.usage_add(base_u, M.uc_usage(u1)), sk} : M.SelectRes}
+
+def selector_valid_fitting_user_pf(u1, base_u, b, sk, hv, h_not_sk, h_fits):
+  match u1:
+    case M.UCand{+addr, +height, +price, +hash, +wire, +proto, +plasma, False{}}:
+      Arith.absurd(
+        {M.apply_one_user(M.UCand{addr, height, price, hash, wire, proto, plasma, False{}}, base_u, b, sk)
+         == M.SRes{[M.SEntry{M.KindUser{}, addr, height, 0n, wire, proto, plasma}], M.usage_add(base_u, M.Use{wire, proto, plasma, 0n, 1n}), sk} : M.SelectRes},
+        Arith.bool_false_ne_true(hv))
+    case M.UCand{+addr, +height, +price, +hash, +wire, +proto, +plasma, True{}}:
+      %Equal.sym(Bool, M.nat_list_mem(sk, addr), False{}, h_not_sk) :
+        {M.apply_one_user_step(_, M.usage_fits(M.usage_add(base_u, M.Use{wire, proto, plasma, 0n, 1n}), b), addr, height, wire, proto, plasma, base_u, sk)
+         == M.SRes{[M.SEntry{M.KindUser{}, addr, height, 0n, wire, proto, plasma}], M.usage_add(base_u, M.Use{wire, proto, plasma, 0n, 1n}), sk} : M.SelectRes}
+      %Equal.sym(Bool, M.usage_fits(M.usage_add(base_u, M.Use{wire, proto, plasma, 0n, 1n}), b), True{}, h_fits) :
+        {M.apply_one_user_step(False{}, _, addr, height, wire, proto, plasma, base_u, sk)
+         == M.SRes{[M.SEntry{M.KindUser{}, addr, height, 0n, wire, proto, plasma}], M.usage_add(base_u, M.Use{wire, proto, plasma, 0n, 1n}), sk} : M.SelectRes}
+      {==}
+
+# Law 1: Unified ContentSelector Momentum Selection Specification
+def Laws.selector_momentum_spec(contracts, users, cb, u1, u2, u3, base_u, b, sk, target):
+  (selector_contracts_precede_users_pf(contracts, users, base_u, b),
+   (selector_contract_batch_atomic_len_pf(cb, base_u, b, sk),
+    (selector_contract_batch_atomic_id_pf(cb, base_u, b, sk),
+     (hm => select_users_skipped_no_emit(users, base_u, b, sk, target, hm),
+      (hnil => select_users_nil_skips_tail_pf(u1, users, base_u, b, sk, hnil),
+       (hv1 => hv2 => h_neq => h_not_sk => h_fits2 =>
+          selector_skipped_continues_pf(u1, u2, base_u, b, sk, hv1, hv2, h_neq, h_not_sk, h_fits2),
+        (hw => hp => hpl => hcb => hab =>
+           selector_five_budgets_pf(contracts, users, base_u, b, (hw, (hp, (hpl, (hcb, hab))))),
+         (selector_usage_exact_pf(contracts, users, base_u, b),
+          (prio_irrefl_pf(u1),
+           (hab => prio_asym_pf(u1, u2, hab),
+            (hab => hbc => prio_trans_pf(u1, u2, u3, hab, hbc),
+             hv => h_not_sk => h_fits =>
+               selector_valid_fitting_user_pf(u1, base_u, b, sk, hv, h_not_sk, h_fits))))))))))))
 
 # =============================================================================
-# Section 2: Laws 10-16 (JSON-RPC 2.0 Admission, Batch Caps, HTTP & WS Caps)
+# Section 2: Law 2 (`selector_tiebreak_prefers_larger_hash_vs_pool_smaller_hash`)
 # =============================================================================
 
-# --- Law 10 Helpers: Batch Response Byte Cap & Sticky -32003 Tail ---
+def Laws.selector_tiebreak_prefers_larger_hash_vs_pool_smaller_hash(a1, h1, a2, h2, price, hash1, hash2, w1, p1, pl1, v1, w2, p2, pl2, v2, h_lt):
+  dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
+    {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
+    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+    & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
+    h_lt,
+    hlt1 => hlt2 => dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
+      {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
+      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+      & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
+      hlt2,
+      hlt2a => hlt2b => dup_k(Bool, Nat.is_lt(hash1, hash2), True{},
+        {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool}
+        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash1, hash2)) == True{} : Bool}
+        & {M.priority_by_cmp(Nat.cmp(price, price), Nat.is_lt(hash2, hash1)) == False{} : Bool},
+        hlt2b,
+        hlt3a => hlt3b =>
+          %Equal.sym(Cmp, Nat.cmp(price, price), EQ{}, Arith.cmp_refl(price)) :
+            {M.priority_by_cmp(_, Nat.is_lt(hash1, hash2)) == True{} : Bool}
+            & {M.priority_by_cmp(_, Nat.is_lt(hash2, hash1)) == False{} : Bool}
+            & {M.priority_by_cmp(_, Nat.is_lt(hash1, hash2)) == True{} : Bool}
+            & {M.priority_by_cmp(_, Nat.is_lt(hash2, hash1)) == False{} : Bool}
+          (hlt1, (nat_lt_asym(hash1, hash2, hlt2a), (hlt3a, nat_lt_asym(hash1, hash2, hlt3b)))))))
 
-def BatchPackInv(+sizes: List<&2, Nat>, +used: Nat, +max_bytes: Nat, +tr: Bool) -> Type:
-  {List.length(&2, M.BatchItemRes, M.rpc_pack_batch_go(sizes, used, max_bytes, tr)) == List.length(&2, Nat, sizes) : Nat}
-  & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(M.rpc_pack_batch_go(sizes, used, max_bytes, tr))), max_bytes) == True{} : Bool}
-  & {M.batch_is_ok_then_32003_tail(M.rpc_pack_batch_go(sizes, used, max_bytes, tr)) == True{} : Bool}
-  & ({tr == True{} : Bool} -> {M.batch_all_32003(M.rpc_pack_batch_go(sizes, used, max_bytes, tr)) == True{} : Bool})
+# =============================================================================
+# Section 3: Law 3 (`selector_output_passes_verifier`)
+# =============================================================================
 
-law rpc_pack_step:
-  for stick: Bool
+law verifier_within_budgets_to_five:
+  for +u: M.Usage
+  for +b: M.Budgets
+  for hv: {M.verifier_within_budgets(u, b) == True{} : Bool}
+  FiveOk(u, b)
+
+def verifier_within_budgets_to_five(u, b, hv):
+  and_k(M.usage_within_wire(u, b),
+    Bool.and(M.usage_within_proto(u, b), Bool.and(M.usage_within_plasma(u, b), Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b)))),
+    FiveOk(u, b), hv,
+    hw => hr1 => and_k(M.usage_within_proto(u, b),
+      Bool.and(M.usage_within_plasma(u, b), Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b))),
+      FiveOk(u, b), hr1,
+      hp => hr2 => and_k(M.usage_within_plasma(u, b),
+        Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b)),
+        FiveOk(u, b), hr2,
+        hpl => hr3 => and_k(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b),
+          FiveOk(u, b), hr3,
+          hcb => hab => (hw, (hp, (hpl, (hcb, hab))))))))
+
+law five_to_verifier_within_budgets:
+  for +u: M.Usage
+  for +b: M.Budgets
+  for h5: FiveOk(u, b)
+  {M.verifier_within_budgets(u, b) == True{} : Bool}
+
+def five_to_verifier_within_budgets(u, b, h5):
+  (hw, (hp, (hpl, (hcb, hab)))) = h5
+  Arith.bool_and_intro(
+    M.usage_within_wire(u, b),
+    Bool.and(M.usage_within_proto(u, b), Bool.and(M.usage_within_plasma(u, b), Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b)))),
+    hw,
+    Arith.bool_and_intro(
+      M.usage_within_proto(u, b),
+      Bool.and(M.usage_within_plasma(u, b), Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b))),
+      hp,
+      Arith.bool_and_intro(
+        M.usage_within_plasma(u, b),
+        Bool.and(M.usage_within_contract_cnt(u, b), M.usage_within_account_cnt(u, b)),
+        hpl,
+        Arith.bool_and_intro(
+          M.usage_within_contract_cnt(u, b),
+          M.usage_within_account_cnt(u, b),
+          hcb, hab))))
+
+law entries_kind_fields_valid_append:
+  for +xs: List<&2, M.SelectedEntry>
+  for +ys: List<&2, M.SelectedEntry>
+  for hx: {M.entries_kind_fields_valid(xs) == True{} : Bool}
+  for hy: {M.entries_kind_fields_valid(ys) == True{} : Bool}
+  {M.entries_kind_fields_valid(M.entry_append(xs, ys)) == True{} : Bool}
+
+def entries_kind_fields_valid_append(xs, ys, hx, hy):
+  match xs:
+    case Nil{}:
+      hy
+    case M.SEntry{k, _, _, +bid, _, _, +pl} <> +rest:
+      match k:
+        case M.KindContract{}:
+          and_k(Nat.is_eq(pl, 0n), M.entries_kind_fields_valid(rest),
+            {Bool.and(Nat.is_eq(pl, 0n), M.entries_kind_fields_valid(M.entry_append(rest, ys))) == True{} : Bool},
+            hx,
+            hpl => hrest =>
+              Arith.bool_and_intro(Nat.is_eq(pl, 0n), M.entries_kind_fields_valid(M.entry_append(rest, ys)),
+                hpl, entries_kind_fields_valid_append(rest, ys, hrest, hy)))
+        case M.KindUser{}:
+          and_k(Nat.is_eq(bid, 0n), M.entries_kind_fields_valid(rest),
+            {Bool.and(Nat.is_eq(bid, 0n), M.entries_kind_fields_valid(M.entry_append(rest, ys))) == True{} : Bool},
+            hx,
+            hbid => hrest =>
+              Arith.bool_and_intro(Nat.is_eq(bid, 0n), M.entries_kind_fields_valid(M.entry_append(rest, ys)),
+                hbid, entries_kind_fields_valid_append(rest, ys, hrest, hy)))
+
+law descs_to_entries_kind_valid:
+  for +ds: List<&2, M.DescSpec>
+  for +bid: Nat
+  {M.entries_kind_fields_valid(M.descs_to_entries(ds, bid)) == True{} : Bool}
+
+def descs_to_entries_kind_valid(ds, bid):
+  match ds:
+    case Nil{}:
+      {==}
+    case M.DSpec{_, _, _, _} <> +rest:
+      descs_to_entries_kind_valid(rest, bid)
+
+law batch_to_entries_kind_valid:
+  for +cb: M.ContractBatch
+  {M.entries_kind_fields_valid(M.batch_to_entries(cb)) == True{} : Bool}
+
+def batch_to_entries_kind_valid(cb):
+  match cb:
+    case M.CBatch{+bid, pa, ph, pw, pp, +ds, _}:
+      entries_kind_fields_valid_append(
+        M.descs_to_entries(ds, bid),
+        [M.SEntry{M.KindContract{}, pa, ph, bid, pw, pp, 0n}],
+        descs_to_entries_kind_valid(ds, bid),
+        {==})
+
+law apply_one_cb_step_kind_valid:
+  for already: Bool
   for fits: Bool
-  for +sz: Nat
-  for +rest: List<&2, Nat>
-  for +used: Nat
-  for +max_bytes: Nat
-  for hfits: {Nat.is_le(Nat.add(used, sz), max_bytes) == fits : Bool}
-  for ih_keep: BatchPackInv(rest, used, max_bytes, True{})
-  for ih_adv: ({Nat.is_le(Nat.add(used, sz), max_bytes) == True{} : Bool} -> BatchPackInv(rest, Nat.add(used, sz), max_bytes, False{}))
-  {List.length(&2, M.BatchItemRes, M.rpc_pack_batch_branch(stick, fits, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == 1n+List.length(&2, Nat, rest) : Nat}
-  & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(M.rpc_pack_batch_branch(stick, fits, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr)))), max_bytes) == True{} : Bool}
-  & {M.batch_is_ok_then_32003_tail(M.rpc_pack_batch_branch(stick, fits, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == True{} : Bool}
-  & ({stick == True{} : Bool} -> {M.batch_all_32003(M.rpc_pack_batch_branch(stick, fits, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == True{} : Bool})
+  for +cb: M.ContractBatch
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk))) == True{} : Bool}
 
-def rpc_pack_step(stick, fits, sz, rest, used, max_bytes, hfits, ih_keep, ih_adv):
-  match stick fits:
+def apply_one_cb_step_kind_valid(already, fits, cb, u, b, sk):
+  match already fits:
     case True{} _:
-      +r = M.rpc_pack_batch_go(rest, used, max_bytes, True{})
-      pair_elim(
-        {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, rest) : Nat},
-        {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-        & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-        & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-        {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-        & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-        & {M.batch_all_32003(r) == True{} : Bool}
-        & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-        ih_keep,
-        plen => r1 => pair_elim(
-          {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool},
-          {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-          & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-          {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-          & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-          & {M.batch_all_32003(r) == True{} : Bool}
-          & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-          r1,
-          pbytes => r2 => pair_elim(
-            {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-            {True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool},
-            {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-            & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-            & {M.batch_all_32003(r) == True{} : Bool}
-            & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-            r2,
-            _ => pall =>
-              dup_k(Bool, M.batch_all_32003(r), True{},
-                {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-                & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-                & {M.batch_all_32003(r) == True{} : Bool}
-                & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-                pall({==}),
-                pa1 => pa2 => (cong(Nat, Nat, List.length(&2, M.BatchItemRes, r), List.length(&2, Nat, rest), x => 1n+x, plen), (pbytes, (pa1, _ => pa2)))))))
+      {==}
     case False{} True{}:
-      +r = M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{})
-      pair_elim(
-        {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, rest) : Nat},
-        {Nat.is_le(Nat.add(Nat.add(used, sz), M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-        & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-        & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-        {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-        & {Nat.is_le(Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), max_bytes) == True{} : Bool}
-        & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-        & ({False{} == True{} : Bool} -> {False{} == True{} : Bool}),
-        ih_adv(hfits),
-        plen => r1 => pair_elim(
-          {Nat.is_le(Nat.add(Nat.add(used, sz), M.batch_ok_bytes(r)), max_bytes) == True{} : Bool},
-          {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-          & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-          {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-          & {Nat.is_le(Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), max_bytes) == True{} : Bool}
-          & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-          & ({False{} == True{} : Bool} -> {False{} == True{} : Bool}),
-          r1,
-          pbytes => r2 => pair_elim(
-            {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-            {False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool},
-            {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-            & {Nat.is_le(Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), max_bytes) == True{} : Bool}
-            & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-            & ({False{} == True{} : Bool} -> {False{} == True{} : Bool}),
-            r2,
-            ptail => _ =>
-              pbytes2 = Equal.trans(Bool,
-                Nat.is_le(Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), max_bytes),
-                Nat.is_le(Nat.add(Nat.add(used, sz), M.batch_ok_bytes(r)), max_bytes),
-                True{},
-                cong(Nat, Bool, Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), Nat.add(Nat.add(used, sz), M.batch_ok_bytes(r)), x => Nat.is_le(x, max_bytes),
-                  Equal.sym(Nat, Nat.add(Nat.add(used, sz), M.batch_ok_bytes(r)), Nat.add(used, Nat.add(sz, M.batch_ok_bytes(r))), Arith.add_assoc(used, sz, M.batch_ok_bytes(r)))),
-                pbytes)
-              (cong(Nat, Nat, List.length(&2, M.BatchItemRes, r), List.length(&2, Nat, rest), x => 1n+x, plen),
-               (pbytes2, (ptail, h => h))))))
+      batch_to_entries_kind_valid(cb)
     case False{} False{}:
-      +r = M.rpc_pack_batch_go(rest, used, max_bytes, True{})
-      pair_elim(
-        {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, rest) : Nat},
-        {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-        & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-        & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-        {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-        & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-        & {M.batch_all_32003(r) == True{} : Bool}
-        & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-        ih_keep,
-        plen => r1 => pair_elim(
-          {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool},
-          {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-          & ({True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-          {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-          & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-          & {M.batch_all_32003(r) == True{} : Bool}
-          & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-          r1,
-          pbytes => r2 => pair_elim(
-            {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-            {True{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool},
-            {1n+List.length(&2, M.BatchItemRes, r) == 1n+List.length(&2, Nat, rest) : Nat}
-            & {Nat.is_le(Nat.add(used, M.batch_ok_bytes(r)), max_bytes) == True{} : Bool}
-            & {M.batch_all_32003(r) == True{} : Bool}
-            & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-            r2,
-            _ => pall =>
-              (cong(Nat, Nat, List.length(&2, M.BatchItemRes, r), List.length(&2, Nat, rest), x => 1n+x, plen),
-               (pbytes, (pall({==}), h => Arith.absurd({M.batch_all_32003(r) == True{} : Bool}, Arith.bool_false_ne_true(h))))))))
+      match cb:
+        case M.CBatch{_, _, _, _, _, _, _}:
+          {==}
 
-law rpc_pack_batch_go_inv:
-  for +sizes: List<&2, Nat>
-  for +used: Nat
-  for +max_bytes: Nat
-  for +tr: Bool
-  for h_le: {Nat.is_le(used, max_bytes) == True{} : Bool}
-  BatchPackInv(sizes, used, max_bytes, tr)
+law apply_one_cb_kind_valid:
+  for +cb: M.ContractBatch
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.apply_one_contract_batch(cb, u, b, sk))) == True{} : Bool}
 
-def rpc_pack_batch_go_inv(sizes, used, max_bytes, tr, h_le):
-  match sizes:
+def apply_one_cb_kind_valid(cb, u, b, sk):
+  match cb:
+    case M.CBatch{bid, +pa, ph, pw, pp, ds, valid}:
+      +cb_val = {M.CBatch{bid, pa, ph, pw, pp, ds, valid} : M.ContractBatch}
+      apply_one_cb_step_kind_valid(M.check_skipped_addr(sk, pa), Bool.and(valid, M.usage_fits(M.usage_add(u, M.batch_usage(cb_val)), b)), cb_val, u, b, sk)
+
+law select_contracts_kind_valid:
+  for +cbs: List<&2, M.ContractBatch>
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.select_contracts(cbs, u, b, sk))) == True{} : Bool}
+
+def select_contracts_kind_valid(cbs, u, b, sk):
+  match cbs:
     case Nil{}:
-      ({==},
-       (Equal.trans(Bool, Nat.is_le(Nat.add(used, 0n), max_bytes), Nat.is_le(used, max_bytes), True{},
-          cong(Nat, Bool, Nat.add(used, 0n), used, x => Nat.is_le(x, max_bytes), Arith.add_zero_r(used)), h_le),
-        ({==}, _ => {==})))
-    case +sz <> +rest:
-      rpc_pack_step(tr, Nat.is_le(Nat.add(used, sz), max_bytes), sz, rest, used, max_bytes, {==},
-        rpc_pack_batch_go_inv(rest, used, max_bytes, True{}, h_le),
-        h_adv => rpc_pack_batch_go_inv(rest, Nat.add(used, sz), max_bytes, False{}, h_adv))
-
-# Law 10
-def Laws.rpc_batch_response_cap_truncates_tail_with_32003(sizes, max_bytes):
-  +r = M.rpc_pack_batch(sizes, max_bytes)
-  pair_elim(
-    {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, sizes) : Nat},
-    {Nat.is_le(M.batch_ok_bytes(r), max_bytes) == True{} : Bool}
-    & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-    & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-    {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, sizes) : Nat}
-    & {Nat.is_le(M.batch_ok_bytes(r), max_bytes) == True{} : Bool}
-    & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-    rpc_pack_batch_go_inv(sizes, 0n, max_bytes, False{}, Arith.nat_le_zero(max_bytes)),
-    plen => r1 => pair_elim(
-      {Nat.is_le(M.batch_ok_bytes(r), max_bytes) == True{} : Bool},
-      {M.batch_is_ok_then_32003_tail(r) == True{} : Bool}
-      & ({False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool}),
-      {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, sizes) : Nat}
-      & {Nat.is_le(M.batch_ok_bytes(r), max_bytes) == True{} : Bool}
-      & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-      r1,
-      pbytes => r2 => pair_elim(
-        {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-        {False{} == True{} : Bool} -> {M.batch_all_32003(r) == True{} : Bool},
-        {List.length(&2, M.BatchItemRes, r) == List.length(&2, Nat, sizes) : Nat}
-        & {Nat.is_le(M.batch_ok_bytes(r), max_bytes) == True{} : Bool}
-        & {M.batch_is_ok_then_32003_tail(r) == True{} : Bool},
-        r2,
-        ptail => _ => (plen, (pbytes, ptail)))))
-
-# --- Law 11: All-Fitting Batch Has Zero Truncation ---
-
-law rpc_pack_all_fit_go:
-  for +sizes: List<&2, Nat>
-  for +used: Nat
-  for +max_bytes: Nat
-  for h_fit: {Nat.is_le(Nat.add(used, M.sum_nat_list(sizes)), max_bytes) == True{} : Bool}
-  {M.batch_all_ok(M.rpc_pack_batch_go(sizes, used, max_bytes, False{})) == True{} : Bool}
-  & {M.batch_ok_bytes(M.rpc_pack_batch_go(sizes, used, max_bytes, False{})) == M.sum_nat_list(sizes) : Nat}
-
-def rpc_pack_all_fit_go(sizes, used, max_bytes, h_fit):
-  match sizes:
-    case Nil{}:
-      ({==}, {==})
-    case +sz <> +rest:
-      +srest = M.sum_nat_list(rest)
-      e_assoc = Arith.add_assoc(used, sz, srest)
-      h_fit_assoc = Equal.trans(Bool,
-        Nat.is_le(Nat.add(Nat.add(used, sz), srest), max_bytes),
-        Nat.is_le(Nat.add(used, Nat.add(sz, srest)), max_bytes),
+      {==}
+    case +cb <> +rest:
+      +step = M.apply_one_contract_batch(cb, u, b, sk)
+      +tail_res = M.select_contracts(rest, M.sel_usage(step), b, M.sel_skipped(step))
+      Equal.trans(Bool,
+        M.entries_kind_fields_valid(M.sel_entries(M.join_phases(step, tail_res))),
+        M.entries_kind_fields_valid(M.entry_append(M.sel_entries(step), M.sel_entries(tail_res))),
         True{},
-        cong(Nat, Bool, Nat.add(Nat.add(used, sz), srest), Nat.add(used, Nat.add(sz, srest)), x => Nat.is_le(x, max_bytes), e_assoc),
-        h_fit)
-      dup_k(Bool, Nat.is_le(Nat.add(Nat.add(used, sz), srest), max_bytes), True{},
-        {M.batch_all_ok(M.rpc_pack_batch_branch(False{}, Nat.is_le(Nat.add(used, sz), max_bytes), sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == True{} : Bool}
-        & {M.batch_ok_bytes(M.rpc_pack_batch_branch(False{}, Nat.is_le(Nat.add(used, sz), max_bytes), sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == Nat.add(sz, srest) : Nat},
-        h_fit_assoc,
-        hf1 => hf2 =>
-          h_sz_fits = Arith.nat_le_trans(Nat.add(used, sz), Nat.add(Nat.add(used, sz), srest), max_bytes, Arith.nat_le_add_r(Nat.add(used, sz), srest), hf1)
-          %Equal.sym(Bool, Nat.is_le(Nat.add(used, sz), max_bytes), True{}, h_sz_fits) :
-            {M.batch_all_ok(M.rpc_pack_batch_branch(False{}, _, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == True{} : Bool}
-            & {M.batch_ok_bytes(M.rpc_pack_batch_branch(False{}, _, sz, used, nu => ntr => M.rpc_pack_batch_go(rest, nu, max_bytes, ntr))) == Nat.add(sz, srest) : Nat}
-          ih = rpc_pack_all_fit_go(rest, Nat.add(used, sz), max_bytes, hf2)
-          pair_elim(
-            {M.batch_all_ok(M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{})) == True{} : Bool},
-            {M.batch_ok_bytes(M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{})) == srest : Nat},
-            {M.batch_all_ok(M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{})) == True{} : Bool}
-            & {Nat.add(sz, M.batch_ok_bytes(M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{}))) == Nat.add(sz, srest) : Nat},
-            ih,
-            pok => psum => (pok, cong(Nat, Nat, M.batch_ok_bytes(M.rpc_pack_batch_go(rest, Nat.add(used, sz), max_bytes, False{})), srest, x => Nat.add(sz, x), psum))))
+        cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), M.entries_kind_fields_valid, join_phases_entries(step, tail_res)),
+        entries_kind_fields_valid_append(M.sel_entries(step), M.sel_entries(tail_res), apply_one_cb_kind_valid(cb, u, b, sk), select_contracts_kind_valid(rest, M.sel_usage(step), b, M.sel_skipped(step))))
 
-# Law 11
-def Laws.rpc_batch_all_fitting_no_truncation(sizes, max_bytes, h_fit):
-  rpc_pack_all_fit_go(sizes, 0n, max_bytes, h_fit)
+law apply_one_user_step_kind_valid:
+  for already: Bool
+  for fits: Bool
+  for +addr: Nat
+  for height: Nat
+  for +wire: Nat
+  for +proto: Nat
+  for +plasma: Nat
+  for +u: M.Usage
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.apply_one_user_step(already, fits, addr, height, wire, proto, plasma, u, sk))) == True{} : Bool}
 
-# --- Law 12: Batch Call Count Cap (`1..1,000`, `-32600`) ---
+def apply_one_user_step_kind_valid(already, fits, addr, height, wire, proto, plasma, u, sk):
+  match already fits:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
 
-# Law 12
-def Laws.rpc_batch_call_count_cap_enforced(count, max_calls):
-  ({==},
-   (h_gt =>
-      h_not_le = nat_lt_not_le_bool(max_calls, count, h_gt)
-      h_f = bool_and_false_r(Nat.is_lt(0n, count), Nat.is_le(count, max_calls), h_not_le)
-      cong(Bool, M.RpcAdmStatus, Bool.and(Nat.is_lt(0n, count), Nat.is_le(count, max_calls)), False{}, c => M.pick_rpc_status(c, M.RpcOk{}, M.RpcErr32600{}), h_f),
-    h_pos => h_le =>
-      h_t = Arith.bool_and_intro(Nat.is_lt(0n, count), Nat.is_le(count, max_calls), h_pos, h_le)
-      cong(Bool, M.RpcAdmStatus, Bool.and(Nat.is_lt(0n, count), Nat.is_le(count, max_calls)), True{}, c => M.pick_rpc_status(c, M.RpcOk{}, M.RpcErr32600{}), h_t)))
+law apply_one_user_kind_valid:
+  for +uc: M.UserCand
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.apply_one_user(uc, u, b, sk))) == True{} : Bool}
 
-# --- Law 13 & Law 14: HTTP Concurrency Gate (`256`, `503` + `-32005`) ---
+def apply_one_user_kind_valid(uc, u, b, sk):
+  match uc:
+    case M.UCand{+addr, height, _, _, +wire, +proto, +plasma, valid}:
+      apply_one_user_step_kind_valid(M.check_skipped_addr(sk, addr), Bool.and(valid, M.usage_fits(M.usage_add(u, M.Use{wire, proto, plasma, 0n, 1n}), b)), addr, height, wire, proto, plasma, u, sk)
 
-# Law 13
-def Laws.rpc_concurrency_gate_rejects_above_256(in_flight, cap):
-  (h_ge =>
-     cong(Bool, M.GateRes, Nat.is_lt(in_flight, cap), False{}, c => M.http_gate_admit_step(c, in_flight), nat_le_not_lt_bool(cap, in_flight, h_ge)),
-   (h_lt =>
-      cong(Bool, M.GateRes, Nat.is_lt(in_flight, cap), True{}, c => M.http_gate_admit_step(c, in_flight), h_lt),
-    {==}))
+law select_users_kind_valid:
+  for +us: List<&2, M.UserCand>
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.entries_kind_fields_valid(M.sel_entries(M.select_users(us, u, b, sk))) == True{} : Bool}
 
-law gate_bounded_go:
-  for c: Bool
-  for +in_flight: Nat
-  for +cap: Nat
-  for hc: {Nat.is_lt(in_flight, cap) == c : Bool}
-  for h_le: {Nat.is_le(in_flight, cap) == True{} : Bool}
-  {Nat.is_le(M.gate_in_flight(M.http_gate_admit_step(c, in_flight)), cap) == True{} : Bool}
+def select_users_kind_valid(us, u, b, sk):
+  match us:
+    case Nil{}:
+      {==}
+    case +uc <> +rest:
+      +step = M.apply_one_user(uc, u, b, sk)
+      +tail_res = M.select_users(rest, M.sel_usage(step), b, M.sel_skipped(step))
+      Equal.trans(Bool,
+        M.entries_kind_fields_valid(M.sel_entries(M.join_phases(step, tail_res))),
+        M.entries_kind_fields_valid(M.entry_append(M.sel_entries(step), M.sel_entries(tail_res))),
+        True{},
+        cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.entry_append(M.sel_entries(step), M.sel_entries(tail_res)), M.entries_kind_fields_valid, join_phases_entries(step, tail_res)),
+        entries_kind_fields_valid_append(M.sel_entries(step), M.sel_entries(tail_res), apply_one_user_kind_valid(uc, u, b, sk), select_users_kind_valid(rest, M.sel_usage(step), b, M.sel_skipped(step))))
 
-def gate_bounded_go(c, in_flight, cap, hc, h_le):
-  match c:
-    case True{}:
-      nat_lt_implies_succ_le(in_flight, cap, hc)
-    case False{}:
-      h_le
+law select_momentum_kind_valid:
+  for +contracts: List<&2, M.ContractBatch>
+  for +users: List<&2, M.UserCand>
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  {M.entries_kind_fields_valid(M.sel_entries(M.select_momentum(contracts, users, base_u, b))) == True{} : Bool}
 
-# Law 14
-def Laws.rpc_concurrency_gate_bounded_and_release_recovers(in_flight, cap):
-  (h_le => gate_bounded_go(Nat.is_lt(in_flight, cap), in_flight, cap, {==}, h_le),
-   h_lt =>
-     %Equal.sym(Bool, Nat.is_lt(in_flight, cap), True{}, h_lt) :
-       {M.http_gate_release(M.gate_in_flight(M.http_gate_admit_step(_, in_flight))) == in_flight : Nat}
-     Arith.sub_zero_r(in_flight))
+def select_momentum_kind_valid(contracts, users, base_u, b):
+  +p1 = M.select_contracts(contracts, base_u, b, Nil{})
+  +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
+  Equal.trans(Bool,
+    M.entries_kind_fields_valid(M.sel_entries(M.join_phases(p1, p2))),
+    M.entries_kind_fields_valid(M.entry_append(M.sel_entries(p1), M.sel_entries(p2))),
+    True{},
+    cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(p1, p2)), M.entry_append(M.sel_entries(p1), M.sel_entries(p2)), M.entries_kind_fields_valid, join_phases_entries(p1, p2)),
+    entries_kind_fields_valid_append(M.sel_entries(p1), M.sel_entries(p2), select_contracts_kind_valid(contracts, base_u, b, Nil{}), select_users_kind_valid(users, M.sel_usage(p1), b, M.sel_skipped(p1))))
 
-# --- Law 15: WebSocket Subscription Caps (`64`/conn, `4,096`/global) ---
+# --- Whole Contract Batch Subsequence Invariant ---
 
-# Law 15
-def Laws.rpc_ws_subscription_caps_enforced(conn_subs, global_subs, conn_cap, global_cap):
-  (h_cge =>
-     h_cf = nat_le_not_lt_bool(conn_cap, conn_subs, h_cge)
-     cong(Bool, M.WsSubRes, Nat.is_lt(conn_subs, conn_cap), False{}, c => M.ws_sub_admit_step(Bool.and(c, Nat.is_lt(global_subs, global_cap)), conn_subs, global_subs), h_cf),
-   (h_gge =>
-      h_gf = nat_le_not_lt_bool(global_cap, global_subs, h_gge)
-      h_f = bool_and_false_r(Nat.is_lt(conn_subs, conn_cap), Nat.is_lt(global_subs, global_cap), h_gf)
-      cong(Bool, M.WsSubRes, Bool.and(Nat.is_lt(conn_subs, conn_cap), Nat.is_lt(global_subs, global_cap)), False{}, c => M.ws_sub_admit_step(c, conn_subs, global_subs), h_f),
-    h_clt => h_glt =>
-      h_t = Arith.bool_and_intro(Nat.is_lt(conn_subs, conn_cap), Nat.is_lt(global_subs, global_cap), h_clt, h_glt)
-      cong(Bool, M.WsSubRes, Bool.and(Nat.is_lt(conn_subs, conn_cap), Nat.is_lt(global_subs, global_cap)), True{}, c => M.ws_sub_admit_step(c, conn_subs, global_subs), h_t)))
+law kind_eq_refl:
+  for k: M.BlockKind
+  {M.kind_eq(k, k) == True{} : Bool}
 
-# --- Law 16: End-to-End Story & Canonical Cap Constants ---
+def kind_eq_refl(k):
+  match k:
+    case M.KindContract{}:
+      {==}
+    case M.KindUser{}:
+      {==}
 
-# Law 16
-def Laws.selector_rpc_end_to_end_story_and_invariants():
-  ({==}, ({==}, {==}))
+law entry_eq_refl:
+  for +e: M.SelectedEntry
+  {M.entry_eq(e, e) == True{} : Bool}
+
+def entry_eq_refl(e):
+  match e:
+    case M.SEntry{+k, +a, +h, +bid, +w, +p, +pl}:
+      Arith.bool_and_intro(M.kind_eq(k, k),
+        Bool.and(Nat.is_eq(a, a), Bool.and(Nat.is_eq(h, h), Bool.and(Nat.is_eq(bid, bid), Bool.and(Nat.is_eq(w, w), Bool.and(Nat.is_eq(p, p), Nat.is_eq(pl, pl)))))),
+        kind_eq_refl(k),
+        Arith.bool_and_intro(Nat.is_eq(a, a),
+          Bool.and(Nat.is_eq(h, h), Bool.and(Nat.is_eq(bid, bid), Bool.and(Nat.is_eq(w, w), Bool.and(Nat.is_eq(p, p), Nat.is_eq(pl, pl))))),
+          Arith.nat_eq_refl(a),
+          Arith.bool_and_intro(Nat.is_eq(h, h),
+            Bool.and(Nat.is_eq(bid, bid), Bool.and(Nat.is_eq(w, w), Bool.and(Nat.is_eq(p, p), Nat.is_eq(pl, pl)))),
+            Arith.nat_eq_refl(h),
+            Arith.bool_and_intro(Nat.is_eq(bid, bid),
+              Bool.and(Nat.is_eq(w, w), Bool.and(Nat.is_eq(p, p), Nat.is_eq(pl, pl))),
+              Arith.nat_eq_refl(bid),
+              Arith.bool_and_intro(Nat.is_eq(w, w),
+                Bool.and(Nat.is_eq(p, p), Nat.is_eq(pl, pl)),
+                Arith.nat_eq_refl(w),
+                Arith.bool_and_intro(Nat.is_eq(p, p), Nat.is_eq(pl, pl),
+                  Arith.nat_eq_refl(p), Arith.nat_eq_refl(pl)))))))
+
+law strip_entries_prefix_append:
+  for +xs: List<&2, M.SelectedEntry>
+  for +ys: List<&2, M.SelectedEntry>
+  {M.strip_entries_prefix(xs, M.entry_append(xs, ys)) == Some{ys} : Maybe<&2, List<&2, M.SelectedEntry>>}
+
+def strip_entries_prefix_append(xs, ys):
+  match xs:
+    case Nil{}:
+      {==}
+    case +x <> +rest:
+      Equal.trans(Maybe<&2, List<&2, M.SelectedEntry>>,
+        M.pick_maybe_entries(M.entry_eq(x, x), M.strip_entries_prefix(rest, M.entry_append(rest, ys)), None{}),
+        M.strip_entries_prefix(rest, M.entry_append(rest, ys)),
+        Some{ys},
+        cong(Bool, Maybe<&2, List<&2, M.SelectedEntry>>, M.entry_eq(x, x), True{},
+          c => M.pick_maybe_entries(c, M.strip_entries_prefix(rest, M.entry_append(rest, ys)), None{}),
+          entry_eq_refl(x)),
+        strip_entries_prefix_append(rest, ys))
+
+law cb_dp_cons_eq:
+  for cbs: List<&2, M.ContractBatch>
+  for +e: M.SelectedEntry
+  for +srest: List<&2, M.SelectedEntry>
+  {M.cb_dp(cbs, e <> srest) == M.bool_list_head(M.cb_dp(cbs, e <> srest)) <> M.cb_dp(cbs, srest) : List<&2, Bool>}
+
+def cb_dp_cons_eq(cbs, e, srest):
+  match cbs:
+    case Nil{}:
+      {==}
+    case +cb <> +rest:
+      ih = cb_dp_cons_eq(rest, e, srest)
+      +h = M.bool_list_head(M.cb_dp(rest, e <> srest))
+      +t = M.cb_dp(rest, srest)
+      +e1 = cong(List<&2, Bool>, List<&2, Bool>,
+        M.cb_dp(rest, e <> srest), h <> t,
+        nr => M.cb_dp_row(M.batch_to_entries(cb), e <> srest, nr),
+        ih)
+      e2 = cong(List<&2, Bool>, Bool,
+        M.cb_dp(cb <> rest, e <> srest),
+        Bool.or(M.cb_match_shift(M.batch_to_entries(cb), e <> srest, h <> t), h) <> M.cb_dp_row(M.batch_to_entries(cb), srest, t),
+        M.bool_list_head,
+        e1)
+      Equal.trans(List<&2, Bool>,
+        M.cb_dp(cb <> rest, e <> srest),
+        Bool.or(M.cb_match_shift(M.batch_to_entries(cb), e <> srest, h <> t), h) <> M.cb_dp_row(M.batch_to_entries(cb), srest, t),
+        M.bool_list_head(M.cb_dp(cb <> rest, e <> srest)) <> M.cb_dp(cb <> rest, srest),
+        e1,
+        cong(Bool, List<&2, Bool>,
+          Bool.or(M.cb_match_shift(M.batch_to_entries(cb), e <> srest, h <> t), h),
+          M.bool_list_head(M.cb_dp(cb <> rest, e <> srest)),
+          b => b <> M.cb_dp(cb <> rest, srest),
+          Equal.sym(Bool, M.bool_list_head(M.cb_dp(cb <> rest, e <> srest)),
+            Bool.or(M.cb_match_shift(M.batch_to_entries(cb), e <> srest, h <> t), h), e2)))
+
+law cb_dp_nonempty_nil:
+  for cbs: List<&2, M.ContractBatch>
+  {M.cb_dp(cbs, Nil{}) == M.bool_list_head(M.cb_dp(cbs, Nil{})) <> M.bool_list_tail(M.cb_dp(cbs, Nil{})) : List<&2, Bool>}
+
+def cb_dp_nonempty_nil(cbs):
+  match cbs:
+    case Nil{}:
+      {==}
+    case +cb <> +rest:
+      ih = cb_dp_nonempty_nil(rest)
+      +h = M.bool_list_head(M.cb_dp(rest, Nil{}))
+      +t = M.bool_list_tail(M.cb_dp(rest, Nil{}))
+      +e1 = cong(List<&2, Bool>, List<&2, Bool>,
+        M.cb_dp(rest, Nil{}), h <> t,
+        nr => M.cb_dp_row(M.batch_to_entries(cb), Nil{}, nr),
+        ih)
+      e_head = cong(List<&2, Bool>, Bool,
+        M.cb_dp(cb <> rest, Nil{}),
+        [Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h)],
+        M.bool_list_head, e1)
+      e_tail = cong(List<&2, Bool>, List<&2, Bool>,
+        M.cb_dp(cb <> rest, Nil{}),
+        [Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h)],
+        M.bool_list_tail, e1)
+      Equal.trans(List<&2, Bool>,
+        M.cb_dp(cb <> rest, Nil{}),
+        [Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h)],
+        M.bool_list_head(M.cb_dp(cb <> rest, Nil{})) <> M.bool_list_tail(M.cb_dp(cb <> rest, Nil{})),
+        e1,
+        Equal.trans(List<&2, Bool>,
+          [Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h)],
+          M.bool_list_head(M.cb_dp(cb <> rest, Nil{})) <> Nil{},
+          M.bool_list_head(M.cb_dp(cb <> rest, Nil{})) <> M.bool_list_tail(M.cb_dp(cb <> rest, Nil{})),
+          cong(Bool, List<&2, Bool>,
+            Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h),
+            M.bool_list_head(M.cb_dp(cb <> rest, Nil{})),
+            b => [b],
+            Equal.sym(Bool, M.bool_list_head(M.cb_dp(cb <> rest, Nil{})),
+              Bool.or(M.cb_match_shift(M.batch_to_entries(cb), Nil{}, h <> t), h), e_head)),
+          cong(List<&2, Bool>, List<&2, Bool>,
+            Nil{}, M.bool_list_tail(M.cb_dp(cb <> rest, Nil{})),
+            tl => M.bool_list_head(M.cb_dp(cb <> rest, Nil{})) <> tl,
+            Equal.sym(List<&2, Bool>, M.bool_list_tail(M.cb_dp(cb <> rest, Nil{})), Nil{}, e_tail))))
+
+law cb_dp_nonempty:
+  for +cbs: List<&2, M.ContractBatch>
+  for es: List<&2, M.SelectedEntry>
+  {M.cb_dp(cbs, es) == M.bool_list_head(M.cb_dp(cbs, es)) <> M.bool_list_tail(M.cb_dp(cbs, es)) : List<&2, Bool>}
+
+def cb_dp_nonempty(cbs, es):
+  match es:
+    case Nil{}:
+      cb_dp_nonempty_nil(cbs)
+    case +e <> +srest:
+      +ec = cb_dp_cons_eq(cbs, e, srest)
+      e_tail = cong(List<&2, Bool>, List<&2, Bool>,
+        M.cb_dp(cbs, e <> srest),
+        M.bool_list_head(M.cb_dp(cbs, e <> srest)) <> M.cb_dp(cbs, srest),
+        M.bool_list_tail, ec)
+      Equal.trans(List<&2, Bool>,
+        M.cb_dp(cbs, e <> srest),
+        M.bool_list_head(M.cb_dp(cbs, e <> srest)) <> M.cb_dp(cbs, srest),
+        M.bool_list_head(M.cb_dp(cbs, e <> srest)) <> M.bool_list_tail(M.cb_dp(cbs, e <> srest)),
+        ec,
+        cong(List<&2, Bool>, List<&2, Bool>,
+          M.cb_dp(cbs, srest), M.bool_list_tail(M.cb_dp(cbs, e <> srest)),
+          tl => M.bool_list_head(M.cb_dp(cbs, e <> srest)) <> tl,
+          Equal.sym(List<&2, Bool>, M.bool_list_tail(M.cb_dp(cbs, e <> srest)), M.cb_dp(cbs, srest), e_tail)))
+
+law cb_dp_row_head_skip:
+  for +cb_es: List<&2, M.SelectedEntry>
+  for es: List<&2, M.SelectedEntry>
+  for +b: Bool
+  for +brest: List<&2, Bool>
+  for hb: {b == True{} : Bool}
+  {M.bool_list_head(M.cb_dp_row(cb_es, es, b <> brest)) == True{} : Bool}
+
+def cb_dp_row_head_skip(cb_es, es, b, brest, hb):
+  match es:
+    case Nil{}:
+      bool_or_true_r(M.cb_match_shift(cb_es, Nil{}, b <> brest), b, hb)
+    case +e <> +srest:
+      bool_or_true_r(M.cb_match_shift(cb_es, e <> srest, b <> brest), b, hb)
+
+law cb_dp_skip_ok:
+  for +cb: M.ContractBatch
+  for +rest: List<&2, M.ContractBatch>
+  for +es: List<&2, M.SelectedEntry>
+  for h_skip: {M.contract_batches_whole(rest, es) == True{} : Bool}
+  {M.contract_batches_whole(cb <> rest, es) == True{} : Bool}
+
+def cb_dp_skip_ok(cb, rest, es, h_skip):
+  +h = M.bool_list_head(M.cb_dp(rest, es))
+  +t = M.bool_list_tail(M.cb_dp(rest, es))
+  Equal.trans(Bool,
+    M.bool_list_head(M.cb_dp_row(M.batch_to_entries(cb), es, M.cb_dp(rest, es))),
+    M.bool_list_head(M.cb_dp_row(M.batch_to_entries(cb), es, h <> t)),
+    True{},
+    cong(List<&2, Bool>, Bool,
+      M.cb_dp(rest, es), h <> t,
+      nr => M.bool_list_head(M.cb_dp_row(M.batch_to_entries(cb), es, nr)),
+      cb_dp_nonempty(rest, es)),
+    cb_dp_row_head_skip(M.batch_to_entries(cb), es, h, t, h_skip))
+
+law cb_match_shift_append:
+  for p: List<&2, M.SelectedEntry>
+  for +rest: List<&2, M.ContractBatch>
+  for +ys: List<&2, M.SelectedEntry>
+  for ih: {M.contract_batches_whole(rest, ys) == True{} : Bool}
+  {M.cb_match_shift(p, M.entry_append(p, ys), M.cb_dp(rest, M.entry_append(p, ys))) == True{} : Bool}
+
+def cb_match_shift_append(p, rest, ys, ih):
+  match p:
+    case Nil{}:
+      ih
+    case +x <> +pt:
+      +suf = M.entry_append(pt, ys)
+      +h = M.bool_list_head(M.cb_dp(rest, x <> suf))
+      +t = M.cb_dp(rest, suf)
+      Equal.trans(Bool,
+        M.cb_match_shift(x <> pt, x <> suf, M.cb_dp(rest, x <> suf)),
+        Bool.and(M.entry_eq(x, x), M.cb_match_shift(pt, suf, t)),
+        True{},
+        cong(List<&2, Bool>, Bool,
+          M.cb_dp(rest, x <> suf), h <> t,
+          nr => M.cb_match_shift(x <> pt, x <> suf, nr),
+          cb_dp_cons_eq(rest, x, suf)),
+        Arith.bool_and_intro(M.entry_eq(x, x), M.cb_match_shift(pt, suf, t),
+          entry_eq_refl(x), cb_match_shift_append(pt, rest, ys, ih)))
+
+law cb_dp_row_head_consume:
+  for +cb_es: List<&2, M.SelectedEntry>
+  for es: List<&2, M.SelectedEntry>
+  for +b: Bool
+  for +brest: List<&2, Bool>
+  for hm: {M.cb_match_shift(cb_es, es, b <> brest) == True{} : Bool}
+  {M.bool_list_head(M.cb_dp_row(cb_es, es, b <> brest)) == True{} : Bool}
+
+def cb_dp_row_head_consume(cb_es, es, b, brest, hm):
+  match es:
+    case Nil{}:
+      bool_or_true_l(M.cb_match_shift(cb_es, Nil{}, b <> brest), b, hm)
+    case +e <> +srest:
+      bool_or_true_l(M.cb_match_shift(cb_es, e <> srest, b <> brest), b, hm)
+
+law cb_dp_consume_ok:
+  for +cb: M.ContractBatch
+  for +rest: List<&2, M.ContractBatch>
+  for +ys: List<&2, M.SelectedEntry>
+  for ih: {M.contract_batches_whole(rest, ys) == True{} : Bool}
+  {M.contract_batches_whole(cb <> rest, M.entry_append(M.batch_to_entries(cb), ys)) == True{} : Bool}
+
+def cb_dp_consume_ok(cb, rest, ys, ih):
+  +p = M.batch_to_entries(cb)
+  +es = M.entry_append(p, ys)
+  +h = M.bool_list_head(M.cb_dp(rest, es))
+  +t = M.bool_list_tail(M.cb_dp(rest, es))
+  +ene = cb_dp_nonempty(rest, es)
+  hm = Equal.trans(Bool,
+    M.cb_match_shift(p, es, h <> t),
+    M.cb_match_shift(p, es, M.cb_dp(rest, es)),
+    True{},
+    cong(List<&2, Bool>, Bool, h <> t, M.cb_dp(rest, es), nr => M.cb_match_shift(p, es, nr),
+      Equal.sym(List<&2, Bool>, M.cb_dp(rest, es), h <> t, ene)),
+    cb_match_shift_append(p, rest, ys, ih))
+  Equal.trans(Bool,
+    M.bool_list_head(M.cb_dp_row(p, es, M.cb_dp(rest, es))),
+    M.bool_list_head(M.cb_dp_row(p, es, h <> t)),
+    True{},
+    cong(List<&2, Bool>, Bool, M.cb_dp(rest, es), h <> t, nr => M.bool_list_head(M.cb_dp_row(p, es, nr)), ene),
+    cb_dp_row_head_consume(p, es, h, t, hm))
+
+law select_contracts_whole_step:
+  for already: Bool
+  for fits: Bool
+  for +cb: M.ContractBatch
+  for +rest: List<&2, M.ContractBatch>
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  for ih: {M.contract_batches_whole(
+             rest,
+             M.sel_entries(M.select_contracts(
+               rest,
+               M.sel_usage(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk)),
+               b,
+               M.sel_skipped(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk))))) == True{} : Bool}
+  {M.contract_batches_whole(
+     cb <> rest,
+     M.sel_entries(M.join_phases(
+       M.apply_one_contract_batch_step(already, fits, cb, u, b, sk),
+       M.select_contracts(
+         rest,
+         M.sel_usage(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk)),
+         b,
+         M.sel_skipped(M.apply_one_contract_batch_step(already, fits, cb, u, b, sk)))))) == True{} : Bool}
+
+def select_contracts_whole_step(already, fits, cb, rest, u, b, sk, ih):
+  match already fits:
+    case True{} _:
+      +step = {M.SRes{Nil{}, u, sk} : M.SelectRes}
+      +tail_res = M.select_contracts(rest, u, b, sk)
+      Equal.trans(Bool,
+        M.contract_batches_whole(cb <> rest, M.sel_entries(M.join_phases(step, tail_res))),
+        M.contract_batches_whole(cb <> rest, M.sel_entries(tail_res)),
+        True{},
+        cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.sel_entries(tail_res), es => M.contract_batches_whole(cb <> rest, es), join_phases_entries(step, tail_res)),
+        cb_dp_skip_ok(cb, rest, M.sel_entries(tail_res), ih))
+    case False{} True{}:
+      +step = {M.SRes{M.batch_to_entries(cb), M.usage_add(u, M.batch_usage(cb)), sk} : M.SelectRes}
+      +tail_res = M.select_contracts(rest, M.usage_add(u, M.batch_usage(cb)), b, sk)
+      +es = M.entry_append(M.batch_to_entries(cb), M.sel_entries(tail_res))
+      Equal.trans(Bool,
+        M.contract_batches_whole(cb <> rest, M.sel_entries(M.join_phases(step, tail_res))),
+        M.contract_batches_whole(cb <> rest, es),
+        True{},
+        cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), es, xs => M.contract_batches_whole(cb <> rest, xs), join_phases_entries(step, tail_res)),
+        cb_dp_consume_ok(cb, rest, M.sel_entries(tail_res), ih))
+    case False{} False{}:
+      match cb:
+        case M.CBatch{bid, +pa, ph, pw, pp, ds, valid}:
+          +cb_val = {M.CBatch{bid, pa, ph, pw, pp, ds, valid} : M.ContractBatch}
+          +step = {M.SRes{Nil{}, u, pa <> sk} : M.SelectRes}
+          +tail_res = M.select_contracts(rest, u, b, pa <> sk)
+          Equal.trans(Bool,
+            M.contract_batches_whole(cb_val <> rest, M.sel_entries(M.join_phases(step, tail_res))),
+            M.contract_batches_whole(cb_val <> rest, M.sel_entries(tail_res)),
+            True{},
+            cong(List<&2, M.SelectedEntry>, Bool, M.sel_entries(M.join_phases(step, tail_res)), M.sel_entries(tail_res), es => M.contract_batches_whole(cb_val <> rest, es), join_phases_entries(step, tail_res)),
+            cb_dp_skip_ok(cb_val, rest, M.sel_entries(tail_res), ih))
+
+law select_contracts_whole:
+  for +cbs: List<&2, M.ContractBatch>
+  for +u: M.Usage
+  for +b: M.Budgets
+  for +sk: List<&2, Nat>
+  {M.contract_batches_whole(cbs, M.sel_entries(M.select_contracts(cbs, u, b, sk))) == True{} : Bool}
+
+def select_contracts_whole(cbs, u, b, sk):
+  match cbs:
+    case Nil{}:
+      {==}
+    case M.CBatch{bid, +pa, ph, pw, pp, ds, valid} <> +rest:
+      +cb_val = {M.CBatch{bid, pa, ph, pw, pp, ds, valid} : M.ContractBatch}
+      +al = M.check_skipped_addr(sk, pa)
+      +ft = Bool.and(valid, M.usage_fits(M.usage_add(u, M.batch_usage(cb_val)), b))
+      +step = M.apply_one_contract_batch_step(al, ft, cb_val, u, b, sk)
+      select_contracts_whole_step(al, ft, cb_val, rest, u, b, sk,
+        select_contracts_whole(rest, M.sel_usage(step), b, M.sel_skipped(step)))
+
+law take_contract_prefix_append:
+  for +xs: List<&2, M.SelectedEntry>
+  for +ys: List<&2, M.SelectedEntry>
+  for hx: {M.all_contracts(xs) == True{} : Bool}
+  for hy: {M.all_users(ys) == True{} : Bool}
+  {M.take_contract_prefix(M.entry_append(xs, ys)) == xs : List<&2, M.SelectedEntry>}
+
+def take_contract_prefix_append(xs, ys, hx, hy):
+  match xs:
+    case Nil{}:
+      match ys:
+        case Nil{}:
+          {==}
+        case M.SEntry{k, a, h, bid, w, p, pl} <> yrest:
+          match k:
+            case M.KindUser{}:
+              {==}
+            case M.KindContract{}:
+              Arith.absurd(
+                {M.SEntry{M.KindContract{}, a, h, bid, w, p, pl} <> M.take_contract_prefix(yrest) == Nil{} : List<&2, M.SelectedEntry>},
+                Arith.bool_false_ne_true(hy))
+    case M.SEntry{k, a, h, bid, w, p, pl} <> +rest:
+      match k:
+        case M.KindContract{}:
+          cong(List<&2, M.SelectedEntry>, List<&2, M.SelectedEntry>,
+            M.take_contract_prefix(M.entry_append(rest, ys)), rest,
+            t => M.SEntry{M.KindContract{}, a, h, bid, w, p, pl} <> t,
+            take_contract_prefix_append(rest, ys, hx, hy))
+        case M.KindUser{}:
+          Arith.absurd(
+            {Nil{} == M.SEntry{M.KindUser{}, a, h, bid, w, p, pl} <> rest : List<&2, M.SelectedEntry>},
+            Arith.bool_false_ne_true(hx))
+
+# Law 3: Selector-Verifier Alignment
+def Laws.selector_output_passes_verifier(contracts, users, base_u, b, h_base):
+  +r = M.select_momentum(contracts, users, base_u, b)
+  +p1 = M.select_contracts(contracts, base_u, b, Nil{})
+  +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
+  h_ord = selector_contracts_precede_users_pf(contracts, users, base_u, b)
+  h_v_sel = five_to_verifier_within_budgets(M.sel_usage(r), b,
+    selector_five_budgets_pf(contracts, users, base_u, b, verifier_within_budgets_to_five(base_u, b, h_base)))
+  h_v_ent = Equal.trans(Bool,
+    M.verifier_within_budgets(M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), b),
+    M.verifier_within_budgets(M.sel_usage(r), b),
+    True{},
+    cong(M.Usage, Bool, M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), M.sel_usage(r), u => M.verifier_within_budgets(u, b),
+      Equal.sym(M.Usage, M.sel_usage(r), M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), selector_usage_exact_pf(contracts, users, base_u, b))),
+    h_v_sel)
+  h_kf = select_momentum_kind_valid(contracts, users, base_u, b)
+  h_ver = Arith.bool_and_intro(
+    M.contracts_precede_users(M.sel_entries(r)),
+    Bool.and(M.verifier_within_budgets(M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), b), M.entries_kind_fields_valid(M.sel_entries(r))),
+    h_ord,
+    Arith.bool_and_intro(
+      M.verifier_within_budgets(M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), b),
+      M.entries_kind_fields_valid(M.sel_entries(r)),
+      h_v_ent, h_kf))
+  e_pref = Equal.trans(List<&2, M.SelectedEntry>,
+    M.take_contract_prefix(M.sel_entries(M.join_phases(p1, p2))),
+    M.take_contract_prefix(M.entry_append(M.sel_entries(p1), M.sel_entries(p2))),
+    M.sel_entries(p1),
+    cong(List<&2, M.SelectedEntry>, List<&2, M.SelectedEntry>,
+      M.sel_entries(M.join_phases(p1, p2)), M.entry_append(M.sel_entries(p1), M.sel_entries(p2)),
+      M.take_contract_prefix, join_phases_entries(p1, p2)),
+    take_contract_prefix_append(M.sel_entries(p1), M.sel_entries(p2),
+      select_contracts_all_contracts(contracts, base_u, b, Nil{}),
+      select_users_all_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))))
+  h_whole = Equal.trans(Bool,
+    M.contract_batches_whole(contracts, M.take_contract_prefix(M.sel_entries(M.join_phases(p1, p2)))),
+    M.contract_batches_whole(contracts, M.sel_entries(p1)),
+    True{},
+    cong(List<&2, M.SelectedEntry>, Bool, M.take_contract_prefix(M.sel_entries(M.join_phases(p1, p2))), M.sel_entries(p1), es => M.contract_batches_whole(contracts, es), e_pref),
+    select_contracts_whole(contracts, base_u, b, Nil{}))
+  (h_ver, h_whole)
+
+# =============================================================================
+# Section 4: Law 4 (`momentum_work_bounded`)
+# =============================================================================
+
+law descs_usage_eq_work:
+  for +ds: List<&2, M.DescSpec>
+  {M.descs_usage(ds)
+   == M.Use{M.descs_wire(ds), M.descs_proto(ds), 0n, List.length(&2, M.DescSpec, ds), List.length(&2, M.DescSpec, ds)} : M.Usage}
+
+def descs_usage_eq_work(ds):
+  match ds:
+    case Nil{}:
+      {==}
+    case M.DSpec{_, _, w, p} <> +rest:
+      cong(M.Usage, M.Usage,
+        M.descs_usage(rest),
+        M.Use{M.descs_wire(rest), M.descs_proto(rest), 0n, List.length(&2, M.DescSpec, rest), List.length(&2, M.DescSpec, rest)},
+        u => M.usage_add(M.Use{w, p, 0n, 1n, 1n}, u),
+        descs_usage_eq_work(rest))
+
+law batch_usage_eq_work:
+  for +cb: M.ContractBatch
+  {M.batch_usage(cb) == M.batch_work_usage(cb) : M.Usage}
+
+def batch_usage_eq_work(cb):
+  match cb:
+    case M.CBatch{_, _, _, +pw, +pp, +ds, _}:
+      cong(M.Usage, M.Usage,
+        M.descs_usage(ds),
+        M.Use{M.descs_wire(ds), M.descs_proto(ds), 0n, List.length(&2, M.DescSpec, ds), List.length(&2, M.DescSpec, ds)},
+        u => M.usage_add(u, M.Use{pw, pp, 0n, 1n, 1n}),
+        descs_usage_eq_work(ds))
+
+law drop_contract_prefix_append:
+  for +xs: List<&2, M.SelectedEntry>
+  for +ys: List<&2, M.SelectedEntry>
+  for hx: {M.all_contracts(xs) == True{} : Bool}
+  for hy: {M.all_users(ys) == True{} : Bool}
+  {M.drop_contract_prefix(M.entry_append(xs, ys)) == ys : List<&2, M.SelectedEntry>}
+
+def drop_contract_prefix_append(xs, ys, hx, hy):
+  match xs:
+    case Nil{}:
+      match ys:
+        case Nil{}:
+          {==}
+        case M.SEntry{k, a, h, bid, w, p, pl} <> yrest:
+          match k:
+            case M.KindUser{}:
+              {==}
+            case M.KindContract{}:
+              Arith.absurd(
+                {M.drop_contract_prefix(yrest) == M.SEntry{M.KindContract{}, a, h, bid, w, p, pl} <> yrest : List<&2, M.SelectedEntry>},
+                Arith.bool_false_ne_true(hy))
+    case M.SEntry{k, a, h, bid, w, p, pl} <> +rest:
+      match k:
+        case M.KindContract{}:
+          drop_contract_prefix_append(rest, ys, hx, hy)
+        case M.KindUser{}:
+          Arith.absurd(
+            {M.SEntry{M.KindUser{}, a, h, bid, w, p, pl} <> M.entry_append(rest, ys) == ys : List<&2, M.SelectedEntry>},
+            Arith.bool_false_ne_true(hx))
+
+law all_contracts_entries_usage:
+  for +xs: List<&2, M.SelectedEntry>
+  for hx: {M.all_contracts(xs) == True{} : Bool}
+  {M.entries_usage(xs)
+   == M.Use{M.entries_wire(xs), M.entries_proto(xs), 0n, List.length(&2, M.SelectedEntry, xs), List.length(&2, M.SelectedEntry, xs)} : M.Usage}
+
+def all_contracts_entries_usage(xs, hx):
+  match xs:
+    case Nil{}:
+      {==}
+    case M.SEntry{k, _, _, _, w, p, pl} <> +rest:
+      match k:
+        case M.KindContract{}:
+          cong(M.Usage, M.Usage,
+            M.entries_usage(rest),
+            M.Use{M.entries_wire(rest), M.entries_proto(rest), 0n, List.length(&2, M.SelectedEntry, rest), List.length(&2, M.SelectedEntry, rest)},
+            u => M.usage_add(M.Use{w, p, 0n, 1n, 1n}, u),
+            all_contracts_entries_usage(rest, hx))
+        case M.KindUser{}:
+          Arith.absurd(
+            {M.usage_add(M.Use{w, p, pl, 0n, 1n}, M.entries_usage(rest))
+             == M.Use{Nat.add(w, M.entries_wire(rest)), Nat.add(p, M.entries_proto(rest)), 0n, 1n+List.length(&2, M.SelectedEntry, rest), 1n+List.length(&2, M.SelectedEntry, rest)} : M.Usage},
+            Arith.bool_false_ne_true(hx))
+
+law all_users_entries_usage:
+  for +xs: List<&2, M.SelectedEntry>
+  for hx: {M.all_users(xs) == True{} : Bool}
+  {M.entries_usage(xs)
+   == M.Use{M.entries_wire(xs), M.entries_proto(xs), M.entries_user_plasma(xs), 0n, List.length(&2, M.SelectedEntry, xs)} : M.Usage}
+
+def all_users_entries_usage(xs, hx):
+  match xs:
+    case Nil{}:
+      {==}
+    case M.SEntry{k, _, _, _, w, p, pl} <> +rest:
+      match k:
+        case M.KindUser{}:
+          cong(M.Usage, M.Usage,
+            M.entries_usage(rest),
+            M.Use{M.entries_wire(rest), M.entries_proto(rest), M.entries_user_plasma(rest), 0n, List.length(&2, M.SelectedEntry, rest)},
+            u => M.usage_add(M.Use{w, p, pl, 0n, 1n}, u),
+            all_users_entries_usage(rest, hx))
+        case M.KindContract{}:
+          Arith.absurd(
+            {M.usage_add(M.Use{w, p, 0n, 1n, 1n}, M.entries_usage(rest))
+             == M.Use{Nat.add(w, M.entries_wire(rest)), Nat.add(p, M.entries_proto(rest)), M.entries_user_plasma(rest), 0n, 1n+List.length(&2, M.SelectedEntry, rest)} : M.Usage},
+            Arith.bool_false_ne_true(hx))
+
+law momentum_work_eq_usage_add_split:
+  for +base_u: M.Usage
+  for +c_es: List<&2, M.SelectedEntry>
+  for +u_es: List<&2, M.SelectedEntry>
+  for hc1: {M.all_contracts(c_es) == True{} : Bool}
+  for hc2: {M.all_contracts(c_es) == True{} : Bool}
+  for hc3: {M.all_contracts(c_es) == True{} : Bool}
+  for hu1: {M.all_users(u_es) == True{} : Bool}
+  for hu2: {M.all_users(u_es) == True{} : Bool}
+  for hu3: {M.all_users(u_es) == True{} : Bool}
+  {M.usage_add(base_u, M.entries_usage(M.entry_append(c_es, u_es)))
+   == M.momentum_work_from_entries(base_u, M.entry_append(c_es, u_es)) : M.Usage}
+
+def momentum_work_eq_usage_add_split(base_u, c_es, u_es, hc1, hc2, hc3, hu1, hu2, hu3):
+  match base_u:
+    case M.Use{+bw, +bp, +bpl, +bcb, +bab}:
+      +bu = {M.Use{bw, bp, bpl, bcb, bab} : M.Usage}
+      +es = M.entry_append(c_es, u_es)
+      +cu = {M.Use{M.entries_wire(c_es), M.entries_proto(c_es), 0n, List.length(&2, M.SelectedEntry, c_es), List.length(&2, M.SelectedEntry, c_es)} : M.Usage}
+      +uu = {M.Use{M.entries_wire(u_es), M.entries_proto(u_es), M.entries_user_plasma(u_es), 0n, List.length(&2, M.SelectedEntry, u_es)} : M.Usage}
+      +target_u = {M.Use{
+        Nat.add(bw, Nat.add(M.entries_wire(c_es), M.entries_wire(u_es))),
+        Nat.add(bp, Nat.add(M.entries_proto(c_es), M.entries_proto(u_es))),
+        Nat.add(bpl, M.entries_user_plasma(u_es)),
+        Nat.add(bcb, List.length(&2, M.SelectedEntry, c_es)),
+        Nat.add(bab, Nat.add(List.length(&2, M.SelectedEntry, c_es), List.length(&2, M.SelectedEntry, u_es)))} : M.Usage}
+      e1 = cong(M.Usage, M.Usage, M.entries_usage(es), M.usage_add(M.entries_usage(c_es), M.entries_usage(u_es)), x => M.usage_add(bu, x), entries_usage_append_clean(c_es, u_es))
+      e2 = cong(M.Usage, M.Usage, M.entries_usage(c_es), cu, x => M.usage_add(bu, M.usage_add(x, M.entries_usage(u_es))), all_contracts_entries_usage(c_es, hc1))
+      e3 = cong(M.Usage, M.Usage, M.entries_usage(u_es), uu, x => M.usage_add(bu, M.usage_add(cu, x)), all_users_entries_usage(u_es, hu1))
+      e4 = cong(Nat, M.Usage, Nat.add(List.length(&2, M.SelectedEntry, c_es), 0n), List.length(&2, M.SelectedEntry, c_es),
+        n => M.Use{
+          Nat.add(bw, Nat.add(M.entries_wire(c_es), M.entries_wire(u_es))),
+          Nat.add(bp, Nat.add(M.entries_proto(c_es), M.entries_proto(u_es))),
+          Nat.add(bpl, M.entries_user_plasma(u_es)),
+          Nat.add(bcb, n),
+          Nat.add(bab, Nat.add(List.length(&2, M.SelectedEntry, c_es), List.length(&2, M.SelectedEntry, u_es)))},
+        Arith.add_zero_r(List.length(&2, M.SelectedEntry, c_es)))
+      e_lhs = Equal.trans(M.Usage,
+        M.usage_add(bu, M.entries_usage(es)),
+        M.usage_add(bu, M.usage_add(cu, uu)),
+        target_u,
+        Equal.trans(M.Usage,
+          M.usage_add(bu, M.entries_usage(es)),
+          M.usage_add(bu, M.usage_add(cu, M.entries_usage(u_es))),
+          M.usage_add(bu, M.usage_add(cu, uu)),
+          Equal.trans(M.Usage,
+            M.usage_add(bu, M.entries_usage(es)),
+            M.usage_add(bu, M.usage_add(M.entries_usage(c_es), M.entries_usage(u_es))),
+            M.usage_add(bu, M.usage_add(cu, M.entries_usage(u_es))),
+            e1, e2),
+          e3),
+        e4)
+      e_take = take_contract_prefix_append(c_es, u_es, hc2, hu2)
+      e_drop = drop_contract_prefix_append(c_es, u_es, hc3, hu3)
+      e_r1 = cong(List<&2, M.SelectedEntry>, M.Usage, M.take_contract_prefix(es), c_es,
+        cs => M.Use{
+          Nat.add(bw, Nat.add(M.entries_wire(cs), M.entries_wire(M.drop_contract_prefix(es)))),
+          Nat.add(bp, Nat.add(M.entries_proto(cs), M.entries_proto(M.drop_contract_prefix(es)))),
+          Nat.add(bpl, M.entries_user_plasma(M.drop_contract_prefix(es))),
+          Nat.add(bcb, List.length(&2, M.SelectedEntry, cs)),
+          Nat.add(bab, Nat.add(List.length(&2, M.SelectedEntry, cs), List.length(&2, M.SelectedEntry, M.drop_contract_prefix(es))))},
+        e_take)
+      e_r2 = cong(List<&2, M.SelectedEntry>, M.Usage, M.drop_contract_prefix(es), u_es,
+        us => M.Use{
+          Nat.add(bw, Nat.add(M.entries_wire(c_es), M.entries_wire(us))),
+          Nat.add(bp, Nat.add(M.entries_proto(c_es), M.entries_proto(us))),
+          Nat.add(bpl, M.entries_user_plasma(us)),
+          Nat.add(bcb, List.length(&2, M.SelectedEntry, c_es)),
+          Nat.add(bab, Nat.add(List.length(&2, M.SelectedEntry, c_es), List.length(&2, M.SelectedEntry, us)))},
+        e_drop)
+      e_rhs = Equal.trans(M.Usage, M.momentum_work_from_entries(bu, es),
+        M.Use{
+          Nat.add(bw, Nat.add(M.entries_wire(c_es), M.entries_wire(M.drop_contract_prefix(es)))),
+          Nat.add(bp, Nat.add(M.entries_proto(c_es), M.entries_proto(M.drop_contract_prefix(es)))),
+          Nat.add(bpl, M.entries_user_plasma(M.drop_contract_prefix(es))),
+          Nat.add(bcb, List.length(&2, M.SelectedEntry, c_es)),
+          Nat.add(bab, Nat.add(List.length(&2, M.SelectedEntry, c_es), List.length(&2, M.SelectedEntry, M.drop_contract_prefix(es))))},
+        target_u,
+        e_r1, e_r2)
+      Equal.trans(M.Usage, M.usage_add(bu, M.entries_usage(es)), target_u, M.momentum_work_from_entries(bu, es),
+        e_lhs, Equal.sym(M.Usage, M.momentum_work_from_entries(bu, es), target_u, e_rhs))
+
+law selector_usage_eq_momentum_work_pf:
+  for +contracts: List<&2, M.ContractBatch>
+  for +users: List<&2, M.UserCand>
+  for +base_u: M.Usage
+  for +b: M.Budgets
+  {M.sel_usage(M.select_momentum(contracts, users, base_u, b))
+   == M.momentum_work_from_entries(base_u, M.sel_entries(M.select_momentum(contracts, users, base_u, b))) : M.Usage}
+
+def selector_usage_eq_momentum_work_pf(contracts, users, base_u, b):
+  +p1 = M.select_contracts(contracts, base_u, b, Nil{})
+  +p2 = M.select_users(users, M.sel_usage(p1), b, M.sel_skipped(p1))
+  +r = M.join_phases(p1, p2)
+  +app = M.entry_append(M.sel_entries(p1), M.sel_entries(p2))
+  e_exact = selector_usage_exact_pf(contracts, users, base_u, b)
+  e_j1 = cong(List<&2, M.SelectedEntry>, M.Usage, M.sel_entries(r), app, es => M.usage_add(base_u, M.entries_usage(es)), join_phases_entries(p1, p2))
+  e_mid = momentum_work_eq_usage_add_split(base_u, M.sel_entries(p1), M.sel_entries(p2),
+    select_contracts_all_contracts(contracts, base_u, b, Nil{}),
+    select_contracts_all_contracts(contracts, base_u, b, Nil{}),
+    select_contracts_all_contracts(contracts, base_u, b, Nil{}),
+    select_users_all_users(users, M.sel_usage(p1), b, M.sel_skipped(p1)),
+    select_users_all_users(users, M.sel_usage(p1), b, M.sel_skipped(p1)),
+    select_users_all_users(users, M.sel_usage(p1), b, M.sel_skipped(p1)))
+  e_j2 = cong(List<&2, M.SelectedEntry>, M.Usage, app, M.sel_entries(r), es => M.momentum_work_from_entries(base_u, es),
+    Equal.sym(List<&2, M.SelectedEntry>, M.sel_entries(r), app, join_phases_entries(p1, p2)))
+  Equal.trans(M.Usage,
+    M.sel_usage(r),
+    M.usage_add(base_u, M.entries_usage(app)),
+    M.momentum_work_from_entries(base_u, M.sel_entries(r)),
+    Equal.trans(M.Usage, M.sel_usage(r), M.usage_add(base_u, M.entries_usage(M.sel_entries(r))), M.usage_add(base_u, M.entries_usage(app)), e_exact, e_j1),
+    Equal.trans(M.Usage, M.usage_add(base_u, M.entries_usage(app)), M.momentum_work_from_entries(base_u, app), M.momentum_work_from_entries(base_u, M.sel_entries(r)), e_mid, e_j2))
+
+# Law 4: Descendant-Inclusive Momentum Work Boundedness & Exact Accounting
+def Laws.momentum_work_bounded(cb, contracts, users, base_u, b):
+  (batch_usage_eq_work(cb),
+   (Equal.trans(M.Usage, M.entries_usage(M.batch_to_entries(cb)), M.batch_usage(cb), M.batch_work_usage(cb),
+      batch_entries_usage_eq(cb), batch_usage_eq_work(cb)),
+    (selector_usage_eq_momentum_work_pf(contracts, users, base_u, b),
+     h_base =>
+       %selector_usage_eq_momentum_work_pf(contracts, users, base_u, b) : FiveOk(_, b)
+       selector_five_budgets_pf(contracts, users, base_u, b, verifier_within_budgets_to_five(base_u, b, h_base)))))

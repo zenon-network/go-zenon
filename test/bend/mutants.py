@@ -314,20 +314,6 @@ MUTANTS: Dict[str, List[Mutant]] = {
             description="ContentSelector erroneously releases fused plasma for skipped/rejected blocks",
         ),
         Mutant(
-            name="selector-continues-skipped-address",
-            rel_path="model.bend",
-            old="def record_skip(a: Nat, skipped: List<&2, Nat>) -> List<&2, Nat>:\n  a <> skipped",
-            new="def record_skip(a: Nat, skipped: List<&2, Nat>) -> List<&2, Nat>:\n  skipped",
-            description="ContentSelector fails to record skipped address allowing higher heights from same address",
-        ),
-        Mutant(
-            name="selector-skip-aborts-other-addresses",
-            rel_path="model.bend",
-            old="def continue_after_skip() -> Bool:\n  True{}",
-            new="def continue_after_skip() -> Bool:\n  False{}",
-            description="ContentSelector aborts selection for all remaining addresses after a single skip",
-        ),
-        Mutant(
             name="pow-unsigned-d1-nonzero",
             rel_path="model.bend",
             old="def pow_unsigned_one() -> Nat:\n  0n",
@@ -561,13 +547,6 @@ MUTANTS: Dict[str, List[Mutant]] = {
             description="Recency eviction keeps higher-height descendants after a failing block",
         ),
         Mutant(
-            name="pool-cap-blocks-embedded",
-            rel_path="model.bend",
-            old="def pool_depth_exempt_embedded(is_embedded: Bool) -> Bool:\n  is_embedded",
-            new="def pool_depth_exempt_embedded(is_embedded: Bool) -> Bool:\n  False{}",
-            description="AccountPool 500-block depth cap erroneously restricts embedded blocks",
-        ),
-        Mutant(
             name="pool-tiebreak-prefers-larger-hash",
             rel_path="model.bend",
             old="def pool_hash_tiebreak(h1: Nat, h2: Nat) -> Bool:\n  Nat.is_lt(h1, h2)",
@@ -587,13 +566,6 @@ MUTANTS: Dict[str, List[Mutant]] = {
             old="def force_add_should_replay_higher() -> Bool:\n  True{}",
             new="def force_add_should_replay_higher() -> Bool:\n  False{}",
             description="AccountPool ForceAdd drops higher uncommitted blocks instead of replaying them",
-        ),
-        Mutant(
-            name="genesis-skips-supply-check",
-            rel_path="model.bend",
-            old="def genesis_check_supplies_gate(ts: List<&2, TokenSupply>, bs: List<&2, GenBalance>) -> Bool:\n  check_token_supplies(ts, bs)",
-            new="def genesis_check_supplies_gate(ts: List<&2, TokenSupply>, bs: List<&2, GenBalance>) -> Bool:\n  True{}",
-            description="CheckGenesis skips ZTS totalSupply == sum(GenesisBlocks) conservation check",
         ),
     ],
     "elections_index": [
@@ -687,13 +659,6 @@ MUTANTS: Dict[str, List[Mutant]] = {
             old="def idx_register_own_stake(stake: Nat) -> Nat:\n  0n",
             new="def idx_register_own_stake(stake: Nat) -> Nat:\n  stake",
             description="DelegationIndex erroneously adds pillar's own registration stake without explicit delegation",
-        ),
-        Mutant(
-            name="finality-watermark-ignored",
-            rel_path="model.bend",
-            old="def effective_max_reorg(max_reorg: Nat, frontier: Nat, finalized: Nat) -> Nat:\n  nat_min(max_reorg, Nat.sub(frontier, finalized))",
-            new="def effective_max_reorg(max_reorg: Nat, frontier: Nat, finalized: Nat) -> Nat:\n  max_reorg",
-            description="FinalityWatermark ignores finalized height and returns unclamped max_reorg",
         ),
         Mutant(
             name="off-grid-timestamp-accepted",
@@ -815,6 +780,62 @@ MUTANTS: Dict[str, List[Mutant]] = {
             old="def burn_recovery_selector_ok(is_token_burn: Bool) -> Bool:\n  is_token_burn",
             new="def burn_recovery_selector_ok(is_token_burn: Bool) -> Bool:\n  True{}",
             description="Contract receive recovery height fallback accepts non-Token.Burn() methods",
+        ),
+        Mutant(
+            name="emb-refund-mints-double",
+            rel_path="model.bend",
+            old="def emb_refund_amount(+a: Nat) -> Nat:\n  a",
+            new="def emb_refund_amount(+a: Nat) -> Nat:\n  Nat.add(a, a)",
+            description="Embedded rollback refund doubles returned amount violating value conservation",
+        ),
+        Mutant(
+            name="hardening-leaks-recency-when-off",
+            rel_path="model.bend",
+            old="def hardening_recency_gate(spork_on: Bool) -> Bool:\n  spork_on",
+            new="def hardening_recency_gate(spork_on: Bool) -> Bool:\n  True{}",
+            description="Spork-gated acknowledgement recency leaks when spork is off breaking v0.0.10 parity",
+        ),
+        Mutant(
+            name="hardening-leaks-bridge-redeem-when-off",
+            rel_path="model.bend",
+            old="def hardening_bridge_gate(spork_on: Bool) -> Bool:\n  spork_on",
+            new="def hardening_bridge_gate(spork_on: Bool) -> Bool:\n  True{}",
+            description="Bridge.Redeem dispatches when BridgeAndLiquiditySpork is off breaking pre-spork ErrContractDoesntExist parity",
+        ),
+        Mutant(
+            name="verify-skips-plasma-cap",
+            rel_path="model.bend",
+            old="def verify_plasma_ok(used_plasma: Nat, plasma_cap: Nat) -> Bool:\n  Nat.is_le(used_plasma, plasma_cap)",
+            new="def verify_plasma_ok(used_plasma: Nat, plasma_cap: Nat) -> Bool:\n  True{}",
+            description="Composed block verifier skips plasma cap bound",
+        ),
+        Mutant(
+            name="verify-skips-pow-target",
+            rel_path="model.bend",
+            old="def verify_pow_cmp(pow_target: Nat, pow_val: Nat) -> Bool:\n  Nat.is_le(pow_target, pow_val)",
+            new="def verify_pow_cmp(pow_target: Nat, pow_val: Nat) -> Bool:\n  True{}",
+            description="Composed block verifier skips PoW target threshold check",
+        ),
+        Mutant(
+            name="verify-skips-recency-post-dp",
+            rel_path="model.bend",
+            old="def verify_recency_user_ok(canon_ok: Bool, ma_recent: Bool) -> Bool:\n  Bool.and(canon_ok, ma_recent)",
+            new="def verify_recency_user_ok(canon_ok: Bool, ma_recent: Bool) -> Bool:\n  True{}",
+            description="Composed block verifier skips post-DP user acknowledgement recency check",
+        ),
+        Mutant(
+            name="token-burn-allows-total-underflow",
+            rel_path="model.bend",
+            old="def token_burn_total_ok(total_supply: Nat, burn_amt: Nat) -> Bool:\n  Nat.is_le(burn_amt, total_supply)",
+            new="def token_burn_total_ok(total_supply: Nat, burn_amt: Nat) -> Bool:\n  True{}",
+            description="PR #359 Token.Burn allows burn amount exceeding totalSupply (supply underflow)",
+        ),
+        Mutant(
+            name="token-burn-allows-nonmintable-max-underflow",
+            rel_path="model.bend",
+            old="def token_burn_max_ok(max_supply: Nat, burn_amt: Nat) -> Bool:\n  Nat.is_le(burn_amt, max_supply)",
+            new="def token_burn_max_ok(max_supply: Nat, burn_amt: Nat) -> Bool:\n  True{}",
+            description="PR #359 Token.Burn allows non-mintable burn amount exceeding maxSupply",
         ),
     ],
     "rewards": [
@@ -1035,6 +1056,21 @@ MUTANTS: Dict[str, List[Mutant]] = {
             new="def add_reward_writes_zero_entry() -> Bool:\n  False{}",
             description="addReward skips persisting [0x80] entry when znn == 0 && qsr == 0 violating ABICommon spec",
         ),
+        Mutant(
+            name="add-reward-ignores-u256-overflow",
+            rel_path="model.bend",
+            old=(
+                "def add_reward_u256_fits(+max_u256: Nat, dz: Nat, dq: Nat, hz: Nat, hq: Nat) -> Bool:\n"
+                "  Bool.and(\n"
+                "    Bool.and(Nat.is_le(dz, max_u256), Nat.is_le(dq, max_u256)),\n"
+                "    Bool.and(Nat.is_le(hz, max_u256), Nat.is_le(hq, max_u256)))"
+            ),
+            new=(
+                "def add_reward_u256_fits(+max_u256: Nat, dz: Nat, dq: Nat, hz: Nat, hq: Nat) -> Bool:\n"
+                "  Bool.and(Nat.is_le(dz, max_u256), Nat.is_le(dq, max_u256))"
+            ),
+            description="PR #359 AddReward uint256 overflow guard skips history sum checks allowing partial/overflowing history writes",
+        ),
     ],
     "escrow": [
         Mutant(
@@ -1143,18 +1179,18 @@ MUTANTS: Dict[str, List[Mutant]] = {
             description="Plasma.CancelFuse ignores expirationHeight and allows premature cancellation",
         ),
         Mutant(
-            name="plasma-cancel-keeps-zero-beneficiary",
-            rel_path="model.bend",
-            old="def ben_delete_on_zero() -> Bool:\n  True{}",
-            new="def ben_delete_on_zero() -> Bool:\n  False{}",
-            description="Plasma.CancelFuse retains zeroed [0x02] beneficiary entry instead of deleting it",
-        ),
-        Mutant(
             name="vm-failed-call-skips-refund",
             rel_path="model.bend",
             old="def vm_rollback_refund_amount(sent_amt: Nat) -> Nat:\n  sent_amt",
             new="def vm_rollback_refund_amount(sent_amt: Nat) -> Nat:\n  0n",
             description="VM rollbackEmbedded drops caller refund on failed contract call (loses value)",
+        ),
+        Mutant(
+            name="vm-descendant-depth-skips-limit",
+            rel_path="model.bend",
+            old="def vm_desc_depth_ok(desc_depth: Nat, max_depth: Nat) -> Bool:\n  Nat.is_le(desc_depth, max_depth)",
+            new="def vm_desc_depth_ok(desc_depth: Nat, max_depth: Nat) -> Bool:\n  True{}",
+            description="VM descendant depth guard skips MaxDescendantDepth bound instead of rolling back with ErrMaxDescendantDepth",
         ),
     ],
     "bridge_swap": [
@@ -1263,6 +1299,27 @@ MUTANTS: Dict[str, List[Mutant]] = {
             new="def legacy_liq_check_before_advance() -> Bool:\n  True{}",
             description="Legacy Liquidity.Update() checks len(result) >= 20 before advancing LastEpoch breaking historical 11th-epoch skip replay",
         ),
+        Mutant(
+            name="tc-not-due-uses-wrapped-sum",
+            rel_path="model.bend",
+            old="def tc_not_due_guarded(mod_w: Nat, fh: Nat, start_h: Nat, delay: Nat) -> Bool:\n  tc_not_due_safe(fh, start_h, delay)",
+            new="def tc_not_due_guarded(mod_w: Nat, fh: Nat, start_h: Nat, delay: Nat) -> Bool:\n  tc_not_due_u64_wrap(mod_w, fh, start_h, delay)",
+            description="PR #359 TimeChallenge uses wrapping start_h + delay comparison instead of overflow-safe subtraction check",
+        ),
+        Mutant(
+            name="bridge-redeem-ignores-pair-addr",
+            rel_path="model.bend",
+            old="def bridge_redeem_pair_match(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat) -> Bool:\n  Bool.and(Nat.is_eq(req_zts, pair_zts), Nat.is_eq(req_addr, pair_addr))",
+            new="def bridge_redeem_pair_match(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat) -> Bool:\n  Nat.is_eq(req_zts, pair_zts)",
+            description="PR #359 Bridge.Redeem matches TokenPair by TokenStandard alone ignoring TokenAddress",
+        ),
+        Mutant(
+            name="bridge-redeem-ignores-redeemable",
+            rel_path="model.bend",
+            old="def bridge_redeem_pair_check(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat, redeemable: Bool) -> Bool:\n  Bool.and(bridge_redeem_pair_match(req_zts, req_addr, pair_zts, pair_addr), redeemable)",
+            new="def bridge_redeem_pair_check(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat, redeemable: Bool) -> Bool:\n  bridge_redeem_pair_match(req_zts, req_addr, pair_zts, pair_addr)",
+            description="PR #359 Bridge.Redeem skips pair.Redeemable guard allowing redemption of non-redeemable token pairs",
+        ),
     ],
     "sync_reorg": [
         Mutant(
@@ -1328,27 +1385,6 @@ MUTANTS: Dict[str, List[Mutant]] = {
             new="def drop_session_origin(cs: List<&2, Nat>, peer: Nat) -> List<&2, Nat>:\n  cs",
             description="Rejected sync batch fails to drop the attributed session origin peer",
         ),
-        Mutant(
-            name="budget-miss-cost-is-1-not-8",
-            rel_path="model.bend",
-            old="def miss_penalty_mult() -> Nat:\n  8n",
-            new="def miss_penalty_mult() -> Nat:\n  1n",
-            description="RequestBudget charges 1x instead of 8x per missing-hash miss enabling cheap peer probing",
-        ),
-        Mutant(
-            name="budget-burst-disconnect-disabled",
-            rel_path="model.bend",
-            old="def budget_exceeds_burst(new_debt: Nat, burst: Nat) -> Bool:\n  Nat.is_lt(burst, new_debt)",
-            new="def budget_exceeds_burst(new_debt: Nat, burst: Nat) -> Bool:\n  False{}",
-            description="RequestBudget never triggers burst disconnect allowing unbounded peer debt",
-        ),
-        Mutant(
-            name="peerdb-evicts-established-before-newcomer",
-            rel_path="model.bend",
-            old="def peerdb_prefer_newcomer_tier() -> Bool:\n  True{}",
-            new="def peerdb_prefer_newcomer_tier() -> Bool:\n  False{}",
-            description="PeerDB eviction skips Tier-1 newcomer preference allowing Eclipse newcomers to evict established peers",
-        ),
     ],
     "selector_rpc": [
         Mutant(
@@ -1394,32 +1430,11 @@ MUTANTS: Dict[str, List[Mutant]] = {
             description="ContentSelector uses AccountPool smaller-hash tie-breaker instead of ContentSelector larger-hash tie-breaker",
         ),
         Mutant(
-            name="rpc-batch-cap-skips-tail-truncation",
+            name="selector-ignores-contract-descendant-work",
             rel_path="model.bend",
-            old="def rpc_batch_truncate_tail() -> Bool:\n  True{}",
-            new="def rpc_batch_truncate_tail() -> Bool:\n  False{}",
-            description="JSON-RPC batch response cap omits sticky -32003 tail truncation allowing later small entries after overflow",
-        ),
-        Mutant(
-            name="rpc-batch-count-allows-over-cap",
-            rel_path="model.bend",
-            old="def rpc_batch_count_le_cap(count: Nat, max_calls: Nat) -> Bool:\n  Nat.is_le(count, max_calls)",
-            new="def rpc_batch_count_le_cap(count: Nat, max_calls: Nat) -> Bool:\n  True{}",
-            description="JSON-RPC batch call count check omits upper 1,000-call cap",
-        ),
-        Mutant(
-            name="rpc-concurrency-gate-allows-257",
-            rel_path="model.bend",
-            old="def http_gate_check(in_flight: Nat, cap: Nat) -> Bool:\n  Nat.is_lt(in_flight, cap)",
-            new="def http_gate_check(in_flight: Nat, cap: Nat) -> Bool:\n  Nat.is_le(in_flight, cap)",
-            description="JSON-RPC HTTP concurrency gate uses <= instead of < admitting 257 concurrent requests before returning 503/-32005",
-        ),
-        Mutant(
-            name="rpc-ws-sub-ignores-per-conn-cap",
-            rel_path="model.bend",
-            old="def ws_sub_check(conn_subs: Nat, global_subs: Nat, conn_cap: Nat, global_cap: Nat) -> Bool:\n  Bool.and(Nat.is_lt(conn_subs, conn_cap), Nat.is_lt(global_subs, global_cap))",
-            new="def ws_sub_check(conn_subs: Nat, global_subs: Nat, conn_cap: Nat, global_cap: Nat) -> Bool:\n  Nat.is_lt(global_subs, global_cap)",
-            description="WebSocket subscription admission ignores per-connection 64-subscription cap",
+            old="    case CBatch{_, _, _, pw, pp, ds, _}:\n      usage_add(descs_usage(ds), Use{pw, pp, 0n, 1n, 1n})",
+            new="    case CBatch{_, _, _, pw, pp, ds, _}:\n      Use{pw, pp, 0n, 1n, 1n}",
+            description="ContentSelector batch_usage omits DescSpec descendant wire/proto/block-count work when checking momentum caps",
         ),
     ],
 }

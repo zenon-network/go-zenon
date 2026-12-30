@@ -1,16 +1,14 @@
 package abi_common
 
 import (
-	"errors"
+	"math"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
-
-var errUint256Overflow = errors.New("abi_common: uint256 arithmetic overflow")
 
 // CheckAndPerformUpdate enforces lastUpdate.Height + minHeightGap <= frontier.Height
 // (returning vmerr.ErrUpdateTooRecent otherwise) and records frontier.Height at [0x81].
@@ -28,12 +26,15 @@ func CheckAndPerformUpdate(ctx VmContext, minHeightGap uint64) error {
 	}
 	lu, err := GetLastUpdate(ctx)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
 	}
 	if frontier.Height < lu.Height || frontier.Height-lu.Height < minHeightGap {
 		return vmerr.ErrUpdateTooRecent
 	}
-	return SaveLastUpdate(ctx, frontier.Height)
+	if err := SaveLastUpdate(ctx, frontier.Height); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // CheckAndPerformUpdateEpoch loads [0x83], verifies the next epoch's end time
@@ -43,7 +44,7 @@ func CheckAndPerformUpdate(ctx VmContext, minHeightGap uint64) error {
 func CheckAndPerformUpdateEpoch(ctx VmContext) (uint64, error) {
 	le, err := GetLastEpochUpdate(ctx)
 	if err != nil {
-		return 0, err
+		return 0, vmerr.InternalError(err)
 	}
 	if err := CheckAndPerformUpdateEpochRecord(ctx, le); err != nil {
 		return 0, err
@@ -58,25 +59,30 @@ func CheckAndPerformUpdateEpochRecord(ctx VmContext, lastEpoch *LastEpochUpdate)
 	if lastEpoch == nil || lastEpoch.LastEpoch < -1 {
 		return vmerr.ErrInvalidArguments
 	}
+	if lastEpoch.LastEpoch == math.MaxInt64 {
+		return vmerr.ErrEpochUpdateTooRecent
+	}
 	frontier := ctx.FrontierMomentum()
 	if frontier == nil {
 		return vmerr.ErrEpochUpdateTooRecent
 	}
 	ticker, err := EpochTickerFromContext(ctx)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
 	}
-	grace := EpochUpdateGracePeriodSec
+	grace := uint64(EpochUpdateGracePeriodSec)
 	if params := ctx.Params(); params != nil && params.Config().EpochUpdateGracePeriodSec > 0 {
-		grace = params.Config().EpochUpdateGracePeriodSec
+		grace = uint64(params.Config().EpochUpdateGracePeriodSec)
 	}
 	nextEpoch := uint64(lastEpoch.LastEpoch + 1)
-	_, endUnix := ticker.ToTimeUnix(nextEpoch)
-	if int64(frontier.TimestampUnix) < endUnix+grace {
+	if !ticker.IsEpochDue(nextEpoch, grace, frontier.TimestampUnix) {
 		return vmerr.ErrEpochUpdateTooRecent
 	}
 	lastEpoch.LastEpoch++
-	return SaveLastEpochUpdate(ctx, lastEpoch.LastEpoch)
+	if err := SaveLastEpochUpdate(ctx, lastEpoch.LastEpoch); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // AddReward adds (znn, qsr) to [0x80] || addr and [0x84] || addr || le_u64(epoch).
@@ -85,31 +91,41 @@ func CheckAndPerformUpdateEpochRecord(ctx VmContext, lastEpoch *LastEpochUpdate)
 func AddReward(ctx VmContext, epoch uint64, addr types.Address, znn, qsr common.Uint256) error {
 	dep, err := GetRewardDeposit(ctx, addr)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
 	}
-	nextZnn, ov1 := dep.Znn.Add(znn)
-	nextQsr, ov2 := dep.Qsr.Add(qsr)
-	if ov1 || ov2 {
-		return errUint256Overflow
-	}
-	dep.Znn = nextZnn
-	dep.Qsr = nextQsr
-	if err := SaveRewardDeposit(ctx, dep); err != nil {
-		return err
-	}
-
 	hist, err := GetRewardDepositHistory(ctx, addr, epoch)
+	if err != nil {
+		return vmerr.InternalError(err)
+	}
+	// Compute all four sums before writing either record so post-spork overflow
+	// leaves both records untouched.
+	nextDepZnn, err := AddUint256(ctx, dep.Znn, znn, vmerr.ErrInvalidTokenOrAmount)
 	if err != nil {
 		return err
 	}
-	histZnn, ov3 := hist.Znn.Add(znn)
-	histQsr, ov4 := hist.Qsr.Add(qsr)
-	if ov3 || ov4 {
-		return errUint256Overflow
+	nextDepQsr, err := AddUint256(ctx, dep.Qsr, qsr, vmerr.ErrInvalidTokenOrAmount)
+	if err != nil {
+		return err
 	}
-	hist.Znn = histZnn
-	hist.Qsr = histQsr
-	return SaveRewardDepositHistory(ctx, hist)
+	nextHistZnn, err := AddUint256(ctx, hist.Znn, znn, vmerr.ErrInvalidTokenOrAmount)
+	if err != nil {
+		return err
+	}
+	nextHistQsr, err := AddUint256(ctx, hist.Qsr, qsr, vmerr.ErrInvalidTokenOrAmount)
+	if err != nil {
+		return err
+	}
+	dep.Znn = nextDepZnn
+	dep.Qsr = nextDepQsr
+	if err := SaveRewardDeposit(ctx, dep); err != nil {
+		return vmerr.InternalError(err)
+	}
+	hist.Znn = nextHistZnn
+	hist.Qsr = nextHistQsr
+	if err := SaveRewardDepositHistory(ctx, hist); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // CheckAndConsumeQsr verifies [0x82] || owner holds at least cost QSR
@@ -118,16 +134,22 @@ func AddReward(ctx VmContext, epoch uint64, addr types.Address, znn, qsr common.
 func CheckAndConsumeQsr(ctx VmContext, owner types.Address, cost common.Uint256) error {
 	dep, err := GetQsrDeposit(ctx, owner)
 	if err != nil {
-		return err
+		return vmerr.InternalError(err)
 	}
 	rem, underflow := dep.Qsr.Sub(cost)
 	if underflow {
 		return vmerr.ErrNotEnoughDepositedQsr
 	}
 	if rem.IsZero() {
-		return DeleteQsrDeposit(ctx, owner)
+		if err := DeleteQsrDeposit(ctx, owner); err != nil {
+			return vmerr.InternalError(err)
+		}
+		return nil
 	}
-	return SaveQsrDeposit(ctx, owner, rem)
+	if err := SaveQsrDeposit(ctx, owner, rem); err != nil {
+		return vmerr.InternalError(err)
+	}
+	return nil
 }
 
 // CheckSecurityInitialized verifies that at least MinGuardians (5) guardians
@@ -135,7 +157,7 @@ func CheckAndConsumeQsr(ctx VmContext, owner types.Address, cost common.Uint256)
 func CheckSecurityInitialized(ctx VmContext) (*SecurityInfo, error) {
 	si, err := GetSecurityInfo(ctx)
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 	minGuardians := 5
 	if params := ctx.Params(); params != nil && params.Config().MinGuardians > 0 {
@@ -162,7 +184,7 @@ func TimeChallenge(ctx VmContext, methodName string, paramsHash types.Hash, dela
 	}
 	info, err := GetTimeChallengeInfo(ctx, methodName)
 	if err != nil {
-		return false, err
+		return false, vmerr.InternalError(err)
 	}
 	if info == nil || info.ParamsHash != paramsHash {
 		next := &TimeChallengeInfo{
@@ -171,16 +193,20 @@ func TimeChallenge(ctx VmContext, methodName string, paramsHash types.Hash, dela
 			ChallengeStartHeight: frontier.Height,
 		}
 		if err := SaveTimeChallengeInfo(ctx, next); err != nil {
-			return false, err
+			return false, vmerr.InternalError(err)
 		}
 		return true, nil
 	}
-	if frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight <= delay {
+	if IsConsensusHardeningEnforced(ctx) {
+		if frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight <= delay {
+			return false, vmerr.ErrTimeChallengeNotDue
+		}
+	} else if info.ChallengeStartHeight+delay >= frontier.Height {
 		return false, vmerr.ErrTimeChallengeNotDue
 	}
 	info.ParamsHash = types.ZeroHash
 	if err := SaveTimeChallengeInfo(ctx, info); err != nil {
-		return false, err
+		return false, vmerr.InternalError(err)
 	}
 	return false, nil
 }
@@ -229,13 +255,13 @@ func (m CollectRewardMethod) ReceiveBlock(ctx VmContext, sendBlock *nom.AccountB
 	}
 	dep, err := GetRewardDeposit(ctx, sendBlock.Address)
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 	if dep.Znn.IsZero() && dep.Qsr.IsZero() {
 		return nil, vmerr.ErrNothingToWithdraw
 	}
 	if err := DeleteRewardDeposit(ctx, sendBlock.Address); err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 
 	var blocks []*nom.AccountBlock
@@ -303,14 +329,14 @@ func (m DepositQsrMethod) ReceiveBlock(ctx VmContext, sendBlock *nom.AccountBloc
 	}
 	dep, err := GetQsrDeposit(ctx, sendBlock.Address)
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
-	next, overflow := dep.Qsr.Add(sendBlock.Amount)
-	if overflow {
-		return nil, errUint256Overflow
+	next, err := AddUint256(ctx, dep.Qsr, sendBlock.Amount, vmerr.ErrInvalidTokenOrAmount)
+	if err != nil {
+		return nil, err
 	}
 	if err := SaveQsrDeposit(ctx, sendBlock.Address, next); err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 	return nil, nil
 }
@@ -352,13 +378,13 @@ func (m WithdrawQsrMethod) ReceiveBlock(ctx VmContext, sendBlock *nom.AccountBlo
 	}
 	dep, err := GetQsrDeposit(ctx, sendBlock.Address)
 	if err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 	if dep.Qsr.IsZero() {
 		return nil, vmerr.ErrNothingToWithdraw
 	}
 	if err := DeleteQsrDeposit(ctx, sendBlock.Address); err != nil {
-		return nil, err
+		return nil, vmerr.InternalError(err)
 	}
 	blk := ctx.EmitContractSend(sendBlock.Address, types.QsrTokenStandard, dep.Qsr, nil)
 	return []*nom.AccountBlock{blk}, nil

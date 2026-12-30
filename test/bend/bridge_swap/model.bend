@@ -285,7 +285,17 @@ def bridge_can_perform_action(
 # --- 2C. Unwrap (txHash, logIndex) Uniqueness & Redeem Lifecycle ---
 
 type UnwrapRec is Data:
-  URec{tx_hash: Nat, log_idx: Nat, reg_h: Nat, amt: Nat, owned: Bool, redeemed: Bool, revoked: Bool}
+  URec{
+    tx_hash: Nat,
+    log_idx: Nat,
+    reg_h: Nat,
+    amt: Nat,
+    owned: Bool,
+    redeemed: Bool,
+    revoked: Bool,
+    req_zts: Nat,
+    req_addr: Nat
+  }
 
 type BridgeStatus is Data:
   BOk{}
@@ -295,6 +305,7 @@ type BridgeStatus is Data:
   BErrInvalidAmount{}
   BErrAlreadyRedeemed{}
   BErrRevoked{}
+  BErrPairRejected{}
   BErrDelayNotElapsed{}
   BErrInsufficientVault{}
 
@@ -357,8 +368,8 @@ def unwrap_find(us: List<&2, UnwrapRec>, +tx_h: Nat, +log_i: Nat) -> Maybe<&2, U
   match us:
     case Nil{}:
       None{}
-    case URec{+th, +li, rh, amt, ow, red, rev} <> rest:
-      pick_maybe_unwrap(unwrap_key_eq(th, li, tx_h, log_i), Some{URec{th, li, rh, amt, ow, red, rev}}, unwrap_find(rest, tx_h, log_i))
+    case URec{+th, +li, rh, amt, ow, red, rev, rz, ra} <> rest:
+      pick_maybe_unwrap(unwrap_key_eq(th, li, tx_h, log_i), Some{URec{th, li, rh, amt, ow, red, rev, rz, ra}}, unwrap_find(rest, tx_h, log_i))
 
 def unwrap_set_flags(
   us: List<&2, UnwrapRec>,
@@ -370,11 +381,11 @@ def unwrap_set_flags(
   match us:
     case Nil{}:
       Nil{}
-    case URec{+th, +li, +rh, +amt, +ow, red, rev} <> +rest:
+    case URec{+th, +li, +rh, +amt, +ow, red, rev, +rz, +ra} <> +rest:
       pick_unwrap_list(
         unwrap_key_eq(th, li, tx_h, log_i),
-        URec{th, li, rh, amt, ow, new_red, new_rev} <> rest,
-        URec{th, li, rh, amt, ow, red, rev} <> unwrap_set_flags(rest, tx_h, log_i, new_red, new_rev))
+        URec{th, li, rh, amt, ow, new_red, new_rev, rz, ra} <> rest,
+        URec{th, li, rh, amt, ow, red, rev, rz, ra} <> unwrap_set_flags(rest, tx_h, log_i, new_red, new_rev))
 
 def bridge_unwrap_check_dup(
   found: Maybe<&2, UnwrapRec>,
@@ -384,13 +395,15 @@ def bridge_unwrap_check_dup(
   log_i: Nat,
   reg_h: Nat,
   amt: Nat,
-  owned: Bool
+  owned: Bool,
+  req_zts: Nat,
+  req_addr: Nat
 ) -> BridgeRes:
   match found:
     case Some{_}:
       BRes{BErrDuplicate{}, 0n, BState{us, locked}}
     case None{}:
-      BRes{BOk{}, 0n, BState{URec{tx_h, log_i, reg_h, amt, owned, False{}, False{}} <> us, locked}}
+      BRes{BOk{}, 0n, BState{URec{tx_h, log_i, reg_h, amt, owned, False{}, False{}, req_zts, req_addr} <> us, locked}}
 
 def bridge_unwrap_check_amt(
   amt_ok: Bool,
@@ -400,22 +413,26 @@ def bridge_unwrap_check_amt(
   +log_i: Nat,
   reg_h: Nat,
   amt: Nat,
-  owned: Bool
+  owned: Bool,
+  req_zts: Nat,
+  req_addr: Nat
 ) -> BridgeRes:
   match amt_ok:
     case False{}:
       BRes{BErrInvalidAmount{}, 0n, BState{us, locked}}
     case True{}:
-      bridge_unwrap_check_dup(unwrap_find(us, tx_h, log_i), us, locked, tx_h, log_i, reg_h, amt, owned)
+      bridge_unwrap_check_dup(unwrap_find(us, tx_h, log_i), us, locked, tx_h, log_i, reg_h, amt, owned, req_zts, req_addr)
 
-def bridge_unwrap(
+def bridge_unwrap_pair(
   can_act: Bool,
   bs: BridgeState,
   tx_h: Nat,
   log_i: Nat,
   reg_h: Nat,
   +amt: Nat,
-  owned: Bool
+  owned: Bool,
+  req_zts: Nat,
+  req_addr: Nat
 ) -> BridgeRes:
   match can_act:
     case False{}:
@@ -423,7 +440,18 @@ def bridge_unwrap(
     case True{}:
       match bs:
         case BState{us, locked}:
-          bridge_unwrap_check_amt(Nat.is_gt(amt, 0n), us, locked, tx_h, log_i, reg_h, amt, owned)
+          bridge_unwrap_check_amt(Nat.is_gt(amt, 0n), us, locked, tx_h, log_i, reg_h, amt, owned, req_zts, req_addr)
+
+def bridge_unwrap(
+  can_act: Bool,
+  bs: BridgeState,
+  tx_h: Nat,
+  log_i: Nat,
+  reg_h: Nat,
+  amt: Nat,
+  owned: Bool
+) -> BridgeRes:
+  bridge_unwrap_pair(can_act, bs, tx_h, log_i, reg_h, amt, owned, 0n, 0n)
 
 def bridge_revoke_step(
   found: Maybe<&2, UnwrapRec>,
@@ -435,7 +463,7 @@ def bridge_revoke_step(
   match found:
     case None{}:
       BRes{BErrMissing{}, 0n, BState{us, locked}}
-    case Some{URec{_, _, _, _, _, red, _}}:
+    case Some{URec{_, _, _, _, _, red, _, _, _}}:
       BRes{BOk{}, 0n, BState{unwrap_set_flags(us, tx_h, log_i, red, True{}), locked}}
 
 def bridge_revoke_unwrap(bs: BridgeState, +tx_h: Nat, +log_i: Nat) -> BridgeRes:
@@ -451,6 +479,14 @@ def redeem_unrevoked_ok(revoked: Bool) -> Bool:
 
 def redeem_mark_redeemed() -> Bool:
   True{}
+
+# Bridge.Redeem token-pair matching and Redeemable gate (bridge/methods.go:541-559):
+# requires exact (TokenStandard, TokenAddress) pair match AND pair.Redeemable == true.
+def bridge_redeem_pair_match(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat) -> Bool:
+  Bool.and(Nat.is_eq(req_zts, pair_zts), Nat.is_eq(req_addr, pair_addr))
+
+def bridge_redeem_pair_check(req_zts: Nat, req_addr: Nat, pair_zts: Nat, pair_addr: Nat, redeemable: Bool) -> Bool:
+  Bool.and(bridge_redeem_pair_match(req_zts, req_addr, pair_zts, pair_addr), redeemable)
 
 def bridge_redeem_vault(
   has_bal: Bool,
@@ -500,8 +536,8 @@ def bridge_redeem_check_delay(
     case True{}:
       bridge_redeem_payout(owned, us, locked, tx_h, log_i, amt, rev)
 
-def bridge_redeem_check_rev(
-  unrev_ok: Bool,
+def bridge_redeem_check_pair(
+  pair_ok: Bool,
   us: List<&2, UnwrapRec>,
   locked: Nat,
   tx_h: Nat,
@@ -513,11 +549,37 @@ def bridge_redeem_check_rev(
   frontier_h: Nat,
   delay: Nat
 ) -> BridgeRes:
+  match pair_ok:
+    case False{}:
+      BRes{BErrPairRejected{}, 0n, BState{us, locked}}
+    case True{}:
+      bridge_redeem_check_delay(redeem_delay_ok(reg_h, delay, frontier_h), us, locked, tx_h, log_i, amt, owned, rev)
+
+def bridge_redeem_check_rev(
+  unrev_ok: Bool,
+  us: List<&2, UnwrapRec>,
+  locked: Nat,
+  tx_h: Nat,
+  log_i: Nat,
+  reg_h: Nat,
+  amt: Nat,
+  owned: Bool,
+  rev: Bool,
+  req_zts: Nat,
+  req_addr: Nat,
+  frontier_h: Nat,
+  delay: Nat,
+  pair_zts: Nat,
+  pair_addr: Nat,
+  pair_redeemable: Bool
+) -> BridgeRes:
   match unrev_ok:
     case False{}:
       BRes{BErrRevoked{}, 0n, BState{us, locked}}
     case True{}:
-      bridge_redeem_check_delay(redeem_delay_ok(reg_h, delay, frontier_h), us, locked, tx_h, log_i, amt, owned, rev)
+      bridge_redeem_check_pair(
+        bridge_redeem_pair_check(req_zts, req_addr, pair_zts, pair_addr, pair_redeemable),
+        us, locked, tx_h, log_i, reg_h, amt, owned, rev, frontier_h, delay)
 
 def bridge_redeem_check_red(
   red: Bool,
@@ -529,14 +591,22 @@ def bridge_redeem_check_red(
   amt: Nat,
   owned: Bool,
   +rev: Bool,
+  req_zts: Nat,
+  req_addr: Nat,
   frontier_h: Nat,
-  delay: Nat
+  delay: Nat,
+  pair_zts: Nat,
+  pair_addr: Nat,
+  pair_redeemable: Bool
 ) -> BridgeRes:
   match red:
     case True{}:
       BRes{BErrAlreadyRedeemed{}, 0n, BState{us, locked}}
     case False{}:
-      bridge_redeem_check_rev(redeem_unrevoked_ok(rev), us, locked, tx_h, log_i, reg_h, amt, owned, rev, frontier_h, delay)
+      bridge_redeem_check_rev(
+        redeem_unrevoked_ok(rev),
+        us, locked, tx_h, log_i, reg_h, amt, owned, rev, req_zts, req_addr,
+        frontier_h, delay, pair_zts, pair_addr, pair_redeemable)
 
 def bridge_redeem_found(
   found: Maybe<&2, UnwrapRec>,
@@ -545,21 +615,29 @@ def bridge_redeem_found(
   tx_h: Nat,
   log_i: Nat,
   frontier_h: Nat,
-  delay: Nat
+  delay: Nat,
+  pair_zts: Nat,
+  pair_addr: Nat,
+  pair_redeemable: Bool
 ) -> BridgeRes:
   match found:
     case None{}:
       BRes{BErrMissing{}, 0n, BState{us, locked}}
-    case Some{URec{_, _, reg_h, amt, owned, red, rev}}:
-      bridge_redeem_check_red(red, us, locked, tx_h, log_i, reg_h, amt, owned, rev, frontier_h, delay)
+    case Some{URec{_, _, reg_h, amt, owned, red, rev, req_zts, req_addr}}:
+      bridge_redeem_check_red(
+        red, us, locked, tx_h, log_i, reg_h, amt, owned, rev, req_zts, req_addr,
+        frontier_h, delay, pair_zts, pair_addr, pair_redeemable)
 
-def bridge_redeem(
+def bridge_redeem_with_pair(
   can_act: Bool,
   bs: BridgeState,
   +tx_h: Nat,
   +log_i: Nat,
   frontier_h: Nat,
-  delay: Nat
+  delay: Nat,
+  pair_zts: Nat,
+  pair_addr: Nat,
+  pair_redeemable: Bool
 ) -> BridgeRes:
   match can_act:
     case False{}:
@@ -567,7 +645,17 @@ def bridge_redeem(
     case True{}:
       match bs:
         case BState{+us, locked}:
-          bridge_redeem_found(unwrap_find(us, tx_h, log_i), us, locked, tx_h, log_i, frontier_h, delay)
+          bridge_redeem_found(unwrap_find(us, tx_h, log_i), us, locked, tx_h, log_i, frontier_h, delay, pair_zts, pair_addr, pair_redeemable)
+
+def bridge_redeem(
+  can_act: Bool,
+  bs: BridgeState,
+  tx_h: Nat,
+  log_i: Nat,
+  frontier_h: Nat,
+  delay: Nat
+) -> BridgeRes:
+  bridge_redeem_with_pair(can_act, bs, tx_h, log_i, frontier_h, delay, 0n, 0n, True{})
 
 # --- 2D. Two-Step Governance TimeChallenge (strict `<`, spec/07 §5.2) ---
 
@@ -857,3 +945,49 @@ def story_bridge_swap() -> Bool:
       Bool.and(Nat.is_eq(lures_paid(lu), 10n), Nat.is_eq(lures_skipped(lu), 1n))))
 
   Bool.and(s_ok, Bool.and(w_ok, Bool.and(br_ok, Bool.and(g_ok, l_ok))))
+
+# =============================================================================
+# 5. PR #359 Guards: Overflow-Safe TimeChallenge & Redeem Pair-Match
+# =============================================================================
+
+# Overflow-safe TimeChallenge not-due predicate matching abi_common/methods.go:178:
+#   frontier.Height <= info.ChallengeStartHeight || frontier.Height-info.ChallengeStartHeight <= delay
+def tc_not_due_safe(+fh: Nat, +start_h: Nat, delay: Nat) -> Bool:
+  Bool.or(Nat.is_le(fh, start_h), Nat.is_le(Nat.sub(fh, start_h), delay))
+
+# Naive uint64-wrapping addition comparison vulnerable when start_h + delay >= mod_w:
+def tc_not_due_u64_wrap(mod_w: Nat, fh: Nat, start_h: Nat, delay: Nat) -> Bool:
+  Nat.is_le(fh, Nat.mod(Nat.add(start_h, delay), mod_w))
+
+# Guarded wrapper accepting mod_w so PR #359 wrap-regression mutants can swap in tc_not_due_u64_wrap.
+def tc_not_due_guarded(mod_w: Nat, fh: Nat, start_h: Nat, delay: Nat) -> Bool:
+  tc_not_due_safe(fh, start_h, delay)
+
+# Bounded-width TimeChallenge state-machine transition wired directly to tc_not_due_guarded.
+def time_challenge_match_bounded(
+  same_hash: Bool,
+  mod_w: Nat,
+  active_h: Nat,
+  +start_h: Nat,
+  params_hash: Nat,
+  delay: Nat,
+  +frontier_h: Nat
+) -> TCRes:
+  match same_hash:
+    case False{}:
+      TCOk{TCStarted{}, CState{params_hash, frontier_h}}
+    case True{}:
+      time_challenge_check_due(Bool.not(tc_not_due_guarded(mod_w, frontier_h, start_h, delay)), active_h, start_h)
+
+def time_challenge_step_bounded(
+  mod_w: Nat,
+  cs: ChallengeState,
+  +params_hash: Nat,
+  delay: Nat,
+  frontier_h: Nat
+) -> TCRes:
+  match cs:
+    case CState{+ah, sh}:
+      time_challenge_match_bounded(
+        Bool.and(Nat.is_gt(ah, 0n), Nat.is_eq(ah, params_hash)),
+        mod_w, ah, sh, params_hash, delay, frontier_h)

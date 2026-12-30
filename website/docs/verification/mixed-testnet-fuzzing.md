@@ -70,5 +70,6 @@ go build -o /tmp/mixed-testnet-fuzzer ./cmd/mixed-testnet-fuzzer
 
 ## Verified Campaign Results
 
-- **2-Way (`3 go-zenon + 3 go-zenon-v1`):** `10/10` phases PASS · `335` verified momentums (`ref=166, v1=168`) · `360/360` ABI mutations · `72/72` RPC probes (`0` diffs) · `+0.2 MiB` RSS · `20/20` double-spend races · **`0` findings, `0` splits**.
+- **2-Way (`3 go-zenon + 3 go-zenon-v1`, baseline `main`):** `10/10` phases PASS · `335` verified momentums (`ref=166, v1=168`) · `360/360` ABI mutations · `72/72` RPC probes (`0` diffs) · `+0.2 MiB` RSS · `20/20` double-spend races · **`0` findings, `0` splits**.
+- **2-Way (`3 go-zenon + 3 go-zenon-v1`, `dev` `1c6e3d8` / `v0.1.0-rc1`):** `10/10` phases PASS (`3,327.2s`) · `282` verified momentums (`ref=139, v1=142`, halt at `289/290`) · `360/360` ABI mutations · `72/72` RPC probes (`0` diffs) · `+0.3 MiB` RSS · `20/20` double-spend races · `12/12` native Go fuzz targets (`20.60M` execs, `0` crashes) · live Alphanet sync `1 → 14,783,400` (~61m 15s, ~4,020 mom/s, `0` diffs) · **`0` findings, `0` splits** (full report in `docs/V0_1_0_RC1_VERIFICATION.md`).
 - **3-Way (`2 go-zenon + 2 go-zenon-v1 + 2 zenon-rs`, unbroken run):** `10/10` phases PASS (`3,087.9s`) · `252` verified momentums (`ref=85, v1=84, rs=82`) · `+0.3 MiB` RSS · **`0` findings, `0` splits**.

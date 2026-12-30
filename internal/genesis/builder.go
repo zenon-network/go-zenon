@@ -8,12 +8,12 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // GenesisSporkAddressMetaKey is the VersionedStore metadata key binding the
@@ -50,6 +50,7 @@ const (
 
 	plasmaFusionPrefix      byte = 0x01 // [0x01] || owner[20] || id[32]
 	plasmaFusedAmountPrefix byte = 0x02 // [0x02] || beneficiary[20]
+	plasmaVariablesPrefix   byte = 0x03 // [0x03] -> plasmaVariables(uint64,uint64,uint64,uint8,uint8)
 
 	sporkInfoPrefix byte = 0x01 // [0x01] || id[32]
 )
@@ -378,6 +379,19 @@ func BuildGenesis(cfg *GenesisConfig) (*GenesisResult, error) {
 				k[1] = plasmaFusedAmountPrefix
 				copy(k[2:], beneficiary[:])
 				p.Put(k[:], packed)
+			}
+
+			if cfg.PlasmaConfig.Variables != nil {
+				if cfg.ChainIdentifier == common.AlphanetParams().ChainIdentifier() {
+					return nil, fmt.Errorf("%w: PlasmaConfig.Variables is forbidden on Alphanet (chainIdentifier=%d)",
+						ErrInvalidPlasmaVariables, cfg.ChainIdentifier)
+				}
+				vars := cfg.PlasmaConfig.Variables.ToPowVariables()
+				if err := vars.Validate(); err != nil {
+					return nil, fmt.Errorf("%w: %v", ErrInvalidPlasmaVariables, err)
+				}
+				k := [2]byte{acctStoragePrefix, plasmaVariablesPrefix}
+				p.Put(k[:], vars.EncodeABI())
 			}
 		}
 		acc, err := finalizeGenesisAccountBlock(cfg.ChainIdentifier, types.PlasmaContract, p, hasZnn, znnBal)

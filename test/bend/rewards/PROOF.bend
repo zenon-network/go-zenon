@@ -5,11 +5,11 @@ import ./LAWS.bend as Laws
 
 # Phase 4B Constructive Proofs (`test/bend/rewards/PROOF.bend`)
 #
-# Complete constructive proofs for all 53 universal laws in LAWS.bend.
+# Complete constructive proofs for all 29 universal laws in LAWS.bend.
 # Pure terminating proofs: zero escape hatches, zero holes, zero mutual recursion.
 
 # =============================================================================
-# Section 0: Core Equality, Boolean & Peano Division/Inequality Helpers
+# Section 0: Core Equality, Boolean & Peano Arithmetic Helpers
 # =============================================================================
 
 law cong:
@@ -149,31 +149,6 @@ def bool_and_false_r(a, b, h):
     case True{} True{}:
       Arith.absurd({True{} == False{} : Bool}, Arith.bool_true_ne_false(h))
 
-law nat_eq_sym_bool:
-  for a: Nat
-  for b: Nat
-  {Nat.is_eq(a, b) == Nat.is_eq(b, a) : Bool}
-
-def nat_eq_sym_bool(a, b):
-  match a b:
-    case 0n 0n:
-      {==}
-    case 0n 1n+_:
-      {==}
-    case 1n+_ 0n:
-      {==}
-    case 1n+ap 1n+bp:
-      nat_eq_sym_bool(ap, bp)
-
-law nat_eq_false_sym:
-  for +a: Nat
-  for +b: Nat
-  for h: {Nat.is_eq(a, b) == False{} : Bool}
-  {Nat.is_eq(b, a) == False{} : Bool}
-
-def nat_eq_false_sym(a, b, h):
-  Equal.trans(Bool, Nat.is_eq(b, a), Nat.is_eq(a, b), False{}, nat_eq_sym_bool(b, a), h)
-
 law nat_eq_of_equal:
   for +a: Nat
   for +b: Nat
@@ -211,34 +186,6 @@ def nat_le_antisym(a, b, h1, h2):
     case 1n+ap 1n+bp h1p h2p:
       cong(Nat, Nat, ap, bp, k => 1n+k, nat_le_antisym(ap, bp, h1p, h2p))
 
-law nat_lt_trans:
-  for +a: Nat
-  for +b: Nat
-  for +c: Nat
-  for h1: {Nat.is_lt(a, b) == True{} : Bool}
-  for h2: {Nat.is_lt(b, c) == True{} : Bool}
-  {Nat.is_lt(a, c) == True{} : Bool}
-
-def nat_lt_trans(a, b, c, h1, h2):
-  Arith.nat_lt_trans_le(a, b, c, h1, Arith.nat_lt_implies_le(b, c, h2))
-
-law nat_lt_ne_false:
-  for +a: Nat
-  for +b: Nat
-  for h: {Nat.is_lt(a, b) == True{} : Bool}
-  {Nat.is_eq(a, b) == False{} : Bool}
-
-def nat_lt_ne_false(a, b, h):
-  match a b h:
-    case 0n 0n e:
-      Arith.absurd({True{} == False{} : Bool}, Arith.bool_false_ne_true(e))
-    case 0n 1n+_ _:
-      {==}
-    case 1n+_ 0n e:
-      Arith.absurd({False{} == False{} : Bool}, Arith.bool_false_ne_true(e))
-    case 1n+ap 1n+bp hp:
-      nat_lt_ne_false(ap, bp, hp)
-
 law nat_sub_zero_of_le:
   for +a: Nat
   for +b: Nat
@@ -253,24 +200,6 @@ def nat_sub_zero_of_le(a, b, h):
       Arith.absurd({Nat.sub(1n+ap, 0n) == 0n : Nat}, Arith.bool_false_ne_true(e))
     case 1n+ap 1n+bp hp:
       nat_sub_zero_of_le(ap, bp, hp)
-
-law nat_sub_monotone_l:
-  for +a: Nat
-  for +b: Nat
-  for +c: Nat
-  for h: {Nat.is_le(a, b) == True{} : Bool}
-  {Nat.is_le(Nat.sub(a, c), Nat.sub(b, c)) == True{} : Bool}
-
-def nat_sub_monotone_l(a, b, c, h):
-  match a b c h:
-    case 0n b0 c0 _:
-      Arith.nat_le_zero(Nat.sub(b0, c0))
-    case 1n+ap 0n c0 e:
-      Arith.absurd({Nat.is_le(Nat.sub(1n+ap, c0), Nat.sub(0n, c0)) == True{} : Bool}, Arith.bool_false_ne_true(e))
-    case 1n+ap 1n+bp 0n hp:
-      hp
-    case 1n+ap 1n+bp 1n+cp hp:
-      nat_sub_monotone_l(ap, bp, cp, hp)
 
 law nat_min_le_l_step:
   for le: Bool
@@ -354,7 +283,38 @@ def nat_min_eq_r_of_ge_step(le: Bool, +a: Nat, +b: Nat, hle: {Nat.is_le(a, b) ==
 def nat_min_eq_r_of_ge(a, b, h):
   nat_min_eq_r_of_ge_step(Nat.is_le(a, b), a, b, {==}, h)
 
-# Core Peano Division Powerhouse Lemmas
+law add_four_swap:
+  for +a: Nat
+  for +b: Nat
+  for +c: Nat
+  for +d: Nat
+  {Nat.add(Nat.add(a, b), Nat.add(c, d)) == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}
+
+def add_four_swap(a, b, c, d):
+  Equal.trans(Nat,
+    Nat.add(Nat.add(a, b), Nat.add(c, d)),
+    Nat.add(a, Nat.add(b, Nat.add(c, d))),
+    Nat.add(Nat.add(a, c), Nat.add(b, d)),
+    Arith.add_assoc(a, b, Nat.add(c, d)),
+    Equal.trans(Nat,
+      Nat.add(a, Nat.add(b, Nat.add(c, d))),
+      Nat.add(a, Nat.add(c, Nat.add(b, d))),
+      Nat.add(Nat.add(a, c), Nat.add(b, d)),
+      cong(Nat, Nat, Nat.add(b, Nat.add(c, d)), Nat.add(c, Nat.add(b, d)), x => Nat.add(a, x),
+        Equal.trans(Nat,
+          Nat.add(b, Nat.add(c, d)),
+          Nat.add(Nat.add(b, c), d),
+          Nat.add(c, Nat.add(b, d)),
+          Equal.sym(Nat, Nat.add(Nat.add(b, c), d), Nat.add(b, Nat.add(c, d)), Arith.add_assoc(b, c, d)),
+          Equal.trans(Nat,
+            Nat.add(Nat.add(b, c), d),
+            Nat.add(Nat.add(c, b), d),
+            Nat.add(c, Nat.add(b, d)),
+            cong(Nat, Nat, Nat.add(b, c), Nat.add(c, b), y => Nat.add(y, d), Arith.add_comm(b, c)),
+            Arith.add_assoc(c, b, d)))),
+      Equal.sym(Nat, Nat.add(Nat.add(a, c), Nat.add(b, d)), Nat.add(a, Nat.add(c, Nat.add(b, d))), Arith.add_assoc(a, c, Nat.add(b, d)))))
+
+# Peano Division Helpers (building on common/arith.bend)
 
 law nat_div_mul_le:
   for +a: Nat
@@ -366,124 +326,6 @@ def nat_div_mul_le(a, dp):
   %e_eucl : {Nat.is_le(Nat.mul(Nat.div(a, 1n+dp), 1n+dp), _) == True{} : Bool}
   Arith.nat_le_add_r(Nat.mul(Nat.div(a, 1n+dp), 1n+dp), Nat.mod(a, 1n+dp))
 
-law nat_lt_add_compat_l:
-  for k: Nat
-  for +a: Nat
-  for +b: Nat
-  for h: {Nat.is_lt(a, b) == True{} : Bool}
-  {Nat.is_lt(Nat.add(k, a), Nat.add(k, b)) == True{} : Bool}
-
-def nat_lt_add_compat_l(k, a, b, h):
-  match k:
-    case 0n:
-      h
-    case 1n+kp:
-      nat_lt_add_compat_l(kp, a, b, h)
-
-law nat_lt_succ_div_mul:
-  for +a: Nat
-  for +dp: Nat
-  {Nat.is_lt(a, Nat.mul(1n+Nat.div(a, 1n+dp), 1n+dp)) == True{} : Bool}
-
-def nat_lt_succ_div_mul(a, dp):
-  +d = {1n+dp : Nat}
-  +q = Nat.div(a, d)
-  +r = Nat.mod(a, d)
-  h_r_lt = Arith.divmod_rem_lt(a, dp)
-  # Prove q*d + r < q*d + d == (1+q)*d
-  e_rhs = Equal.trans(Nat,
-    Nat.add(Nat.mul(q, d), d),
-    Nat.add(d, Nat.mul(q, d)),
-    Nat.mul(1n+q, d),
-    Arith.add_comm(Nat.mul(q, d), d),
-    {==})
-  h_step = nat_lt_add_compat_l(Nat.mul(q, d), r, d, h_r_lt)
-  e_eucl = Arith.divmod_euclid(a, dp)
-  %e_eucl : {Nat.is_lt(_, Nat.mul(1n+q, d)) == True{} : Bool}
-  %e_rhs : {Nat.is_lt(Nat.add(Nat.mul(q, d), r), _) == True{} : Bool}
-  h_step
-
-law nat_mul_lt_cancel_r_step:
-  for lt: Bool
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  for hlt: {Nat.is_lt(a, b) == lt : Bool}
-  for hmul: {Nat.is_lt(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == True{} : Bool}
-  {Nat.is_lt(a, b) == True{} : Bool}
-
-def nat_mul_lt_cancel_r_step(lt, a, b, dp, hlt, hmul):
-  match lt hlt:
-    case True{} ht:
-      ht
-    case False{} hf:
-      hba = Arith.nat_lt_false_implies_le(a, b, hf)
-      hm_ge = Arith.nat_mul_le_compat_r(b, a, 1n+dp, hba)
-      Arith.absurd({Nat.is_lt(a, b) == True{} : Bool},
-        Arith.nat_lt_not_le(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp), hmul, hm_ge))
-
-law nat_mul_lt_cancel_r:
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  for hmul: {Nat.is_lt(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == True{} : Bool}
-  {Nat.is_lt(a, b) == True{} : Bool}
-
-def nat_mul_lt_cancel_r(a, b, dp, hmul):
-  nat_mul_lt_cancel_r_step(Nat.is_lt(a, b), a, b, dp, {==}, hmul)
-
-law nat_le_div_of_mul_le:
-  for +m: Nat
-  for +x: Nat
-  for +dp: Nat
-  for h: {Nat.is_le(Nat.mul(m, 1n+dp), x) == True{} : Bool}
-  {Nat.is_le(m, Nat.div(x, 1n+dp)) == True{} : Bool}
-
-def nat_le_div_of_mul_le(m, x, dp, h):
-  h_lt_mul = Arith.nat_le_trans_lt(Nat.mul(m, 1n+dp), x, Nat.mul(1n+Nat.div(x, 1n+dp), 1n+dp), h, nat_lt_succ_div_mul(x, dp))
-  Equal.trans(Bool,
-    Nat.is_le(m, Nat.div(x, 1n+dp)),
-    Nat.is_lt(m, 1n+Nat.div(x, 1n+dp)),
-    True{},
-    Equal.sym(Bool, Nat.is_lt(m, 1n+Nat.div(x, 1n+dp)), Nat.is_le(m, Nat.div(x, 1n+dp)), Arith.nat_lt_succ_le(m, Nat.div(x, 1n+dp))),
-    nat_mul_lt_cancel_r(m, 1n+Nat.div(x, 1n+dp), dp, h_lt_mul))
-
-law nat_div_le_of_le_mul_step:
-  for le: Bool
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  for hle: {Nat.is_le(Nat.div(a, 1n+dp), b) == le : Bool}
-  for hmul: {Nat.is_le(a, Nat.mul(b, 1n+dp)) == True{} : Bool}
-  {Nat.is_le(Nat.div(a, 1n+dp), b) == True{} : Bool}
-
-def nat_div_le_of_le_mul_step(le, a, b, dp, hle, hmul):
-  match le hle:
-    case True{} ht:
-      ht
-    case False{} hf:
-      +d = {1n+dp : Nat}
-      +q = Nat.div(a, d)
-      h_b_lt_q = Arith.nat_le_false_implies_lt(q, b, hf)
-      h_sb_le_q = Equal.trans(Bool, Nat.is_le(1n+b, q), Nat.is_lt(b, q), True{},
-        Equal.sym(Bool, Nat.is_lt(b, q), Nat.is_le(1n+b, q), Arith.nat_lt_to_succ_le(b, q)), h_b_lt_q)
-      h_sb_d_le_qd = Arith.nat_mul_le_compat_r(1n+b, q, d, h_sb_le_q)
-      h_sb_d_le_a = Arith.nat_le_trans(Nat.mul(1n+b, d), Nat.mul(q, d), a, h_sb_d_le_qd, nat_div_mul_le(a, dp))
-      h_sb_d_le_bd = Arith.nat_le_trans(Nat.mul(1n+b, d), a, Nat.mul(b, d), h_sb_d_le_a, hmul)
-      h_bd_lt_sbd = Arith.nat_lt_add_r(Nat.mul(b, d), dp)
-      Arith.absurd({Nat.is_le(q, b) == True{} : Bool},
-        Arith.nat_lt_not_le(Nat.mul(b, d), Nat.mul(1n+b, d), h_bd_lt_sbd, h_sb_d_le_bd))
-
-law nat_div_le_of_le_mul:
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  for h: {Nat.is_le(a, Nat.mul(b, 1n+dp)) == True{} : Bool}
-  {Nat.is_le(Nat.div(a, 1n+dp), b) == True{} : Bool}
-
-def nat_div_le_of_le_mul(a, b, dp, h):
-  nat_div_le_of_le_mul_step(Nat.is_le(Nat.div(a, 1n+dp), b), a, b, dp, {==}, h)
-
 law nat_div_monotone:
   for +a: Nat
   for +b: Nat
@@ -492,45 +334,8 @@ law nat_div_monotone:
   {Nat.is_le(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)) == True{} : Bool}
 
 def nat_div_monotone(a, b, dp, h):
-  nat_le_div_of_mul_le(Nat.div(a, 1n+dp), b, dp,
+  Arith.nat_le_div_of_mul_le(Nat.div(a, 1n+dp), b, dp,
     Arith.nat_le_trans(Nat.mul(Nat.div(a, 1n+dp), 1n+dp), a, b, nat_div_mul_le(a, dp), h))
-
-law nat_div_add_le:
-  for +a: Nat
-  for +b: Nat
-  for +dp: Nat
-  {Nat.is_le(Nat.add(Nat.div(a, 1n+dp), Nat.div(b, 1n+dp)), Nat.div(Nat.add(a, b), 1n+dp)) == True{} : Bool}
-
-def nat_div_add_le(a, b, dp):
-  +d = {1n+dp : Nat}
-  e_dist = Arith.mul_add_distr_r(Nat.div(a, d), Nat.div(b, d), d)
-  h_sum = Arith.nat_add_le_compat(
-    Nat.mul(Nat.div(a, d), d), a,
-    Nat.mul(Nat.div(b, d), d), b,
-    nat_div_mul_le(a, dp), nat_div_mul_le(b, dp))
-  h_mul = Equal.trans(Bool,
-    Nat.is_le(Nat.mul(Nat.add(Nat.div(a, d), Nat.div(b, d)), d), Nat.add(a, b)),
-    Nat.is_le(Nat.add(Nat.mul(Nat.div(a, d), d), Nat.mul(Nat.div(b, d), d)), Nat.add(a, b)),
-    True{},
-    cong(Nat, Bool, Nat.mul(Nat.add(Nat.div(a, d), Nat.div(b, d)), d),
-      Nat.add(Nat.mul(Nat.div(a, d), d), Nat.mul(Nat.div(b, d), d)),
-      x => Nat.is_le(x, Nat.add(a, b)), e_dist),
-    h_sum)
-  nat_le_div_of_mul_le(Nat.add(Nat.div(a, d), Nat.div(b, d)), Nat.add(a, b), dp, h_mul)
-
-law nat_div_mul_cancel_r:
-  for +k: Nat
-  for +dp: Nat
-  {Nat.div(Nat.mul(k, 1n+dp), 1n+dp) == k : Nat}
-
-def nat_div_mul_cancel_r(k, dp):
-  Equal.trans(Nat,
-    Nat.div(Nat.mul(k, 1n+dp), 1n+dp),
-    Nat.div(Nat.add(Nat.mul(k, 1n+dp), 0n), 1n+dp),
-    k,
-    cong(Nat, Nat, Nat.mul(k, 1n+dp), Nat.add(Nat.mul(k, 1n+dp), 0n), x => Nat.div(x, 1n+dp),
-      Equal.sym(Nat, Nat.add(Nat.mul(k, 1n+dp), 0n), Nat.mul(k, 1n+dp), Arith.add_zero_r(Nat.mul(k, 1n+dp)))),
-    Arith.div_add_mul(k, 0n, dp, {==}))
 
 law nat_div_add_mul_gen:
   for +a: Nat
@@ -566,102 +371,90 @@ def nat_div_add_mul_gen(a, k, dp):
     cong(Nat, Nat, Nat.add(Nat.mul(k, d), a), Nat.add(Nat.mul(Nat.add(k, qa), d), ra), x => Nat.div(x, d), e_eq),
     Arith.div_add_mul(Nat.add(k, qa), ra, dp, Arith.divmod_rem_lt(a, dp)))
 
-law nat_div_mul_cancel_l:
+# Successor step for Euclidean division & remainder: (div(1+n, d), mod(1+n, d))
+law divmod_succ_lt:
+  for +n: Nat
   for +dp: Nat
-  for +k: Nat
-  {Nat.div(Nat.mul(1n+dp, k), 1n+dp) == k : Nat}
+  for h: {Nat.is_lt(1n+Nat.mod(n, 1n+dp), 1n+dp) == True{} : Bool}
+  {Nat.div(1n+n, 1n+dp) == Nat.div(n, 1n+dp) : Nat}
+  & {Nat.mod(1n+n, 1n+dp) == 1n+Nat.mod(n, 1n+dp) : Nat}
 
-def nat_div_mul_cancel_l(dp, k):
-  Equal.trans(Nat,
-    Nat.div(Nat.mul(1n+dp, k), 1n+dp),
-    Nat.div(Nat.mul(k, 1n+dp), 1n+dp),
-    k,
-    cong(Nat, Nat, Nat.mul(1n+dp, k), Nat.mul(k, 1n+dp), x => Nat.div(x, 1n+dp), Arith.mul_comm(1n+dp, k)),
-    nat_div_mul_cancel_r(k, dp))
+def divmod_succ_lt(n, dp, h):
+  +d = {1n+dp : Nat}
+  +q = Nat.div(n, d)
+  +r = Nat.mod(n, d)
+  e_eucl = Arith.divmod_euclid(n, dp)
+  e_sn = Equal.trans(Nat,
+    1n+n,
+    1n+Nat.add(Nat.mul(q, d), r),
+    Nat.add(Nat.mul(q, d), 1n+r),
+    cong(Nat, Nat, n, Nat.add(Nat.mul(q, d), r), x => 1n+x, Equal.sym(Nat, Nat.add(Nat.mul(q, d), r), n, e_eucl)),
+    Equal.sym(Nat, Nat.add(Nat.mul(q, d), 1n+r), 1n+Nat.add(Nat.mul(q, d), r), Arith.add_succ_r(Nat.mul(q, d), r)))
+  dup_k(Nat, 1n+n, Nat.add(Nat.mul(q, d), 1n+r),
+    {Nat.div(1n+n, d) == q : Nat} & {Nat.mod(1n+n, d) == 1n+r : Nat}, e_sn)(esn1 => esn2 =>
+      dup_k(Bool, Nat.is_lt(1n+r, d), True{},
+        {Nat.div(1n+n, d) == q : Nat} & {Nat.mod(1n+n, d) == 1n+r : Nat}, h)(h1 => h2 =>
+          (Equal.trans(Nat, Nat.div(1n+n, d), Nat.div(Nat.add(Nat.mul(q, d), 1n+r), d), q,
+             cong(Nat, Nat, 1n+n, Nat.add(Nat.mul(q, d), 1n+r), x => Nat.div(x, d), esn1),
+             Arith.div_add_mul(q, 1n+r, dp, h1)),
+           Equal.trans(Nat, Nat.mod(1n+n, d), Nat.mod(Nat.add(Nat.mul(q, d), 1n+r), d), 1n+r,
+             cong(Nat, Nat, 1n+n, Nat.add(Nat.mul(q, d), 1n+r), x => Nat.mod(x, d), esn2),
+             Arith.mod_add_mul(q, 1n+r, dp, h2)))))
 
-law nat_div_zero_l:
+law divmod_succ_wrap:
+  for +n: Nat
   for +dp: Nat
-  {Nat.div(0n, 1n+dp) == 0n : Nat}
+  for h: {Nat.is_lt(1n+Nat.mod(n, 1n+dp), 1n+dp) == False{} : Bool}
+  {Nat.mod(n, 1n+dp) == dp : Nat}
+  & {Nat.div(1n+n, 1n+dp) == 1n+Nat.div(n, 1n+dp) : Nat}
+  & {Nat.mod(1n+n, 1n+dp) == 0n : Nat}
 
-def nat_div_zero_l(dp):
-  Arith.div_small(0n, dp, {==})
-
-# Reusable proportional distribution conservation:
-# sum_i floor(factor * w_i / (1+dp)) <= floor(factor * sum_nats(ws) / (1+dp))
-law sum_prop_div_le:
-  for ws: List<&2, Nat>
-  for +factor: Nat
-  for +dp: Nat
-  {Nat.is_le(M.sum_nats(M.backer_payouts_go(ws, factor, 1n+dp)),
-     Nat.div(Nat.mul(factor, M.sum_nats(ws)), 1n+dp)) == True{} : Bool}
-
-def sum_prop_div_le(ws, factor, dp):
-  match ws:
-    case Nil{}:
-      Arith.nat_le_zero(Nat.div(Nat.mul(factor, 0n), 1n+dp))
-    case +w <> +rest:
-      +d = {1n+dp : Nat}
-      ih = sum_prop_div_le(rest, factor, dp)
-      h_step = Arith.nat_add_le_compat_l(Nat.div(Nat.mul(factor, w), d),
-        M.sum_nats(M.backer_payouts_go(rest, factor, d)),
-        Nat.div(Nat.mul(factor, M.sum_nats(rest)), d), ih)
-      h_comb = Arith.nat_le_trans(
-        Nat.add(Nat.div(Nat.mul(factor, w), d), M.sum_nats(M.backer_payouts_go(rest, factor, d))),
-        Nat.add(Nat.div(Nat.mul(factor, w), d), Nat.div(Nat.mul(factor, M.sum_nats(rest)), d)),
-        Nat.div(Nat.add(Nat.mul(factor, w), Nat.mul(factor, M.sum_nats(rest))), d),
-        h_step,
-        nat_div_add_le(Nat.mul(factor, w), Nat.mul(factor, M.sum_nats(rest)), dp))
-      e_dist = Arith.mul_add_distr_l(factor, w, M.sum_nats(rest))
-      Equal.trans(Bool,
-        Nat.is_le(Nat.add(Nat.div(Nat.mul(factor, w), d), M.sum_nats(M.backer_payouts_go(rest, factor, d))),
-          Nat.div(Nat.mul(factor, Nat.add(w, M.sum_nats(rest))), d)),
-        Nat.is_le(Nat.add(Nat.div(Nat.mul(factor, w), d), M.sum_nats(M.backer_payouts_go(rest, factor, d))),
-          Nat.div(Nat.add(Nat.mul(factor, w), Nat.mul(factor, M.sum_nats(rest))), d)),
-        True{},
-        cong(Nat, Bool, Nat.mul(factor, Nat.add(w, M.sum_nats(rest))),
-          Nat.add(Nat.mul(factor, w), Nat.mul(factor, M.sum_nats(rest))),
-          x => Nat.is_le(Nat.add(Nat.div(Nat.mul(factor, w), d), M.sum_nats(M.backer_payouts_go(rest, factor, d))), Nat.div(x, d)),
-          e_dist),
-        h_comb)
-
-law sum_stake_div_le:
-  for ws: List<&2, Nat>
-  for +q_tot: Nat
-  for +dp: Nat
-  {Nat.is_le(M.sum_nats(M.stake_payouts_go(ws, q_tot, 1n+dp)),
-     Nat.div(Nat.mul(q_tot, M.sum_nats(ws)), 1n+dp)) == True{} : Bool}
-
-def sum_stake_div_le(ws, q_tot, dp):
-  match ws:
-    case Nil{}:
-      Arith.nat_le_zero(Nat.div(Nat.mul(q_tot, 0n), 1n+dp))
-    case +w <> +rest:
-      +d = {1n+dp : Nat}
-      ih = sum_stake_div_le(rest, q_tot, dp)
-      h_step = Arith.nat_add_le_compat_l(Nat.div(Nat.mul(q_tot, w), d),
-        M.sum_nats(M.stake_payouts_go(rest, q_tot, d)),
-        Nat.div(Nat.mul(q_tot, M.sum_nats(rest)), d), ih)
-      h_comb = Arith.nat_le_trans(
-        Nat.add(Nat.div(Nat.mul(q_tot, w), d), M.sum_nats(M.stake_payouts_go(rest, q_tot, d))),
-        Nat.add(Nat.div(Nat.mul(q_tot, w), d), Nat.div(Nat.mul(q_tot, M.sum_nats(rest)), d)),
-        Nat.div(Nat.add(Nat.mul(q_tot, w), Nat.mul(q_tot, M.sum_nats(rest))), d),
-        h_step,
-        nat_div_add_le(Nat.mul(q_tot, w), Nat.mul(q_tot, M.sum_nats(rest)), dp))
-      e_dist = Arith.mul_add_distr_l(q_tot, w, M.sum_nats(rest))
-      Equal.trans(Bool,
-        Nat.is_le(Nat.add(Nat.div(Nat.mul(q_tot, w), d), M.sum_nats(M.stake_payouts_go(rest, q_tot, d))),
-          Nat.div(Nat.mul(q_tot, Nat.add(w, M.sum_nats(rest))), d)),
-        Nat.is_le(Nat.add(Nat.div(Nat.mul(q_tot, w), d), M.sum_nats(M.stake_payouts_go(rest, q_tot, d))),
-          Nat.div(Nat.add(Nat.mul(q_tot, w), Nat.mul(q_tot, M.sum_nats(rest))), d)),
-        True{},
-        cong(Nat, Bool, Nat.mul(q_tot, Nat.add(w, M.sum_nats(rest))),
-          Nat.add(Nat.mul(q_tot, w), Nat.mul(q_tot, M.sum_nats(rest))),
-          x => Nat.is_le(Nat.add(Nat.div(Nat.mul(q_tot, w), d), M.sum_nats(M.stake_payouts_go(rest, q_tot, d))), Nat.div(x, d)),
-          e_dist),
-        h_comb)
+def divmod_succ_wrap(n, dp, h):
+  +d = {1n+dp : Nat}
+  +q = Nat.div(n, d)
+  +r = Nat.mod(n, d)
+  h_r_le_dp = Equal.trans(Bool,
+    Nat.is_le(r, dp), Nat.is_lt(r, d), True{},
+    Equal.sym(Bool, Nat.is_lt(r, d), Nat.is_le(r, dp), Arith.nat_lt_succ_le(r, dp)),
+    Arith.divmod_rem_lt(n, dp))
+  h_dp_le_r = Arith.nat_lt_false_implies_le(r, dp, h)
+  e_r_dp = nat_le_antisym(r, dp, h_r_le_dp, h_dp_le_r)
+  dup_k(Nat, r, dp,
+    {r == dp : Nat} & {Nat.div(1n+n, d) == 1n+q : Nat} & {Nat.mod(1n+n, d) == 0n : Nat}, e_r_dp)(er1 => er2 =>
+      e_eucl = Arith.divmod_euclid(n, dp)
+      e_sn = Equal.trans(Nat,
+        1n+n,
+        Nat.add(Nat.mul(q, d), 1n+r),
+        Nat.add(Nat.mul(1n+q, d), 0n),
+        Equal.trans(Nat,
+          1n+n,
+          1n+Nat.add(Nat.mul(q, d), r),
+          Nat.add(Nat.mul(q, d), 1n+r),
+          cong(Nat, Nat, n, Nat.add(Nat.mul(q, d), r), x => 1n+x, Equal.sym(Nat, Nat.add(Nat.mul(q, d), r), n, e_eucl)),
+          Equal.sym(Nat, Nat.add(Nat.mul(q, d), 1n+r), 1n+Nat.add(Nat.mul(q, d), r), Arith.add_succ_r(Nat.mul(q, d), r))),
+        Equal.trans(Nat,
+          Nat.add(Nat.mul(q, d), 1n+r),
+          Nat.add(Nat.mul(q, d), d),
+          Nat.add(Nat.mul(1n+q, d), 0n),
+          cong(Nat, Nat, r, dp, x => Nat.add(Nat.mul(q, d), 1n+x), er2),
+          Equal.trans(Nat,
+            Nat.add(Nat.mul(q, d), d),
+            Nat.mul(1n+q, d),
+            Nat.add(Nat.mul(1n+q, d), 0n),
+            Arith.add_comm(Nat.mul(q, d), d),
+            Equal.sym(Nat, Nat.add(Nat.mul(1n+q, d), 0n), Nat.mul(1n+q, d), Arith.add_zero_r(Nat.mul(1n+q, d))))))
+      dup_k(Nat, 1n+n, Nat.add(Nat.mul(1n+q, d), 0n),
+        {r == dp : Nat} & {Nat.div(1n+n, d) == 1n+q : Nat} & {Nat.mod(1n+n, d) == 0n : Nat}, e_sn)(esn1 => esn2 =>
+          (er1,
+           (Equal.trans(Nat, Nat.div(1n+n, d), Nat.div(Nat.add(Nat.mul(1n+q, d), 0n), d), 1n+q,
+              cong(Nat, Nat, 1n+n, Nat.add(Nat.mul(1n+q, d), 0n), x => Nat.div(x, d), esn1),
+              Arith.div_add_mul(1n+q, 0n, dp, {==})),
+            Equal.trans(Nat, Nat.mod(1n+n, d), Nat.mod(Nat.add(Nat.mul(1n+q, d), 0n), d), 0n,
+              cong(Nat, Nat, 1n+n, Nat.add(Nat.mul(1n+q, d), 0n), x => Nat.mod(x, d), esn2),
+              Arith.mod_add_mul(1n+q, 0n, dp, {==}))))))
 
 # =============================================================================
-# Section 1 Proofs: Emission Schedules & Pool Conservation (Laws 1-7)
+# Section 1 Proofs: Emission Schedules & Pool Conservation (Laws 1-4)
 # =============================================================================
 
 # Law 1: znn_emission_schedule_bounds
@@ -695,18 +488,363 @@ def znn_units_at_tick_bounds(t):
     case 10n+_:
       ({==}, {==})
 
+def znn_tick_excess(t: Nat) -> Nat:
+  match t:
+    case 0n:
+      7n
+    case 1n:
+      3n
+    case 2n:
+      2n
+    case 3n:
+      4n
+    case 4n:
+      2n
+    case 5n:
+      1n
+    case 6n:
+      4n
+    case 7n:
+      1n
+    case 8n:
+      0n
+    case 9n:
+      4n
+    case 10n+_:
+      0n
+
+def znn_tick_base_excess(t: Nat) -> Nat:
+  match t:
+    case 0n:
+      0n
+    case 1n:
+      210n
+    case 2n:
+      300n
+    case 3n:
+      360n
+    case 4n:
+      480n
+    case 5n:
+      540n
+    case 6n:
+      570n
+    case 7n:
+      690n
+    case 8n:
+      720n
+    case 9n:
+      720n
+    case 10n+_:
+      840n
+
+def znn_cum_excess_at(+t: Nat, r: Nat) -> Nat:
+  Nat.add(znn_tick_base_excess(t), Nat.mul(znn_tick_excess(t), r))
+
+law znn_units_eq_excess_plus_3:
+  for t: Nat
+  {M.znn_units_at_tick(t) == Nat.add(znn_tick_excess(t), 3n) : Nat}
+
+def znn_units_eq_excess_plus_3(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n:
+      {==}
+    case 8n:
+      {==}
+    case 9n:
+      {==}
+    case 10n+_:
+      {==}
+
+law znn_cum_excess_succ_r:
+  for +t: Nat
+  for +r: Nat
+  {Nat.add(znn_cum_excess_at(t, r), znn_tick_excess(t)) == znn_cum_excess_at(t, 1n+r) : Nat}
+
+def znn_cum_excess_succ_r(t, r):
+  +b = znn_tick_base_excess(t)
+  +x = znn_tick_excess(t)
+  Equal.trans(Nat,
+    Nat.add(Nat.add(b, Nat.mul(x, r)), x),
+    Nat.add(b, Nat.add(Nat.mul(x, r), x)),
+    Nat.add(b, Nat.mul(x, 1n+r)),
+    Arith.add_assoc(b, Nat.mul(x, r), x),
+    cong(Nat, Nat, Nat.add(Nat.mul(x, r), x), Nat.mul(x, 1n+r), v => Nat.add(b, v),
+      Equal.trans(Nat,
+        Nat.add(Nat.mul(x, r), x),
+        Nat.add(x, Nat.mul(x, r)),
+        Nat.mul(x, 1n+r),
+        Arith.add_comm(Nat.mul(x, r), x),
+        Equal.sym(Nat, Nat.mul(x, 1n+r), Nat.add(x, Nat.mul(x, r)), Arith.mul_succ_r(x, r)))))
+
+law znn_tick_wrap:
+  for t: Nat
+  {Nat.add(znn_cum_excess_at(t, 29n), znn_tick_excess(t)) == znn_cum_excess_at(1n+t, 0n) : Nat}
+
+def znn_tick_wrap(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n:
+      {==}
+    case 8n:
+      {==}
+    case 9n:
+      {==}
+    case 10n+_:
+      {==}
+
+law znn_cum_step_excess_go:
+  for lt: Bool
+  for +np: Nat
+  for hlt: {Nat.is_lt(1n+Nat.mod(np, 30n), 30n) == lt : Bool}
+  {Nat.add(znn_cum_excess_at(Nat.div(np, 30n), Nat.mod(np, 30n)), znn_tick_excess(Nat.div(np, 30n))) ==
+   znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)) : Nat}
+
+def znn_cum_step_excess_go(lt, np, hlt):
+  match lt hlt:
+    case True{} ht:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +q1 = Nat.div(1n+np, 30n)
+      +r1 = Nat.mod(1n+np, 30n)
+      pair_k(
+        {q1 == q : Nat}, {r1 == 1n+r : Nat},
+        {Nat.add(znn_cum_excess_at(q, r), znn_tick_excess(q)) == znn_cum_excess_at(q1, r1) : Nat},
+        divmod_succ_lt(np, 29n, ht),
+        eq_q => eq_r =>
+          Equal.trans(Nat,
+            Nat.add(znn_cum_excess_at(q, r), znn_tick_excess(q)),
+            znn_cum_excess_at(q, 1n+r),
+            znn_cum_excess_at(q1, r1),
+            znn_cum_excess_succ_r(q, r),
+            Equal.trans(Nat,
+              znn_cum_excess_at(q, 1n+r),
+              znn_cum_excess_at(q1, 1n+r),
+              znn_cum_excess_at(q1, r1),
+              cong(Nat, Nat, q, q1, v => znn_cum_excess_at(v, 1n+r), Equal.sym(Nat, q1, q, eq_q)),
+              cong(Nat, Nat, 1n+r, r1, v => znn_cum_excess_at(q1, v), Equal.sym(Nat, r1, 1n+r, eq_r)))))
+    case False{} hf:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +q1 = Nat.div(1n+np, 30n)
+      +r1 = Nat.mod(1n+np, 30n)
+      pair_k(
+        {r == 29n : Nat}, {q1 == 1n+q : Nat} & {r1 == 0n : Nat},
+        {Nat.add(znn_cum_excess_at(q, r), znn_tick_excess(q)) == znn_cum_excess_at(q1, r1) : Nat},
+        divmod_succ_wrap(np, 29n, hf),
+        eq_r29 => p2 =>
+          pair_k(
+            {q1 == 1n+q : Nat}, {r1 == 0n : Nat},
+            {Nat.add(znn_cum_excess_at(q, r), znn_tick_excess(q)) == znn_cum_excess_at(q1, r1) : Nat},
+            p2,
+            eq_q1 => eq_r0 =>
+              Equal.trans(Nat,
+                Nat.add(znn_cum_excess_at(q, r), znn_tick_excess(q)),
+                Nat.add(znn_cum_excess_at(q, 29n), znn_tick_excess(q)),
+                znn_cum_excess_at(q1, r1),
+                cong(Nat, Nat, r, 29n, v => Nat.add(znn_cum_excess_at(q, v), znn_tick_excess(q)), eq_r29),
+                Equal.trans(Nat,
+                  Nat.add(znn_cum_excess_at(q, 29n), znn_tick_excess(q)),
+                  znn_cum_excess_at(1n+q, 0n),
+                  znn_cum_excess_at(q1, r1),
+                  znn_tick_wrap(q),
+                  Equal.trans(Nat,
+                    znn_cum_excess_at(1n+q, 0n),
+                    znn_cum_excess_at(q1, 0n),
+                    znn_cum_excess_at(q1, r1),
+                    cong(Nat, Nat, 1n+q, q1, v => znn_cum_excess_at(v, 0n), Equal.sym(Nat, q1, 1n+q, eq_q1)),
+                    cong(Nat, Nat, 0n, r1, v => znn_cum_excess_at(q1, v), Equal.sym(Nat, r1, 0n, eq_r0)))))))
+
+law znn_cum_units_exact:
+  for +n: Nat
+  {M.znn_cum_units(n) == Nat.add(znn_cum_excess_at(Nat.div(n, 30n), Nat.mod(n, 30n)), Nat.mul(3n, n)) : Nat}
+
+def znn_cum_units_exact(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+np:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +ex = znn_cum_excess_at(q, r)
+      +dx = znn_tick_excess(q)
+      ih = znn_cum_units_exact(np)
+      e_u = znn_units_eq_excess_plus_3(q)
+      e1 = Equal.trans(Nat,
+        Nat.add(M.znn_cum_units(np), M.znn_epoch_units(np)),
+        Nat.add(Nat.add(ex, Nat.mul(3n, np)), M.znn_epoch_units(np)),
+        Nat.add(Nat.add(ex, Nat.mul(3n, np)), Nat.add(dx, 3n)),
+        cong(Nat, Nat, M.znn_cum_units(np), Nat.add(ex, Nat.mul(3n, np)), x => Nat.add(x, M.znn_epoch_units(np)), ih),
+        cong(Nat, Nat, M.znn_epoch_units(np), Nat.add(dx, 3n), x => Nat.add(Nat.add(ex, Nat.mul(3n, np)), x), e_u))
+      e2 = add_four_swap(ex, Nat.mul(3n, np), dx, 3n)
+      e_3s = Equal.trans(Nat,
+        Nat.add(Nat.mul(3n, np), 3n),
+        Nat.add(3n, Nat.mul(3n, np)),
+        Nat.mul(3n, 1n+np),
+        Arith.add_comm(Nat.mul(3n, np), 3n),
+        Equal.sym(Nat, Nat.mul(3n, 1n+np), Nat.add(3n, Nat.mul(3n, np)), Arith.mul_succ_r(3n, np)))
+      e_ex = znn_cum_step_excess_go(Nat.is_lt(1n+r, 30n), np, {==})
+      e3 = Equal.trans(Nat,
+        Nat.add(Nat.add(ex, dx), Nat.add(Nat.mul(3n, np), 3n)),
+        Nat.add(znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), Nat.add(Nat.mul(3n, np), 3n)),
+        Nat.add(znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), Nat.mul(3n, 1n+np)),
+        cong(Nat, Nat, Nat.add(ex, dx), znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)),
+          x => Nat.add(x, Nat.add(Nat.mul(3n, np), 3n)), e_ex),
+        cong(Nat, Nat, Nat.add(Nat.mul(3n, np), 3n), Nat.mul(3n, 1n+np),
+          x => Nat.add(znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), x), e_3s))
+      Equal.trans(Nat,
+        Nat.add(M.znn_cum_units(np), M.znn_epoch_units(np)),
+        Nat.add(Nat.add(ex, dx), Nat.add(Nat.mul(3n, np), 3n)),
+        Nat.add(znn_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), Nat.mul(3n, 1n+np)),
+        Equal.trans(Nat,
+          Nat.add(M.znn_cum_units(np), M.znn_epoch_units(np)),
+          Nat.add(Nat.add(ex, Nat.mul(3n, np)), Nat.add(dx, 3n)),
+          Nat.add(Nat.add(ex, dx), Nat.add(Nat.mul(3n, np), 3n)),
+          e1, e2),
+        e3)
+
+law znn_cum_excess_29_le_840:
+  for t: Nat
+  {Nat.is_le(znn_cum_excess_at(t, 29n), 840n) == True{} : Bool}
+
+def znn_cum_excess_29_le_840(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n:
+      {==}
+    case 8n:
+      {==}
+    case 9n:
+      {==}
+    case 10n+_:
+      {==}
+
+law znn_cum_excess_le_840:
+  for +t: Nat
+  for +r: Nat
+  for hlt: {Nat.is_lt(r, 30n) == True{} : Bool}
+  {Nat.is_le(znn_cum_excess_at(t, r), 840n) == True{} : Bool}
+
+def znn_cum_excess_le_840(t, r, hlt):
+  h_le29 = Equal.trans(Bool,
+    Nat.is_le(r, 29n), Nat.is_lt(r, 30n), True{},
+    Equal.sym(Bool, Nat.is_lt(r, 30n), Nat.is_le(r, 29n), Arith.nat_lt_succ_le(r, 29n)),
+    hlt)
+  h_step = Arith.nat_add_le_compat_l(znn_tick_base_excess(t),
+    Nat.mul(znn_tick_excess(t), r), Nat.mul(znn_tick_excess(t), 29n),
+    Arith.nat_mul_le_compat_l(znn_tick_excess(t), r, 29n, h_le29))
+  Arith.nat_le_trans(znn_cum_excess_at(t, r), znn_cum_excess_at(t, 29n), 840n,
+    h_step, znn_cum_excess_29_le_840(t))
+
+law znn_cum_excess_tail_eq_840:
+  for t: Nat
+  for r: Nat
+  for h: {Nat.is_le(10n, t) == True{} : Bool}
+  {znn_cum_excess_at(t, r) == 840n : Nat}
+
+def znn_cum_excess_tail_eq_840(t, r, h):
+  match t h:
+    case 0n e:
+      Arith.absurd({znn_cum_excess_at(0n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 1n e:
+      Arith.absurd({znn_cum_excess_at(1n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 2n e:
+      Arith.absurd({znn_cum_excess_at(2n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 3n e:
+      Arith.absurd({znn_cum_excess_at(3n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 4n e:
+      Arith.absurd({znn_cum_excess_at(4n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 5n e:
+      Arith.absurd({znn_cum_excess_at(5n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 6n e:
+      Arith.absurd({znn_cum_excess_at(6n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 7n e:
+      Arith.absurd({znn_cum_excess_at(7n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 8n e:
+      Arith.absurd({znn_cum_excess_at(8n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 9n e:
+      Arith.absurd({znn_cum_excess_at(9n, r) == 840n : Nat}, Arith.bool_false_ne_true(e))
+    case 10n+_ _:
+      {==}
+
 def Laws.znn_emission_schedule_bounds(e, k):
   e_tick10 = nat_div_add_mul_gen(k, 10n, 29n)
   p3 = cong(Nat, Nat, Nat.div(Nat.add(300n, k), 30n), Nat.add(10n, Nat.div(k, 30n)), x => M.znn_units_at_tick(x), e_tick10)
+  +q = Nat.div(e, 30n)
+  +r = Nat.mod(e, 30n)
+  +ex = znn_cum_excess_at(q, r)
+  p5 = Equal.trans(Bool,
+    Nat.is_le(Nat.mul(3n, e), M.znn_cum_units(e)),
+    Nat.is_le(Nat.mul(3n, e), Nat.add(ex, Nat.mul(3n, e))),
+    True{},
+    cong(Nat, Bool, M.znn_cum_units(e), Nat.add(ex, Nat.mul(3n, e)), x => Nat.is_le(Nat.mul(3n, e), x), znn_cum_units_exact(e)),
+    nat_le_add_l(ex, Nat.mul(3n, e)))
+  p6 = Equal.trans(Bool,
+    Nat.is_le(M.znn_cum_units(e), Nat.add(840n, Nat.mul(3n, e))),
+    Nat.is_le(Nat.add(ex, Nat.mul(3n, e)), Nat.add(840n, Nat.mul(3n, e))),
+    True{},
+    cong(Nat, Bool, M.znn_cum_units(e), Nat.add(ex, Nat.mul(3n, e)), x => Nat.is_le(x, Nat.add(840n, Nat.mul(3n, e))), znn_cum_units_exact(e)),
+    Arith.nat_add_le_compat_r(ex, 840n, Nat.mul(3n, e), znn_cum_excess_le_840(q, r, Arith.divmod_rem_lt(e, 29n))))
   pair_k(
     {Nat.is_le(3n, M.znn_epoch_units(e)) == True{} : Bool},
     {Nat.is_le(M.znn_epoch_units(e), 10n) == True{} : Bool},
     {Nat.is_le(3n, M.znn_epoch_units(e)) == True{} : Bool}
     & {Nat.is_le(M.znn_epoch_units(e), 10n) == True{} : Bool}
     & {M.znn_epoch_units(300n+k) == 3n : Nat}
-    & ({Nat.is_lt(e, 30n) == True{} : Bool} -> {M.znn_epoch_units(e) == 10n : Nat}),
+    & ({Nat.is_lt(e, 30n) == True{} : Bool} -> {M.znn_epoch_units(e) == 10n : Nat})
+    & {Nat.is_le(Nat.mul(3n, e), M.znn_cum_units(e)) == True{} : Bool}
+    & {Nat.is_le(M.znn_cum_units(e), Nat.add(840n, Nat.mul(3n, e))) == True{} : Bool}
+    & ({Nat.is_le(300n, e) == True{} : Bool} -> {M.znn_cum_units(e) == Nat.add(840n, Nat.mul(3n, e)) : Nat}),
     znn_units_at_tick_bounds(M.epoch_to_reward_tick(e)),
-    b1 => b2 => (b1, (b2, (p3, hlt => cong(Nat, Nat, Nat.div(e, 30n), 0n, x => M.znn_units_at_tick(x), Arith.div_small(e, 29n, hlt))))))
+    b1 => b2 => (b1, (b2, (p3, (hlt => cong(Nat, Nat, Nat.div(e, 30n), 0n, x => M.znn_units_at_tick(x), Arith.div_small(e, 29n, hlt)),
+      (p5, (p6,
+        h300 => Equal.trans(Nat,
+          M.znn_cum_units(e),
+          Nat.add(ex, Nat.mul(3n, e)),
+          Nat.add(840n, Nat.mul(3n, e)),
+          znn_cum_units_exact(e),
+          cong(Nat, Nat, ex, 840n, x => Nat.add(x, Nat.mul(3n, e)),
+            znn_cum_excess_tail_eq_840(q, r, Arith.nat_le_div_of_mul_le(10n, e, 29n, h300)))))))))))
 
 # Law 2: qsr_emission_schedule_bounds
 law qsr_units_at_tick_bounds:
@@ -752,140 +890,369 @@ def qsr_units_lt4_is_4(t, h):
       Arith.absurd({M.qsr_units_at_tick(4n+tp) == 4n : Nat},
         Arith.nat_lt_not_le(tp, 0n, e, Arith.nat_le_zero(tp)))
 
+def qsr_tick_excess(t: Nat) -> Nat:
+  match t:
+    case 0n:
+      3n
+    case 1n:
+      3n
+    case 2n:
+      3n
+    case 3n:
+      3n
+    case 4n:
+      2n
+    case 5n:
+      2n
+    case 6n:
+      2n
+    case 7n+_:
+      0n
+
+def qsr_tick_base_excess(t: Nat) -> Nat:
+  match t:
+    case 0n:
+      0n
+    case 1n:
+      90n
+    case 2n:
+      180n
+    case 3n:
+      270n
+    case 4n:
+      360n
+    case 5n:
+      420n
+    case 6n:
+      480n
+    case 7n+_:
+      540n
+
+def qsr_cum_excess_at(+t: Nat, r: Nat) -> Nat:
+  Nat.add(qsr_tick_base_excess(t), Nat.mul(qsr_tick_excess(t), r))
+
+law qsr_units_eq_excess_plus_1:
+  for t: Nat
+  {M.qsr_units_at_tick(t) == Nat.add(qsr_tick_excess(t), 1n) : Nat}
+
+def qsr_units_eq_excess_plus_1(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n+_:
+      {==}
+
+law qsr_cum_excess_succ_r:
+  for +t: Nat
+  for +r: Nat
+  {Nat.add(qsr_cum_excess_at(t, r), qsr_tick_excess(t)) == qsr_cum_excess_at(t, 1n+r) : Nat}
+
+def qsr_cum_excess_succ_r(t, r):
+  +b = qsr_tick_base_excess(t)
+  +x = qsr_tick_excess(t)
+  Equal.trans(Nat,
+    Nat.add(Nat.add(b, Nat.mul(x, r)), x),
+    Nat.add(b, Nat.add(Nat.mul(x, r), x)),
+    Nat.add(b, Nat.mul(x, 1n+r)),
+    Arith.add_assoc(b, Nat.mul(x, r), x),
+    cong(Nat, Nat, Nat.add(Nat.mul(x, r), x), Nat.mul(x, 1n+r), v => Nat.add(b, v),
+      Equal.trans(Nat,
+        Nat.add(Nat.mul(x, r), x),
+        Nat.add(x, Nat.mul(x, r)),
+        Nat.mul(x, 1n+r),
+        Arith.add_comm(Nat.mul(x, r), x),
+        Equal.sym(Nat, Nat.mul(x, 1n+r), Nat.add(x, Nat.mul(x, r)), Arith.mul_succ_r(x, r)))))
+
+law qsr_tick_wrap:
+  for t: Nat
+  {Nat.add(qsr_cum_excess_at(t, 29n), qsr_tick_excess(t)) == qsr_cum_excess_at(1n+t, 0n) : Nat}
+
+def qsr_tick_wrap(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n+_:
+      {==}
+
+law qsr_cum_step_excess_go:
+  for lt: Bool
+  for +np: Nat
+  for hlt: {Nat.is_lt(1n+Nat.mod(np, 30n), 30n) == lt : Bool}
+  {Nat.add(qsr_cum_excess_at(Nat.div(np, 30n), Nat.mod(np, 30n)), qsr_tick_excess(Nat.div(np, 30n))) ==
+   qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)) : Nat}
+
+def qsr_cum_step_excess_go(lt, np, hlt):
+  match lt hlt:
+    case True{} ht:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +q1 = Nat.div(1n+np, 30n)
+      +r1 = Nat.mod(1n+np, 30n)
+      pair_k(
+        {q1 == q : Nat}, {r1 == 1n+r : Nat},
+        {Nat.add(qsr_cum_excess_at(q, r), qsr_tick_excess(q)) == qsr_cum_excess_at(q1, r1) : Nat},
+        divmod_succ_lt(np, 29n, ht),
+        eq_q => eq_r =>
+          Equal.trans(Nat,
+            Nat.add(qsr_cum_excess_at(q, r), qsr_tick_excess(q)),
+            qsr_cum_excess_at(q, 1n+r),
+            qsr_cum_excess_at(q1, r1),
+            qsr_cum_excess_succ_r(q, r),
+            Equal.trans(Nat,
+              qsr_cum_excess_at(q, 1n+r),
+              qsr_cum_excess_at(q1, 1n+r),
+              qsr_cum_excess_at(q1, r1),
+              cong(Nat, Nat, q, q1, v => qsr_cum_excess_at(v, 1n+r), Equal.sym(Nat, q1, q, eq_q)),
+              cong(Nat, Nat, 1n+r, r1, v => qsr_cum_excess_at(q1, v), Equal.sym(Nat, r1, 1n+r, eq_r)))))
+    case False{} hf:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +q1 = Nat.div(1n+np, 30n)
+      +r1 = Nat.mod(1n+np, 30n)
+      pair_k(
+        {r == 29n : Nat}, {q1 == 1n+q : Nat} & {r1 == 0n : Nat},
+        {Nat.add(qsr_cum_excess_at(q, r), qsr_tick_excess(q)) == qsr_cum_excess_at(q1, r1) : Nat},
+        divmod_succ_wrap(np, 29n, hf),
+        eq_r29 => p2 =>
+          pair_k(
+            {q1 == 1n+q : Nat}, {r1 == 0n : Nat},
+            {Nat.add(qsr_cum_excess_at(q, r), qsr_tick_excess(q)) == qsr_cum_excess_at(q1, r1) : Nat},
+            p2,
+            eq_q1 => eq_r0 =>
+              Equal.trans(Nat,
+                Nat.add(qsr_cum_excess_at(q, r), qsr_tick_excess(q)),
+                Nat.add(qsr_cum_excess_at(q, 29n), qsr_tick_excess(q)),
+                qsr_cum_excess_at(q1, r1),
+                cong(Nat, Nat, r, 29n, v => Nat.add(qsr_cum_excess_at(q, v), qsr_tick_excess(q)), eq_r29),
+                Equal.trans(Nat,
+                  Nat.add(qsr_cum_excess_at(q, 29n), qsr_tick_excess(q)),
+                  qsr_cum_excess_at(1n+q, 0n),
+                  qsr_cum_excess_at(q1, r1),
+                  qsr_tick_wrap(q),
+                  Equal.trans(Nat,
+                    qsr_cum_excess_at(1n+q, 0n),
+                    qsr_cum_excess_at(q1, 0n),
+                    qsr_cum_excess_at(q1, r1),
+                    cong(Nat, Nat, 1n+q, q1, v => qsr_cum_excess_at(v, 0n), Equal.sym(Nat, q1, 1n+q, eq_q1)),
+                    cong(Nat, Nat, 0n, r1, v => qsr_cum_excess_at(q1, v), Equal.sym(Nat, r1, 0n, eq_r0)))))))
+
+law qsr_cum_units_exact:
+  for +n: Nat
+  {M.qsr_cum_units(n) == Nat.add(qsr_cum_excess_at(Nat.div(n, 30n), Nat.mod(n, 30n)), n) : Nat}
+
+def qsr_cum_units_exact(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+np:
+      +q = Nat.div(np, 30n)
+      +r = Nat.mod(np, 30n)
+      +ex = qsr_cum_excess_at(q, r)
+      +dx = qsr_tick_excess(q)
+      ih = qsr_cum_units_exact(np)
+      e_u = qsr_units_eq_excess_plus_1(q)
+      e1 = Equal.trans(Nat,
+        Nat.add(M.qsr_cum_units(np), M.qsr_epoch_units(np)),
+        Nat.add(Nat.add(ex, np), M.qsr_epoch_units(np)),
+        Nat.add(Nat.add(ex, np), Nat.add(dx, 1n)),
+        cong(Nat, Nat, M.qsr_cum_units(np), Nat.add(ex, np), x => Nat.add(x, M.qsr_epoch_units(np)), ih),
+        cong(Nat, Nat, M.qsr_epoch_units(np), Nat.add(dx, 1n), x => Nat.add(Nat.add(ex, np), x), e_u))
+      e2 = add_four_swap(ex, np, dx, 1n)
+      e_1s = Arith.add_comm(np, 1n)
+      e_ex = qsr_cum_step_excess_go(Nat.is_lt(1n+r, 30n), np, {==})
+      e3 = Equal.trans(Nat,
+        Nat.add(Nat.add(ex, dx), Nat.add(np, 1n)),
+        Nat.add(qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), Nat.add(np, 1n)),
+        Nat.add(qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), 1n+np),
+        cong(Nat, Nat, Nat.add(ex, dx), qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)),
+          x => Nat.add(x, Nat.add(np, 1n)), e_ex),
+        cong(Nat, Nat, Nat.add(np, 1n), 1n+np,
+          x => Nat.add(qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), x), e_1s))
+      Equal.trans(Nat,
+        Nat.add(M.qsr_cum_units(np), M.qsr_epoch_units(np)),
+        Nat.add(Nat.add(ex, dx), Nat.add(np, 1n)),
+        Nat.add(qsr_cum_excess_at(Nat.div(1n+np, 30n), Nat.mod(1n+np, 30n)), 1n+np),
+        Equal.trans(Nat,
+          Nat.add(M.qsr_cum_units(np), M.qsr_epoch_units(np)),
+          Nat.add(Nat.add(ex, np), Nat.add(dx, 1n)),
+          Nat.add(Nat.add(ex, dx), Nat.add(np, 1n)),
+          e1, e2),
+        e3)
+
+law qsr_cum_excess_29_le_540:
+  for t: Nat
+  {Nat.is_le(qsr_cum_excess_at(t, 29n), 540n) == True{} : Bool}
+
+def qsr_cum_excess_29_le_540(t):
+  match t:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n+_:
+      {==}
+
+law qsr_cum_excess_le_540:
+  for +t: Nat
+  for +r: Nat
+  for hlt: {Nat.is_lt(r, 30n) == True{} : Bool}
+  {Nat.is_le(qsr_cum_excess_at(t, r), 540n) == True{} : Bool}
+
+def qsr_cum_excess_le_540(t, r, hlt):
+  h_le29 = Equal.trans(Bool,
+    Nat.is_le(r, 29n), Nat.is_lt(r, 30n), True{},
+    Equal.sym(Bool, Nat.is_lt(r, 30n), Nat.is_le(r, 29n), Arith.nat_lt_succ_le(r, 29n)),
+    hlt)
+  h_step = Arith.nat_add_le_compat_l(qsr_tick_base_excess(t),
+    Nat.mul(qsr_tick_excess(t), r), Nat.mul(qsr_tick_excess(t), 29n),
+    Arith.nat_mul_le_compat_l(qsr_tick_excess(t), r, 29n, h_le29))
+  Arith.nat_le_trans(qsr_cum_excess_at(t, r), qsr_cum_excess_at(t, 29n), 540n,
+    h_step, qsr_cum_excess_29_le_540(t))
+
+law qsr_cum_excess_tail_eq_540:
+  for t: Nat
+  for r: Nat
+  for h: {Nat.is_le(7n, t) == True{} : Bool}
+  {qsr_cum_excess_at(t, r) == 540n : Nat}
+
+def qsr_cum_excess_tail_eq_540(t, r, h):
+  match t h:
+    case 0n e:
+      Arith.absurd({qsr_cum_excess_at(0n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 1n e:
+      Arith.absurd({qsr_cum_excess_at(1n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 2n e:
+      Arith.absurd({qsr_cum_excess_at(2n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 3n e:
+      Arith.absurd({qsr_cum_excess_at(3n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 4n e:
+      Arith.absurd({qsr_cum_excess_at(4n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 5n e:
+      Arith.absurd({qsr_cum_excess_at(5n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 6n e:
+      Arith.absurd({qsr_cum_excess_at(6n, r) == 540n : Nat}, Arith.bool_false_ne_true(e))
+    case 7n+_ _:
+      {==}
+
 def Laws.qsr_emission_schedule_bounds(e, k):
   e_tick7 = nat_div_add_mul_gen(k, 7n, 29n)
   p3 = cong(Nat, Nat, Nat.div(Nat.add(210n, k), 30n), Nat.add(7n, Nat.div(k, 30n)), x => M.qsr_units_at_tick(x), e_tick7)
+  +q = Nat.div(e, 30n)
+  +r = Nat.mod(e, 30n)
+  +ex = qsr_cum_excess_at(q, r)
+  p5 = Equal.trans(Bool,
+    Nat.is_le(e, M.qsr_cum_units(e)),
+    Nat.is_le(e, Nat.add(ex, e)),
+    True{},
+    cong(Nat, Bool, M.qsr_cum_units(e), Nat.add(ex, e), x => Nat.is_le(e, x), qsr_cum_units_exact(e)),
+    nat_le_add_l(ex, e))
+  p6 = Equal.trans(Bool,
+    Nat.is_le(M.qsr_cum_units(e), Nat.add(540n, e)),
+    Nat.is_le(Nat.add(ex, e), Nat.add(540n, e)),
+    True{},
+    cong(Nat, Bool, M.qsr_cum_units(e), Nat.add(ex, e), x => Nat.is_le(x, Nat.add(540n, e)), qsr_cum_units_exact(e)),
+    Arith.nat_add_le_compat_r(ex, 540n, e, qsr_cum_excess_le_540(q, r, Arith.divmod_rem_lt(e, 29n))))
   pair_k(
     {Nat.is_le(1n, M.qsr_epoch_units(e)) == True{} : Bool},
     {Nat.is_le(M.qsr_epoch_units(e), 4n) == True{} : Bool},
     {Nat.is_le(1n, M.qsr_epoch_units(e)) == True{} : Bool}
     & {Nat.is_le(M.qsr_epoch_units(e), 4n) == True{} : Bool}
     & {M.qsr_epoch_units(210n+k) == 1n : Nat}
-    & ({Nat.is_lt(e, 120n) == True{} : Bool} -> {M.qsr_epoch_units(e) == 4n : Nat}),
+    & ({Nat.is_lt(e, 120n) == True{} : Bool} -> {M.qsr_epoch_units(e) == 4n : Nat})
+    & {Nat.is_le(e, M.qsr_cum_units(e)) == True{} : Bool}
+    & {Nat.is_le(M.qsr_cum_units(e), Nat.add(540n, e)) == True{} : Bool}
+    & ({Nat.is_le(210n, e) == True{} : Bool} -> {M.qsr_cum_units(e) == Nat.add(540n, e) : Nat}),
     qsr_units_at_tick_bounds(M.epoch_to_reward_tick(e)),
-    b1 => b2 => (b1, (b2, (p3, hlt => qsr_units_lt4_is_4(Nat.div(e, 30n), Arith.div_lt_of_lt_mul(e, 29n, 4n, hlt))))))
+    b1 => b2 => (b1, (b2, (p3, (hlt => qsr_units_lt4_is_4(Nat.div(e, 30n), Arith.div_lt_of_lt_mul(e, 29n, 4n, hlt)),
+      (p5, (p6,
+        h210 => Equal.trans(Nat,
+          M.qsr_cum_units(e),
+          Nat.add(ex, e),
+          Nat.add(540n, e),
+          qsr_cum_units_exact(e),
+          cong(Nat, Nat, ex, 540n, x => Nat.add(x, e),
+            qsr_cum_excess_tail_eq_540(q, r, Arith.nat_le_div_of_mul_le(7n, e, 29n, h210)))))))))))
 
-# Law 3: znn_pool_shares_conserve_budget
-def Laws.znn_pool_shares_conserve_budget(z):
-  +a = Nat.mul(z, 50n)
-  +b = Nat.mul(z, 24n)
-  +c = Nat.mul(z, 13n)
-  +d = Nat.mul(z, 13n)
-  h1 = nat_div_add_le(c, d, 99n)
-  h2 = Arith.nat_le_trans(
-    Nat.add(Nat.div(b, 100n), Nat.add(Nat.div(c, 100n), Nat.div(d, 100n))),
-    Nat.add(Nat.div(b, 100n), Nat.div(Nat.add(c, d), 100n)),
-    Nat.div(Nat.add(b, Nat.add(c, d)), 100n),
-    Arith.nat_add_le_compat_l(Nat.div(b, 100n), Nat.add(Nat.div(c, 100n), Nat.div(d, 100n)), Nat.div(Nat.add(c, d), 100n), h1),
-    nat_div_add_le(b, Nat.add(c, d), 99n))
-  h3 = Arith.nat_le_trans(
-    Nat.add(Nat.div(a, 100n), Nat.add(Nat.div(b, 100n), Nat.add(Nat.div(c, 100n), Nat.div(d, 100n)))),
-    Nat.add(Nat.div(a, 100n), Nat.div(Nat.add(b, Nat.add(c, d)), 100n)),
-    Nat.div(Nat.add(a, Nat.add(b, Nat.add(c, d))), 100n),
-    Arith.nat_add_le_compat_l(Nat.div(a, 100n),
-      Nat.add(Nat.div(b, 100n), Nat.add(Nat.div(c, 100n), Nat.div(d, 100n))),
-      Nat.div(Nat.add(b, Nat.add(c, d)), 100n), h2),
-    nat_div_add_le(a, Nat.add(b, Nat.add(c, d)), 99n))
-  # Show a + (b + (c + d)) == z * 100
-  e_cd = Equal.sym(Nat, Nat.mul(z, 26n), Nat.add(c, d), Arith.mul_add_distr_l(z, 13n, 13n))
-  e_bcd = Equal.trans(Nat,
-    Nat.add(b, Nat.add(c, d)),
-    Nat.add(b, Nat.mul(z, 26n)),
-    Nat.mul(z, 50n),
-    cong(Nat, Nat, Nat.add(c, d), Nat.mul(z, 26n), x => Nat.add(b, x), e_cd),
-    Equal.sym(Nat, Nat.mul(z, 50n), Nat.add(b, Nat.mul(z, 26n)), Arith.mul_add_distr_l(z, 24n, 26n)))
-  e_all = Equal.trans(Nat,
-    Nat.add(a, Nat.add(b, Nat.add(c, d))),
-    Nat.add(a, Nat.mul(z, 50n)),
-    Nat.mul(z, 100n),
-    cong(Nat, Nat, Nat.add(b, Nat.add(c, d)), Nat.mul(z, 50n), x => Nat.add(a, x), e_bcd),
-    Equal.sym(Nat, Nat.mul(z, 100n), Nat.add(a, Nat.mul(z, 50n)), Arith.mul_add_distr_l(z, 50n, 50n)))
-  e_div = Equal.trans(Nat,
-    Nat.div(Nat.add(a, Nat.add(b, Nat.add(c, d))), 100n),
-    Nat.div(Nat.mul(z, 100n), 100n),
-    z,
-    cong(Nat, Nat, Nat.add(a, Nat.add(b, Nat.add(c, d))), Nat.mul(z, 100n), x => Nat.div(x, 100n), e_all),
-    nat_div_mul_cancel_r(z, 99n))
-  %e_div : {Nat.is_le(Nat.add(Nat.div(a, 100n), Nat.add(Nat.div(b, 100n), Nat.add(Nat.div(c, 100n), Nat.div(d, 100n)))), _) == True{} : Bool}
-  h3
+# Law 3: pool_shares_conserve_budget
+def Laws.pool_shares_conserve_budget(budget, pcts, z, q):
+  h_znn_list = Arith.share_distribution_conserves_pool(z, [50n, 24n, M.znn_sentinel_pct(), 13n], 100n, {==})
+  p_znn = Equal.trans(Bool,
+    Nat.is_le(
+      Nat.add(M.znn_pillar_prod_pool(z),
+        Nat.add(M.znn_pillar_deleg_pool(z),
+          Nat.add(M.znn_sentinel_pool(z), M.znn_liquidity_pool(z)))),
+      z),
+    Nat.is_le(
+      Nat.add(M.znn_pillar_prod_pool(z),
+        Nat.add(M.znn_pillar_deleg_pool(z),
+          Nat.add(M.znn_sentinel_pool(z), Nat.add(M.znn_liquidity_pool(z), 0n)))),
+      z),
+    True{},
+    cong(Nat, Bool, M.znn_liquidity_pool(z), Nat.add(M.znn_liquidity_pool(z), 0n),
+      x => Nat.is_le(Nat.add(M.znn_pillar_prod_pool(z), Nat.add(M.znn_pillar_deleg_pool(z), Nat.add(M.znn_sentinel_pool(z), x))), z),
+      Equal.sym(Nat, Nat.add(M.znn_liquidity_pool(z), 0n), M.znn_liquidity_pool(z), Arith.add_zero_r(M.znn_liquidity_pool(z)))),
+    h_znn_list)
+  h_qsr_list = Arith.share_distribution_conserves_pool(q, [25n, 25n, M.qsr_stake_pct()], 100n, {==})
+  p_qsr = Equal.trans(Bool,
+    Nat.is_le(
+      Nat.add(M.qsr_sentinel_pool(q),
+        Nat.add(M.qsr_liquidity_pool(q), M.qsr_stake_pool(q))),
+      q),
+    Nat.is_le(
+      Nat.add(M.qsr_sentinel_pool(q),
+        Nat.add(M.qsr_liquidity_pool(q), Nat.add(M.qsr_stake_pool(q), 0n))),
+      q),
+    True{},
+    cong(Nat, Bool, M.qsr_stake_pool(q), Nat.add(M.qsr_stake_pool(q), 0n),
+      x => Nat.is_le(Nat.add(M.qsr_sentinel_pool(q), Nat.add(M.qsr_liquidity_pool(q), x)), q),
+      Equal.sym(Nat, Nat.add(M.qsr_stake_pool(q), 0n), M.qsr_stake_pool(q), Arith.add_zero_r(M.qsr_stake_pool(q)))),
+    h_qsr_list)
+  (hle => Arith.share_distribution_conserves_pool(budget, pcts, 100n, hle), (p_znn, p_qsr))
 
-# Law 4: znn_pool_shares_exact_on_hundreds
-law pct_on_hundred_mul:
-  for +p: Nat
-  for +k: Nat
-  {Nat.div(Nat.mul(Nat.mul(100n, k), p), 100n) == Nat.mul(p, k) : Nat}
-
-def pct_on_hundred_mul(p, k):
-  e_rearr = Equal.trans(Nat,
-    Nat.mul(Nat.mul(100n, k), p),
-    Nat.mul(100n, Nat.mul(k, p)),
-    Nat.mul(100n, Nat.mul(p, k)),
-    Arith.mul_assoc(100n, k, p),
-    cong(Nat, Nat, Nat.mul(k, p), Nat.mul(p, k), x => Nat.mul(100n, x), Arith.mul_comm(k, p)))
-  Equal.trans(Nat,
-    Nat.div(Nat.mul(Nat.mul(100n, k), p), 100n),
-    Nat.div(Nat.mul(100n, Nat.mul(p, k)), 100n),
-    Nat.mul(p, k),
-    cong(Nat, Nat, Nat.mul(Nat.mul(100n, k), p), Nat.mul(100n, Nat.mul(p, k)), x => Nat.div(x, 100n), e_rearr),
-    nat_div_mul_cancel_l(99n, Nat.mul(p, k)))
-
-def Laws.znn_pool_shares_exact_on_hundreds(k):
-  (pct_on_hundred_mul(50n, k),
-   (pct_on_hundred_mul(24n, k),
-    (pct_on_hundred_mul(13n, k),
-     pct_on_hundred_mul(13n, k))))
-
-# Law 5: qsr_pool_shares_conserve_budget
-def Laws.qsr_pool_shares_conserve_budget(q):
-  +a = Nat.mul(q, 25n)
-  +b = Nat.mul(q, 25n)
-  +c = Nat.mul(q, 50n)
-  h1 = nat_div_add_le(b, c, 99n)
-  h2 = Arith.nat_le_trans(
-    Nat.add(Nat.div(a, 100n), Nat.add(Nat.div(b, 100n), Nat.div(c, 100n))),
-    Nat.add(Nat.div(a, 100n), Nat.div(Nat.add(b, c), 100n)),
-    Nat.div(Nat.add(a, Nat.add(b, c)), 100n),
-    Arith.nat_add_le_compat_l(Nat.div(a, 100n), Nat.add(Nat.div(b, 100n), Nat.div(c, 100n)), Nat.div(Nat.add(b, c), 100n), h1),
-    nat_div_add_le(a, Nat.add(b, c), 99n))
-  e_bc = Equal.sym(Nat, Nat.mul(q, 75n), Nat.add(b, c), Arith.mul_add_distr_l(q, 25n, 50n))
-  e_all = Equal.trans(Nat,
-    Nat.add(a, Nat.add(b, c)),
-    Nat.add(a, Nat.mul(q, 75n)),
-    Nat.mul(q, 100n),
-    cong(Nat, Nat, Nat.add(b, c), Nat.mul(q, 75n), x => Nat.add(a, x), e_bc),
-    Equal.sym(Nat, Nat.mul(q, 100n), Nat.add(a, Nat.mul(q, 75n)), Arith.mul_add_distr_l(q, 25n, 75n)))
-  e_div = Equal.trans(Nat,
-    Nat.div(Nat.add(a, Nat.add(b, c)), 100n),
-    Nat.div(Nat.mul(q, 100n), 100n),
-    q,
-    cong(Nat, Nat, Nat.add(a, Nat.add(b, c)), Nat.mul(q, 100n), x => Nat.div(x, 100n), e_all),
-    nat_div_mul_cancel_r(q, 99n))
-  %e_div : {Nat.is_le(Nat.add(Nat.div(a, 100n), Nat.add(Nat.div(b, 100n), Nat.div(c, 100n))), _) == True{} : Bool}
-  h2
-
-# Law 6: qsr_pool_shares_exact_on_hundreds
-def Laws.qsr_pool_shares_exact_on_hundreds(k):
-  (pct_on_hundred_mul(25n, k),
-   (pct_on_hundred_mul(25n, k),
-    pct_on_hundred_mul(50n, k)))
-
-# Law 7: pillar_per_momentum_pool_bounded
+# Law 4: pillar_per_momentum_pool_bounded
 def Laws.pillar_per_momentum_pool_bounded(z, mp):
   (nat_div_mul_le(M.znn_pillar_prod_pool(z), mp),
    nat_div_mul_le(M.znn_pillar_deleg_pool(z), mp))
 
 # =============================================================================
-# Section 2 Proofs: Zero-Lock Delegation & 288-Tick Snapshot Isolation (Laws 8-14)
+# Section 2 Proofs: Zero-Lock Delegation & 288-Tick Snapshot Isolation (Laws 5-8)
 # =============================================================================
 
-# Law 8: delegation_zero_lock_preserves_balance
-law delegate_acct_bal_eq:
-  for accts: List<&2, M.DelegAcct>
-  for +a: Nat
-  for +p: Nat
-  for +q: Nat
-  {M.acct_bal(M.delegate_acct(accts, a, p), q) == M.acct_bal(accts, q) : Nat}
-
+# Law 5: delegation_zero_lock_preserves_balance
 law delegate_step_bal:
   for hit: Bool
   for +k: Nat
@@ -905,6 +1272,13 @@ def delegate_step_bal(hit, k, z, old_d, p, q, rest1, rest2, ih):
       cong(Nat, Nat, M.acct_bal(rest1, q), M.acct_bal(rest2, q), x => M.pick_nat(Nat.is_eq(k, q), z, x), ih)
     case False{}:
       cong(Nat, Nat, M.acct_bal(rest1, q), M.acct_bal(rest2, q), x => M.pick_nat(Nat.is_eq(k, q), z, x), ih)
+
+law delegate_acct_bal_eq:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +p: Nat
+  for +q: Nat
+  {M.acct_bal(M.delegate_acct(accts, a, p), q) == M.acct_bal(accts, q) : Nat}
 
 def delegate_acct_bal_eq(accts, a, p, q):
   match accts:
@@ -1013,7 +1387,7 @@ def Laws.delegation_zero_lock_preserves_balance(accts, a, p, q):
     (delegate_acct_supply_eq(accts, a, p),
      undelegate_acct_supply_eq(accts, a))))
 
-# Law 9: delegation_total_weight_le_total_znn
+# Law 6: delegation_weights_bounded_by_supply
 law deleg_amt_if_some_le:
   for d: Maybe<&2, Nat>
   for +z: Nat
@@ -1026,7 +1400,11 @@ def deleg_amt_if_some_le(d, z):
     case Some{_}:
       Arith.nat_le_refl(z)
 
-def Laws.delegation_total_weight_le_total_znn(accts):
+law total_deleg_le_supply:
+  for accts: List<&2, M.DelegAcct>
+  {Nat.is_le(M.total_delegated_weight(accts), M.total_znn_supply(accts)) == True{} : Bool}
+
+def total_deleg_le_supply(accts):
   match accts:
     case Nil{}:
       {==}
@@ -1035,9 +1413,8 @@ def Laws.delegation_total_weight_le_total_znn(accts):
         M.deleg_amt_if_some(d, z), z,
         M.total_delegated_weight(rest), M.total_znn_supply(rest),
         deleg_amt_if_some_le(d, z),
-        Laws.delegation_total_weight_le_total_znn(rest))
+        total_deleg_le_supply(rest))
 
-# Law 10: delegation_single_pillar_weight_le_total_delegated
 law pick_nat_zero_le:
   for b: Bool
   for +z: Nat
@@ -1050,43 +1427,6 @@ def pick_nat_zero_le(b, z):
     case False{}:
       Arith.nat_le_zero(z)
 
-law deleg_amt_for_pillar_le:
-  for d: Maybe<&2, Nat>
-  for +z: Nat
-  for p: Nat
-  {Nat.is_le(M.deleg_amt_for_pillar(d, z, p), M.deleg_amt_if_some(d, z)) == True{} : Bool}
-
-def deleg_amt_for_pillar_le(d, z, p):
-  match d:
-    case None{}:
-      {==}
-    case Some{dp}:
-      pick_nat_zero_le(Nat.is_eq(dp, p), z)
-
-law pillar_weight_le_total_deleg:
-  for accts: List<&2, M.DelegAcct>
-  for +p: Nat
-  {Nat.is_le(M.pillar_deleg_weight(accts, p), M.total_delegated_weight(accts)) == True{} : Bool}
-
-def pillar_weight_le_total_deleg(accts, p):
-  match accts:
-    case Nil{}:
-      {==}
-    case M.DAcct{_, +z, +d} <> +rest:
-      Arith.nat_add_le_compat(
-        M.deleg_amt_for_pillar(d, z, p), M.deleg_amt_if_some(d, z),
-        M.pillar_deleg_weight(rest, p), M.total_delegated_weight(rest),
-        deleg_amt_for_pillar_le(d, z, p),
-        pillar_weight_le_total_deleg(rest, p))
-
-def Laws.delegation_single_pillar_weight_le_total_delegated(accts, p):
-  h1 = pillar_weight_le_total_deleg(accts, p)
-  (h1,
-   Arith.nat_le_trans(M.pillar_deleg_weight(accts, p), M.total_delegated_weight(accts), M.total_znn_supply(accts),
-     pillar_weight_le_total_deleg(accts, p),
-     Laws.delegation_total_weight_le_total_znn(accts)))
-
-# Law 11: delegation_disjoint_pillars_sum_le_total_znn
 law disjoint_pick_sum_step:
   for b1: Bool
   for +dp: Nat
@@ -1125,38 +1465,15 @@ def disjoint_deleg_amt_le(d, z, p1, p2, hne):
     case Some{+dp}:
       disjoint_pick_sum_step(Nat.is_eq(dp, p1), dp, z, p1, p2, {==}, hne)
 
-law add_four_swap:
-  for +a: Nat
-  for +b: Nat
-  for +c: Nat
-  for +d: Nat
-  {Nat.add(Nat.add(a, b), Nat.add(c, d)) == Nat.add(Nat.add(a, c), Nat.add(b, d)) : Nat}
+law disjoint_pillars_sum_le_deleg:
+  for accts: List<&2, M.DelegAcct>
+  for +p1: Nat
+  for +p2: Nat
+  for hne: {Nat.is_eq(p1, p2) == False{} : Bool}
+  {Nat.is_le(Nat.add(M.pillar_deleg_weight(accts, p1), M.pillar_deleg_weight(accts, p2)),
+     M.total_delegated_weight(accts)) == True{} : Bool}
 
-def add_four_swap(a, b, c, d):
-  Equal.trans(Nat,
-    Nat.add(Nat.add(a, b), Nat.add(c, d)),
-    Nat.add(a, Nat.add(b, Nat.add(c, d))),
-    Nat.add(Nat.add(a, c), Nat.add(b, d)),
-    Arith.add_assoc(a, b, Nat.add(c, d)),
-    Equal.trans(Nat,
-      Nat.add(a, Nat.add(b, Nat.add(c, d))),
-      Nat.add(a, Nat.add(c, Nat.add(b, d))),
-      Nat.add(Nat.add(a, c), Nat.add(b, d)),
-      cong(Nat, Nat, Nat.add(b, Nat.add(c, d)), Nat.add(c, Nat.add(b, d)), x => Nat.add(a, x),
-        Equal.trans(Nat,
-          Nat.add(b, Nat.add(c, d)),
-          Nat.add(Nat.add(b, c), d),
-          Nat.add(c, Nat.add(b, d)),
-          Equal.sym(Nat, Nat.add(Nat.add(b, c), d), Nat.add(b, Nat.add(c, d)), Arith.add_assoc(b, c, d)),
-          Equal.trans(Nat,
-            Nat.add(Nat.add(b, c), d),
-            Nat.add(Nat.add(c, b), d),
-            Nat.add(c, Nat.add(b, d)),
-            cong(Nat, Nat, Nat.add(b, c), Nat.add(c, b), y => Nat.add(y, d), Arith.add_comm(b, c)),
-            Arith.add_assoc(c, b, d)))),
-      Equal.sym(Nat, Nat.add(Nat.add(a, c), Nat.add(b, d)), Nat.add(a, Nat.add(c, Nat.add(b, d))), Arith.add_assoc(a, c, Nat.add(b, d)))))
-
-def Laws.delegation_disjoint_pillars_sum_le_total_znn(accts, p1, p2, hne):
+def disjoint_pillars_sum_le_deleg(accts, p1, p2, hne):
   match accts:
     case Nil{}:
       {==}
@@ -1188,15 +1505,457 @@ def Laws.delegation_disjoint_pillars_sum_le_total_znn(accts, p1, p2, hne):
               Nat.add(M.pillar_deleg_weight(rest, p1), M.pillar_deleg_weight(rest, p2)),
               M.total_delegated_weight(rest),
               disjoint_deleg_amt_le(d, z, p1, p2, h1),
-              Laws.delegation_disjoint_pillars_sum_le_total_znn(rest, p1, p2, h2))))
+              disjoint_pillars_sum_le_deleg(rest, p1, p2, h2))))
 
-# Law 12: epoch_snapshot_isolated_across_undelegate
-def Laws.epoch_snapshot_isolated_across_undelegate(ds, a, bk, nt):
-  match ds:
-    case M.DState{live, snap}:
-      ({==}, {==})
+def Laws.delegation_weights_bounded_by_supply(accts, p1, p2):
+  (total_deleg_le_supply(accts),
+   hne => disjoint_pillars_sum_le_deleg(accts, p1, p2, hne))
 
-# Law 13: epoch_backer_avg_bounded_by_max_tick
+# Law 7: epoch_snapshot_isolated_across_live_ops
+law ds_apply_live_op_preserves_snap:
+  for op: M.LiveDelegOp
+  for ds: M.DelegState
+  {M.ds_snap(M.ds_apply_live_op(op, ds)) == M.ds_snap(ds) : List<&2, M.BackerEpochRow>}
+
+def ds_apply_live_op_preserves_snap(op, ds):
+  match op:
+    case M.OpLiveDelegate{_, _}:
+      match ds:
+        case M.DState{_, _}:
+          {==}
+    case M.OpLiveUndelegate{_}:
+      match ds:
+        case M.DState{_, _}:
+          {==}
+    case M.OpLiveCredit{_, _}:
+      match ds:
+        case M.DState{_, _}:
+          {==}
+    case M.OpLiveTransfer{_, _, _}:
+      match ds:
+        case M.DState{_, _}:
+          {==}
+
+law ds_apply_live_ops_preserves_snap:
+  for ops: List<&2, M.LiveDelegOp>
+  for +ds: M.DelegState
+  {M.ds_snap(M.ds_apply_live_ops(ops, ds)) == M.ds_snap(ds) : List<&2, M.BackerEpochRow>}
+
+def ds_apply_live_ops_preserves_snap(ops, ds):
+  match ops:
+    case Nil{}:
+      {==}
+    case +op <> rest:
+      Equal.trans(List<&2, M.BackerEpochRow>,
+        M.ds_snap(M.ds_apply_live_ops(rest, M.ds_apply_live_op(op, ds))),
+        M.ds_snap(M.ds_apply_live_op(op, ds)),
+        M.ds_snap(ds),
+        ds_apply_live_ops_preserves_snap(rest, M.ds_apply_live_op(op, ds)),
+        ds_apply_live_op_preserves_snap(op, ds))
+
+law credit_acct_nil_supply:
+  for a: Nat
+  for +amt: Nat
+  {M.total_znn_supply(M.credit_acct_nil(a, amt)) == amt : Nat}
+
+def credit_acct_nil_supply(a, amt):
+  match amt:
+    case 0n:
+      {==}
+    case 1n+ap:
+      Arith.add_zero_r(1n+ap)
+
+law credit_acct_step_supply:
+  for hit: Bool
+  for k: Nat
+  for +z: Nat
+  for d: Maybe<&2, Nat>
+  for +rest: List<&2, M.DelegAcct>
+  for +rec_rest: List<&2, M.DelegAcct>
+  for +amt: Nat
+  for ih: {M.total_znn_supply(rec_rest) == Nat.add(M.total_znn_supply(rest), amt) : Nat}
+  {M.total_znn_supply(M.credit_acct_step(hit, k, z, d, rest, rec_rest, amt)) ==
+   Nat.add(Nat.add(z, M.total_znn_supply(rest)), amt) : Nat}
+
+def credit_acct_step_supply(hit, k, z, d, rest, rec_rest, amt, ih):
+  match hit:
+    case True{}:
+      +s = M.total_znn_supply(rest)
+      Equal.trans(Nat,
+        Nat.add(Nat.add(z, amt), s),
+        Nat.add(z, Nat.add(amt, s)),
+        Nat.add(Nat.add(z, s), amt),
+        Arith.add_assoc(z, amt, s),
+        Equal.trans(Nat,
+          Nat.add(z, Nat.add(amt, s)),
+          Nat.add(z, Nat.add(s, amt)),
+          Nat.add(Nat.add(z, s), amt),
+          cong(Nat, Nat, Nat.add(amt, s), Nat.add(s, amt), x => Nat.add(z, x), Arith.add_comm(amt, s)),
+          Equal.sym(Nat, Nat.add(Nat.add(z, s), amt), Nat.add(z, Nat.add(s, amt)), Arith.add_assoc(z, s, amt))))
+    case False{}:
+      +s = M.total_znn_supply(rest)
+      Equal.trans(Nat,
+        Nat.add(z, M.total_znn_supply(rec_rest)),
+        Nat.add(z, Nat.add(s, amt)),
+        Nat.add(Nat.add(z, s), amt),
+        cong(Nat, Nat, M.total_znn_supply(rec_rest), Nat.add(s, amt), x => Nat.add(z, x), ih),
+        Equal.sym(Nat, Nat.add(Nat.add(z, s), amt), Nat.add(z, Nat.add(s, amt)), Arith.add_assoc(z, s, amt)))
+
+law credit_acct_supply:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  {M.total_znn_supply(M.credit_acct(accts, a, amt)) == Nat.add(M.total_znn_supply(accts), amt) : Nat}
+
+def credit_acct_supply(accts, a, amt):
+  match accts:
+    case Nil{}:
+      credit_acct_nil_supply(a, amt)
+    case M.DAcct{+k, +z, +d} <> +rest:
+      credit_acct_step_supply(Nat.is_eq(k, a), k, z, d, rest, M.credit_acct(rest, a, amt), amt,
+        credit_acct_supply(rest, a, amt))
+
+law debit_acct_step_supply:
+  for hit: Bool
+  for k: Nat
+  for +z: Nat
+  for d: Maybe<&2, Nat>
+  for +rest: List<&2, M.DelegAcct>
+  for +rec_rest: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  for hle: {Nat.is_le(amt, M.pick_nat(hit, z, M.acct_bal(rest, a))) == True{} : Bool}
+  for ih: ({Nat.is_le(amt, M.acct_bal(rest, a)) == True{} : Bool} ->
+             {Nat.add(M.total_znn_supply(rec_rest), amt) == M.total_znn_supply(rest) : Nat})
+  {Nat.add(M.total_znn_supply(M.debit_acct_step(hit, k, z, d, rest, rec_rest, amt)), amt) ==
+   Nat.add(z, M.total_znn_supply(rest)) : Nat}
+
+def debit_acct_step_supply(hit, k, z, d, rest, rec_rest, a, amt, hle, ih):
+  match hit hle:
+    case True{} ht:
+      +s = M.total_znn_supply(rest)
+      +dz = Nat.sub(z, amt)
+      e1 = Equal.trans(Nat,
+        Nat.add(Nat.add(dz, s), amt),
+        Nat.add(dz, Nat.add(s, amt)),
+        Nat.add(dz, Nat.add(amt, s)),
+        Arith.add_assoc(dz, s, amt),
+        cong(Nat, Nat, Nat.add(s, amt), Nat.add(amt, s), x => Nat.add(dz, x), Arith.add_comm(s, amt)))
+      e2 = Equal.trans(Nat,
+        Nat.add(dz, Nat.add(amt, s)),
+        Nat.add(Nat.add(dz, amt), s),
+        Nat.add(Nat.add(amt, dz), s),
+        Equal.sym(Nat, Nat.add(Nat.add(dz, amt), s), Nat.add(dz, Nat.add(amt, s)), Arith.add_assoc(dz, amt, s)),
+        cong(Nat, Nat, Nat.add(dz, amt), Nat.add(amt, dz), x => Nat.add(x, s), Arith.add_comm(dz, amt)))
+      e3 = cong(Nat, Nat, Nat.add(amt, dz), z, x => Nat.add(x, s), Arith.nat_le_add_sub(z, amt, ht))
+      Equal.trans(Nat,
+        Nat.add(Nat.add(dz, s), amt),
+        Nat.add(Nat.add(amt, dz), s),
+        Nat.add(z, s),
+        Equal.trans(Nat, Nat.add(Nat.add(dz, s), amt), Nat.add(dz, Nat.add(amt, s)), Nat.add(Nat.add(amt, dz), s), e1, e2),
+        e3)
+    case False{} hf:
+      +s = M.total_znn_supply(rest)
+      Equal.trans(Nat,
+        Nat.add(Nat.add(z, M.total_znn_supply(rec_rest)), amt),
+        Nat.add(z, Nat.add(M.total_znn_supply(rec_rest), amt)),
+        Nat.add(z, s),
+        Arith.add_assoc(z, M.total_znn_supply(rec_rest), amt),
+        cong(Nat, Nat, Nat.add(M.total_znn_supply(rec_rest), amt), s, x => Nat.add(z, x), ih(hf)))
+
+law debit_acct_supply:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  for hle: {Nat.is_le(amt, M.acct_bal(accts, a)) == True{} : Bool}
+  {Nat.add(M.total_znn_supply(M.debit_acct(accts, a, amt)), amt) == M.total_znn_supply(accts) : Nat}
+
+def debit_acct_supply(accts, a, amt, hle):
+  match accts hle:
+    case Nil{} h0:
+      nat_le_antisym(amt, 0n, h0, Arith.nat_le_zero(amt))
+    case M.DAcct{+k, +z, +d} <> +rest h1:
+      debit_acct_step_supply(Nat.is_eq(k, a), k, z, d, rest, M.debit_acct(rest, a, amt), a, amt, h1,
+        hr => debit_acct_supply(rest, a, amt, hr))
+
+law transfer_acct_go_supply:
+  for ok: Bool
+  for +accts: List<&2, M.DelegAcct>
+  for +from: Nat
+  for +to: Nat
+  for +amt: Nat
+  for hok: {Nat.is_le(amt, M.acct_bal(accts, from)) == ok : Bool}
+  {M.total_znn_supply(M.transfer_acct_go(ok, accts, from, to, amt)) == M.total_znn_supply(accts) : Nat}
+
+def transfer_acct_go_supply(ok, accts, from, to, amt, hok):
+  match ok hok:
+    case False{} _:
+      {==}
+    case True{} ht:
+      Equal.trans(Nat,
+        M.total_znn_supply(M.credit_acct(M.debit_acct(accts, from, amt), to, amt)),
+        Nat.add(M.total_znn_supply(M.debit_acct(accts, from, amt)), amt),
+        M.total_znn_supply(accts),
+        credit_acct_supply(M.debit_acct(accts, from, amt), to, amt),
+        debit_acct_supply(accts, from, amt, ht))
+
+law transfer_acct_supply:
+  for +accts: List<&2, M.DelegAcct>
+  for +from: Nat
+  for +to: Nat
+  for +amt: Nat
+  {M.total_znn_supply(M.transfer_acct(accts, from, to, amt)) == M.total_znn_supply(accts) : Nat}
+
+def transfer_acct_supply(accts, from, to, amt):
+  transfer_acct_go_supply(Nat.is_le(amt, M.acct_bal(accts, from)), accts, from, to, amt, {==})
+
+law ds_apply_live_op_supply:
+  for op: M.LiveDelegOp
+  for ds: M.DelegState
+  {M.total_znn_supply(M.ds_live(M.ds_apply_live_op(op, ds))) ==
+   Nat.add(M.total_znn_supply(M.ds_live(ds)), M.live_op_credit_amt(op)) : Nat}
+
+def ds_apply_live_op_supply(op, ds):
+  match op:
+    case M.OpLiveDelegate{a, p}:
+      match ds:
+        case M.DState{+live, _}:
+          Equal.trans(Nat,
+            M.total_znn_supply(M.delegate_acct(live, a, p)),
+            M.total_znn_supply(live),
+            Nat.add(M.total_znn_supply(live), 0n),
+            delegate_acct_supply_eq(live, a, p),
+            Equal.sym(Nat, Nat.add(M.total_znn_supply(live), 0n), M.total_znn_supply(live), Arith.add_zero_r(M.total_znn_supply(live))))
+    case M.OpLiveUndelegate{a}:
+      match ds:
+        case M.DState{+live, _}:
+          Equal.trans(Nat,
+            M.total_znn_supply(M.undelegate_acct(live, a)),
+            M.total_znn_supply(live),
+            Nat.add(M.total_znn_supply(live), 0n),
+            undelegate_acct_supply_eq(live, a),
+            Equal.sym(Nat, Nat.add(M.total_znn_supply(live), 0n), M.total_znn_supply(live), Arith.add_zero_r(M.total_znn_supply(live))))
+    case M.OpLiveCredit{a, amt}:
+      match ds:
+        case M.DState{+live, _}:
+          credit_acct_supply(live, a, amt)
+    case M.OpLiveTransfer{from, to, amt}:
+      match ds:
+        case M.DState{+live, _}:
+          Equal.trans(Nat,
+            M.total_znn_supply(M.transfer_acct(live, from, to, amt)),
+            M.total_znn_supply(live),
+            Nat.add(M.total_znn_supply(live), 0n),
+            transfer_acct_supply(live, from, to, amt),
+            Equal.sym(Nat, Nat.add(M.total_znn_supply(live), 0n), M.total_znn_supply(live), Arith.add_zero_r(M.total_znn_supply(live))))
+
+law ds_apply_live_ops_supply:
+  for ops: List<&2, M.LiveDelegOp>
+  for +ds: M.DelegState
+  {M.total_znn_supply(M.ds_live(M.ds_apply_live_ops(ops, ds))) ==
+   Nat.add(M.total_znn_supply(M.ds_live(ds)), M.live_ops_total_credits(ops)) : Nat}
+
+def ds_apply_live_ops_supply(ops, ds):
+  match ops:
+    case Nil{}:
+      Equal.sym(Nat, Nat.add(M.total_znn_supply(M.ds_live(ds)), 0n), M.total_znn_supply(M.ds_live(ds)),
+        Arith.add_zero_r(M.total_znn_supply(M.ds_live(ds))))
+    case +op <> +rest:
+      +ds1 = M.ds_apply_live_op(op, ds)
+      e1 = ds_apply_live_ops_supply(rest, ds1)
+      e2 = cong(Nat, Nat, M.total_znn_supply(M.ds_live(ds1)),
+             Nat.add(M.total_znn_supply(M.ds_live(ds)), M.live_op_credit_amt(op)),
+             x => Nat.add(x, M.live_ops_total_credits(rest)),
+             ds_apply_live_op_supply(op, ds))
+      e3 = Arith.add_assoc(M.total_znn_supply(M.ds_live(ds)), M.live_op_credit_amt(op), M.live_ops_total_credits(rest))
+      Equal.trans(Nat,
+        M.total_znn_supply(M.ds_live(M.ds_apply_live_ops(rest, ds1))),
+        Nat.add(M.total_znn_supply(M.ds_live(ds1)), M.live_ops_total_credits(rest)),
+        Nat.add(M.total_znn_supply(M.ds_live(ds)), Nat.add(M.live_op_credit_amt(op), M.live_ops_total_credits(rest))),
+        e1,
+        Equal.trans(Nat,
+          Nat.add(M.total_znn_supply(M.ds_live(ds1)), M.live_ops_total_credits(rest)),
+          Nat.add(Nat.add(M.total_znn_supply(M.ds_live(ds)), M.live_op_credit_amt(op)), M.live_ops_total_credits(rest)),
+          Nat.add(M.total_znn_supply(M.ds_live(ds)), Nat.add(M.live_op_credit_amt(op), M.live_ops_total_credits(rest))),
+          e2, e3))
+
+law credit_acct_nil_bal:
+  for +a: Nat
+  for +amt: Nat
+  {M.acct_bal(M.credit_acct_nil(a, amt), a) == amt : Nat}
+
+def credit_acct_nil_bal(a, amt):
+  match amt:
+    case 0n:
+      {==}
+    case 1n+ap:
+      %sym_t(Nat.is_eq(a, a), Arith.nat_eq_refl(a)) : {M.pick_nat(_, 1n+ap, 0n) == 1n+ap : Nat}
+      {==}
+
+law credit_acct_step_bal:
+  for hit: Bool
+  for +k: Nat
+  for +z: Nat
+  for d: Maybe<&2, Nat>
+  for +rest: List<&2, M.DelegAcct>
+  for +rec_rest: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  for hhit: {Nat.is_eq(k, a) == hit : Bool}
+  for ih: {M.acct_bal(rec_rest, a) == Nat.add(M.acct_bal(rest, a), amt) : Nat}
+  {M.acct_bal(M.credit_acct_step(hit, k, z, d, rest, rec_rest, amt), a) ==
+   Nat.add(M.pick_nat(hit, z, M.acct_bal(rest, a)), amt) : Nat}
+
+def credit_acct_step_bal(hit, k, z, d, rest, rec_rest, a, amt, hhit, ih):
+  match hit hhit:
+    case True{} ht:
+      %sym_t(Nat.is_eq(k, a), ht) : {M.pick_nat(_, Nat.add(z, amt), M.acct_bal(rest, a)) == Nat.add(z, amt) : Nat}
+      {==}
+    case False{} hf:
+      %sym_f(Nat.is_eq(k, a), hf) : {M.pick_nat(_, z, M.acct_bal(rec_rest, a)) == Nat.add(M.acct_bal(rest, a), amt) : Nat}
+      ih
+
+law credit_acct_bal_eq:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  {M.acct_bal(M.credit_acct(accts, a, amt), a) == Nat.add(M.acct_bal(accts, a), amt) : Nat}
+
+def credit_acct_bal_eq(accts, a, amt):
+  match accts:
+    case Nil{}:
+      credit_acct_nil_bal(a, amt)
+    case M.DAcct{+k, +z, +d} <> +rest:
+      credit_acct_step_bal(Nat.is_eq(k, a), k, z, d, rest, M.credit_acct(rest, a, amt), a, amt, {==},
+        credit_acct_bal_eq(rest, a, amt))
+
+law credit_acct_nil_deleg:
+  for a: Nat
+  for amt: Nat
+  {M.total_delegated_weight(M.credit_acct_nil(a, amt)) == 0n : Nat}
+
+def credit_acct_nil_deleg(a, amt):
+  match amt:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+law credit_acct_missing_preserves_deleg:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +amt: Nat
+  for hno: {M.acct_has(accts, a) == False{} : Bool}
+  {M.total_delegated_weight(M.credit_acct(accts, a, amt)) == M.total_delegated_weight(accts) : Nat}
+
+def credit_acct_missing_preserves_deleg(accts, a, amt, hno):
+  match accts hno:
+    case Nil{} _:
+      credit_acct_nil_deleg(a, amt)
+    case M.DAcct{+k, +z, +d} <> +rest h1:
+      or_false_k(Nat.is_eq(k, a), M.acct_has(rest, a),
+        {M.total_delegated_weight(M.credit_acct_step(Nat.is_eq(k, a), k, z, d, rest, M.credit_acct(rest, a, amt), amt)) ==
+         Nat.add(M.deleg_amt_if_some(d, z), M.total_delegated_weight(rest)) : Nat}, h1)(hka => hrest =>
+          %sym_f(Nat.is_eq(k, a), hka) :
+            {M.total_delegated_weight(M.credit_acct_step(_, k, z, d, rest, M.credit_acct(rest, a, amt), amt)) ==
+             Nat.add(M.deleg_amt_if_some(d, z), M.total_delegated_weight(rest)) : Nat}
+          cong(Nat, Nat, M.total_delegated_weight(M.credit_acct(rest, a, amt)), M.total_delegated_weight(rest),
+            x => Nat.add(M.deleg_amt_if_some(d, z), x),
+            credit_acct_missing_preserves_deleg(rest, a, amt, hrest)))
+
+law debit_acct_step_bal_other:
+  for hit: Bool
+  for +k: Nat
+  for +z: Nat
+  for d: Maybe<&2, Nat>
+  for +rest: List<&2, M.DelegAcct>
+  for +rec_rest: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +q: Nat
+  for +amt: Nat
+  for hhit: {Nat.is_eq(k, a) == hit : Bool}
+  for hne: {Nat.is_eq(a, q) == False{} : Bool}
+  for ih: {M.acct_bal(rec_rest, q) == M.acct_bal(rest, q) : Nat}
+  {M.acct_bal(M.debit_acct_step(hit, k, z, d, rest, rec_rest, amt), q) ==
+   M.acct_bal(M.DAcct{k, z, d} <> rest, q) : Nat}
+
+def debit_acct_step_bal_other(hit, k, z, d, rest, rec_rest, a, q, amt, hhit, hne, ih):
+  match hit hhit:
+    case True{} ht:
+      eq_ka = Arith.nat_eq_to_equal(k, a, ht)
+      hkq = Equal.trans(Bool, Nat.is_eq(k, q), Nat.is_eq(a, q), False{},
+        cong(Nat, Bool, k, a, x => Nat.is_eq(x, q), eq_ka), hne)
+      %sym_f(Nat.is_eq(k, q), hkq) :
+        {M.pick_nat(_, Nat.sub(z, amt), M.acct_bal(rest, q)) == M.pick_nat(_, z, M.acct_bal(rest, q)) : Nat}
+      {==}
+    case False{} _:
+      cong(Nat, Nat, M.acct_bal(rec_rest, q), M.acct_bal(rest, q), x => M.pick_nat(Nat.is_eq(k, q), z, x), ih)
+
+law debit_acct_bal_other:
+  for accts: List<&2, M.DelegAcct>
+  for +a: Nat
+  for +q: Nat
+  for +amt: Nat
+  for hne: {Nat.is_eq(a, q) == False{} : Bool}
+  {M.acct_bal(M.debit_acct(accts, a, amt), q) == M.acct_bal(accts, q) : Nat}
+
+def debit_acct_bal_other(accts, a, q, amt, hne):
+  match accts:
+    case Nil{}:
+      {==}
+    case M.DAcct{+k, +z, +d} <> +rest:
+      dup_k(Bool, Nat.is_eq(a, q), False{},
+        {M.acct_bal(M.debit_acct_step(Nat.is_eq(k, a), k, z, d, rest, M.debit_acct(rest, a, amt), amt), q) ==
+         M.acct_bal(M.DAcct{k, z, d} <> rest, q) : Nat}, hne)(h1 => h2 =>
+          debit_acct_step_bal_other(Nat.is_eq(k, a), k, z, d, rest, M.debit_acct(rest, a, amt), a, q, amt, {==}, h1,
+            debit_acct_bal_other(rest, a, q, amt, h2)))
+
+law transfer_acct_to_bal:
+  for +accts: List<&2, M.DelegAcct>
+  for +from: Nat
+  for +to: Nat
+  for +amt: Nat
+  for hne: {Nat.is_eq(from, to) == False{} : Bool}
+  for hle: {Nat.is_le(amt, M.acct_bal(accts, from)) == True{} : Bool}
+  {M.acct_bal(M.transfer_acct(accts, from, to, amt), to) == Nat.add(M.acct_bal(accts, to), amt) : Nat}
+
+def transfer_acct_to_bal(accts, from, to, amt, hne, hle):
+  %sym_t(Nat.is_le(amt, M.acct_bal(accts, from)), hle) :
+    {M.acct_bal(M.transfer_acct_go(_, accts, from, to, amt), to) == Nat.add(M.acct_bal(accts, to), amt) : Nat}
+  Equal.trans(Nat,
+    M.acct_bal(M.credit_acct(M.debit_acct(accts, from, amt), to, amt), to),
+    Nat.add(M.acct_bal(M.debit_acct(accts, from, amt), to), amt),
+    Nat.add(M.acct_bal(accts, to), amt),
+    credit_acct_bal_eq(M.debit_acct(accts, from, amt), to, amt),
+    cong(Nat, Nat, M.acct_bal(M.debit_acct(accts, from, amt), to), M.acct_bal(accts, to),
+      x => Nat.add(x, amt), debit_acct_bal_other(accts, from, to, amt, hne)))
+
+def Laws.epoch_snapshot_isolated_across_live_ops(ops, ds, bk, nt, to, amt):
+  +live = M.ds_live(ds)
+  dup_k(List<&2, M.BackerEpochRow>,
+    M.ds_snap(M.ds_apply_live_ops(ops, ds)), M.ds_snap(ds),
+    {M.ds_snap(M.ds_apply_live_ops(ops, ds)) == M.ds_snap(ds) : List<&2, M.BackerEpochRow>}
+    & {M.snap_backer_avg(M.ds_snap(M.ds_apply_live_ops(ops, ds)), bk, nt) == M.snap_backer_avg(M.ds_snap(ds), bk, nt) : Nat}
+    & {M.total_znn_supply(M.ds_live(M.ds_apply_live_ops(ops, ds))) ==
+       Nat.add(M.total_znn_supply(live), M.live_ops_total_credits(ops)) : Nat}
+    & {M.total_znn_supply(M.transfer_acct(live, bk, to, amt)) == M.total_znn_supply(live) : Nat}
+    & {M.acct_bal(M.credit_acct(live, to, amt), to) == Nat.add(M.acct_bal(live, to), amt) : Nat}
+    & ({M.acct_has(live, to) == False{} : Bool} ->
+         {M.total_delegated_weight(M.credit_acct(live, to, amt)) == M.total_delegated_weight(live) : Nat})
+    & ({Nat.is_eq(bk, to) == False{} : Bool} ->
+       {Nat.is_le(amt, M.acct_bal(live, bk)) == True{} : Bool} ->
+         {M.acct_bal(M.transfer_acct(live, bk, to, amt), to) == Nat.add(M.acct_bal(live, to), amt) : Nat}),
+    ds_apply_live_ops_preserves_snap(ops, ds))(e1 => e2 =>
+      (e1,
+       (cong(List<&2, M.BackerEpochRow>, Nat, M.ds_snap(M.ds_apply_live_ops(ops, ds)), M.ds_snap(ds),
+          s => M.snap_backer_avg(s, bk, nt), e2),
+        (ds_apply_live_ops_supply(ops, ds),
+         (transfer_acct_supply(live, bk, to, amt),
+          (credit_acct_bal_eq(live, to, amt),
+           (hno => credit_acct_missing_preserves_deleg(live, to, amt, hno),
+            hne => hle => transfer_acct_to_bal(live, bk, to, amt, hne, hle))))))))
+
+# Law 8: epoch_backer_avg_bounded_by_max_tick
 law sum_nats_le_cap_mul_len:
   for ws: List<&2, Nat>
   for +cap: Nat
@@ -1222,29 +1981,14 @@ def sum_nats_le_cap_mul_len(ws, cap, hall):
 def Laws.epoch_backer_avg_bounded_by_max_tick(ws, cap, ntp, hall, hlen):
   h1 = sum_nats_le_cap_mul_len(ws, cap, hall)
   h2 = Arith.nat_mul_le_compat_l(cap, List.length(&2, Nat, ws), 1n+ntp, hlen)
-  nat_div_le_of_le_mul(M.sum_nats(ws), cap, ntp,
+  Arith.nat_div_le_of_mul_le(M.sum_nats(ws), cap, ntp,
     Arith.nat_le_trans(M.sum_nats(ws), Nat.mul(cap, List.length(&2, Nat, ws)), Nat.mul(cap, 1n+ntp), h1, h2))
 
-# Law 14: epoch_backer_avg_sum_conserves_tick_total
-def Laws.epoch_backer_avg_sum_conserves_tick_total(rows, ntp):
-  match rows:
-    case Nil{}:
-      Arith.nat_le_zero(Nat.div(0n, 1n+ntp))
-    case +ws <> +rest:
-      +d = {1n+ntp : Nat}
-      ih = Laws.epoch_backer_avg_sum_conserves_tick_total(rest, ntp)
-      Arith.nat_le_trans(
-        Nat.add(Nat.div(M.sum_nats(ws), d), M.sum_backer_avgs(rest, d)),
-        Nat.add(Nat.div(M.sum_nats(ws), d), Nat.div(M.sum_all_rows(rest), d)),
-        Nat.div(Nat.add(M.sum_nats(ws), M.sum_all_rows(rest)), d),
-        Arith.nat_add_le_compat_l(Nat.div(M.sum_nats(ws), d), M.sum_backer_avgs(rest, d), Nat.div(M.sum_all_rows(rest), d), ih),
-        nat_div_add_le(M.sum_nats(ws), M.sum_all_rows(rest), ntp))
-
 # =============================================================================
-# Section 3 Proofs: EpochRewardTermsSpork (Laws 15-21)
+# Section 3 Proofs: EpochRewardTermsSpork (Laws 9-12)
 # =============================================================================
 
-# Law 15: terms_spork_inactive_uses_live_terms
+# Law 9: terms_spork_inactive_uses_live_terms
 def Laws.terms_spork_inactive_uses_live_terms(recs, cur, e):
   {==}
 
@@ -1494,7 +2238,6 @@ def prune_opt_sorted(gov_opt, recs, hs):
     case Some{g}:
       prune_below_sorted(recs, g, hs)
 
-# Law 16: terms_update_sets_effective_next_epoch
 law update_nonempty_sorted:
   for recs: List<&2, M.TermRec>
   for +old_t: M.TermsPair
@@ -1512,14 +2255,62 @@ def update_nonempty_sorted(recs, old_t, new_t, cur_e, u, hs):
       terms_upsert_sorted(M.prune_terms_for_epoch(r <> rest, u), 1n+cur_e, new_t,
         prune_opt_sorted(M.governing_eff_scan(r <> rest, u, None{}), r <> rest, hs))
 
-def Laws.terms_update_sets_effective_next_epoch(recs, old_t, new_t, cur_e, u, hs, hle_all):
-  %sym_t(Nat.is_le(1n+cur_e, 1n+cur_e), Arith.nat_le_refl(1n+cur_e)) :
-    {M.pick_terms_step(_, new_t, old_t) == new_t : M.TermsPair}
-    & {M.terms_strictly_sorted(M.update_terms_nonempty(recs, old_t, new_t, cur_e, u)) == True{} : Bool}
-  ({==}, update_nonempty_sorted(recs, old_t, new_t, cur_e, u, hs))
+# Law 10: terms_update_effective_next_epoch_spec
+def Laws.terms_update_effective_next_epoch_spec(recs, old_t, mid_t, new_t, cur_e, u):
+  +nxt = {1n+cur_e : Nat}
+  ((%sym_t(Nat.is_le(nxt, nxt), Arith.nat_le_refl(nxt)) :
+      {M.pick_terms_step(_, new_t, old_t) == new_t : M.TermsPair}
+    {==}),
+   (hs => update_nonempty_sorted(recs, old_t, new_t, cur_e, u, hs),
+    (hu =>
+      h_lt_u = Arith.nat_le_trans_lt(u, cur_e, nxt, hu, Arith.nat_lt_succ_self(cur_e))
+      hf_nxt_u = Arith.nat_le_false_of_lt(u, nxt, h_lt_u)
+      %sym_t(Nat.is_le(0n, u), Arith.nat_le_zero(u)) : {
+        M.resolve_terms_scan(
+          M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(Nat.is_le(nxt, u), nxt, M.pick_maybe_nat_step(_, 0n, None{})), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, new_t),
+          nxt, new_t) == new_t : M.TermsPair}
+      %sym_f(Nat.is_le(nxt, u), hf_nxt_u) : {
+        M.resolve_terms_scan(
+          M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(_, nxt, Some{0n}), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, new_t),
+          nxt, new_t) == new_t : M.TermsPair}
+      %Equal.sym(Cmp, Nat.cmp(nxt, nxt), EQ{}, Arith.cmp_refl(nxt)) : {
+        M.resolve_terms_scan(
+          M.TRec{0n, old_t} <> M.terms_upsert_step(_, nxt, new_t, nxt, mid_t, Nil{}, [M.TRec{nxt, new_t}]),
+          nxt, new_t) == new_t : M.TermsPair}
+      %sym_t(Nat.is_le(nxt, nxt), Arith.nat_le_refl(nxt)) : {M.pick_terms_step(_, new_t, old_t) == new_t : M.TermsPair}
+      {==},
+     hu =>
+      h_lt_u = Arith.nat_le_trans_lt(u, cur_e, nxt, hu, Arith.nat_lt_succ_self(cur_e))
+      hf_nxt_u = Arith.nat_le_false_of_lt(u, nxt, h_lt_u)
+      hf_nxt_cur = Arith.nat_le_false_of_lt(cur_e, nxt, Arith.nat_lt_succ_self(cur_e))
+      %sym_t(Nat.is_le(0n, u), Arith.nat_le_zero(u)) : {
+        M.resolve_terms_scan(
+          M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(Nat.is_le(nxt, u), nxt, M.pick_maybe_nat_step(_, 0n, None{})), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, new_t),
+          cur_e, new_t) == old_t : M.TermsPair}
+      %sym_f(Nat.is_le(nxt, u), hf_nxt_u) : {
+        M.resolve_terms_scan(
+          M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(_, nxt, Some{0n}), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, new_t),
+          cur_e, new_t) == old_t : M.TermsPair}
+      %Equal.sym(Cmp, Nat.cmp(nxt, nxt), EQ{}, Arith.cmp_refl(nxt)) : {
+        M.resolve_terms_scan(
+          M.TRec{0n, old_t} <> M.terms_upsert_step(_, nxt, new_t, nxt, mid_t, Nil{}, [M.TRec{nxt, new_t}]),
+          cur_e, new_t) == old_t : M.TermsPair}
+      %sym_t(Nat.is_le(0n, cur_e), Arith.nat_le_zero(cur_e)) : {
+        M.pick_terms_step(Nat.is_le(nxt, cur_e), new_t, M.pick_terms_step(_, old_t, new_t)) == old_t : M.TermsPair}
+      %sym_f(Nat.is_le(nxt, cur_e), hf_nxt_cur) : {M.pick_terms_step(_, new_t, old_t) == old_t : M.TermsPair}
+      {==})))
 
-# Law 17: terms_update_first_change_protects_unsettled_epochs
-def Laws.terms_update_first_change_protects_unsettled_epochs(old_t, new_t, cur_e, u, e, hle):
+# Law 11: terms_unsettled_epochs_preserved
+law terms_first_change_protects:
+  for +old_t: M.TermsPair
+  for +new_t: M.TermsPair
+  for +cur_e: Nat
+  for +u: Nat
+  for +e: Nat
+  for hle: {Nat.is_le(e, cur_e) == True{} : Bool}
+  {M.resolve_terms(True{}, M.update_pillar_terms(True{}, Nil{}, old_t, new_t, cur_e, u), new_t, e) == old_t : M.TermsPair}
+
+def terms_first_change_protects(old_t, new_t, cur_e, u, e, hle):
   hlt = Arith.nat_le_trans_lt(e, cur_e, 1n+cur_e, hle, Arith.nat_lt_succ_self(cur_e))
   hf = Arith.nat_le_false_of_lt(e, 1n+cur_e, hlt)
   %sym_t(Nat.is_le(0n, e), Arith.nat_le_zero(e)) :
@@ -1527,61 +2318,12 @@ def Laws.terms_update_first_change_protects_unsettled_epochs(old_t, new_t, cur_e
   %sym_f(Nat.is_le(1n+cur_e, e), hf) : {M.pick_terms_step(_, new_t, old_t) == old_t : M.TermsPair}
   {==}
 
-# Law 19 (proven BEFORE Law 18 so Law 18 can reuse it directly!)
-# Key lemma: in a strictly sorted list, if every element is > target, scan returns best unchanged.
-law resolve_scan_all_gt:
-  for recs: List<&2, M.TermRec>
-  for +target: Nat
-  for +best: M.TermsPair
-  for hs: {M.terms_sorted_from(recs, target) == True{} : Bool}
-  {M.resolve_terms_scan(recs, target, best) == best : M.TermsPair}
-
-def resolve_scan_all_gt(recs, target, best, hs):
-  match recs:
-    case Nil{}:
-      {==}
-    case M.TRec{+e, t} <> +rest:
-      and_k(Nat.is_lt(target, e), M.terms_sorted_from(rest, e),
-        {M.resolve_terms_scan(rest, target, M.pick_terms_step(Nat.is_le(e, target), t, best)) == best : M.TermsPair}, hs)(hlt => hsr =>
-          dup_k(Bool, Nat.is_lt(target, e), True{},
-            {M.resolve_terms_scan(rest, target, M.pick_terms_step(Nat.is_le(e, target), t, best)) == best : M.TermsPair}, hlt)(h1 => h2 =>
-              hf = Arith.nat_le_false_of_lt(target, e, h1)
-              %sym_f(Nat.is_le(e, target), hf) : {M.resolve_terms_scan(rest, target, M.pick_terms_step(_, t, best)) == best : M.TermsPair}
-              resolve_scan_all_gt(rest, target, best, terms_sorted_from_weaken(rest, target, e, Arith.nat_lt_implies_le(target, e, h2), hsr))))
-
-# Key lemma: if gov_eff is present in recs and gov_eff <= e, then prune_below_gov preserves resolve_terms_scan(recs, e, best)
-# Specifically: whenever EVERY element dropped has eff < gov <= e AND recs contains an element >= gov with eff <= e,
-# actually even simpler: ANY prefix of elements < gov only updates `best` before we hit gov (at which point best is overwritten by gov's terms,
-# because gov <= e!). So we prove TWO crisp helper lemmas:
-# (a) If gov_eff is in recs and gov_eff <= target, then resolve_terms_scan(recs, target, b1) == resolve_terms_scan(recs, target, b2) (independent of initial `best`!).
-# (b) If gov_eff is in recs and gov_eff <= target, then resolve_terms_scan(prune_below_gov(recs, gov_eff), target, b1) == resolve_terms_scan(recs, target, b2)!
-
 def terms_has_eff(recs: List<&2, M.TermRec>, +g: Nat) -> Bool:
   match recs:
     case Nil{}:
       False{}
     case M.TRec{e, _} <> rest:
       Bool.or(Nat.is_eq(e, g), terms_has_eff(rest, g))
-
-law governing_scan_some_has_and_le:
-  for recs: List<&2, M.TermRec>
-  for +target: Nat
-  for +best: Maybe<&2, Nat>
-  for +g: Nat
-  for hb: (@+x: Nat -> {best == Some{x} : Maybe<&2, Nat>} -> {Nat.is_le(x, target) == True{} : Bool})
-  for heq: {M.governing_eff_scan(recs, target, best) == Some{g} : Maybe<&2, Nat>}
-  {Nat.is_le(g, target) == True{} : Bool}
-
-law pick_maybe_nat_le_step:
-  for le: Bool
-  for +e: Nat
-  for +best: Maybe<&2, Nat>
-  for +target: Nat
-  for +x: Nat
-  for hle: {Nat.is_le(e, target) == le : Bool}
-  for hb: (@+y: Nat -> {best == Some{y} : Maybe<&2, Nat>} -> {Nat.is_le(y, target) == True{} : Bool})
-  for hx: {M.pick_maybe_nat_step(le, e, best) == Some{x} : Maybe<&2, Nat>}
-  {Nat.is_le(x, target) == True{} : Bool}
 
 def maybe_nat_val(m: Maybe<&2, Nat>) -> Nat:
   match m:
@@ -1606,6 +2348,17 @@ law some_nat_inj:
 def some_nat_inj(a, b, e):
   cong(Maybe<&2, Nat>, Nat, Some{a}, Some{b}, m => maybe_nat_val(m), e)
 
+law pick_maybe_nat_le_step:
+  for le: Bool
+  for +e: Nat
+  for +best: Maybe<&2, Nat>
+  for +target: Nat
+  for +x: Nat
+  for hle: {Nat.is_le(e, target) == le : Bool}
+  for hb: (@+y: Nat -> {best == Some{y} : Maybe<&2, Nat>} -> {Nat.is_le(y, target) == True{} : Bool})
+  for hx: {M.pick_maybe_nat_step(le, e, best) == Some{x} : Maybe<&2, Nat>}
+  {Nat.is_le(x, target) == True{} : Bool}
+
 def pick_maybe_nat_le_step(le, e, best, target, x, hle, hb, hx):
   match le hle hx:
     case True{} ht hs:
@@ -1614,6 +2367,15 @@ def pick_maybe_nat_le_step(le, e, best, target, x, hle, hb, hx):
       ht
     case False{} _ hs:
       hb(x, hs)
+
+law governing_scan_some_has_and_le:
+  for recs: List<&2, M.TermRec>
+  for +target: Nat
+  for +best: Maybe<&2, Nat>
+  for +g: Nat
+  for hb: (@+x: Nat -> {best == Some{x} : Maybe<&2, Nat>} -> {Nat.is_le(x, target) == True{} : Bool})
+  for heq: {M.governing_eff_scan(recs, target, best) == Some{g} : Maybe<&2, Nat>}
+  {Nat.is_le(g, target) == True{} : Bool}
 
 def governing_scan_some_has_and_le(recs, target, best, g, hb, heq):
   match recs:
@@ -1629,14 +2391,6 @@ def maybe_eq_nat(m: Maybe<&2, Nat>, g: Nat) -> Bool:
       False{}
     case Some{v}:
       Nat.is_eq(v, g)
-
-law governing_scan_mem_or_best:
-  for recs: List<&2, M.TermRec>
-  for +target: Nat
-  for +best: Maybe<&2, Nat>
-  for +g: Nat
-  for heq: {M.governing_eff_scan(recs, target, best) == Some{g} : Maybe<&2, Nat>}
-  {Bool.or(maybe_eq_nat(best, g), terms_has_eff(recs, g)) == True{} : Bool}
 
 law pick_maybe_mem_false_step:
   for mb: Bool
@@ -1668,6 +2422,14 @@ def pick_maybe_mem_step(le, e, best, rest, g, h):
       bool_or_true_r(maybe_eq_nat(best, g), Bool.or(Nat.is_eq(e, g), terms_has_eff(rest, g)), ht)
     case False{} hf:
       pick_maybe_mem_false_step(maybe_eq_nat(best, g), e, rest, g, hf)
+
+law governing_scan_mem_or_best:
+  for recs: List<&2, M.TermRec>
+  for +target: Nat
+  for +best: Maybe<&2, Nat>
+  for +g: Nat
+  for heq: {M.governing_eff_scan(recs, target, best) == Some{g} : Maybe<&2, Nat>}
+  {Bool.or(maybe_eq_nat(best, g), terms_has_eff(recs, g)) == True{} : Bool}
 
 def governing_scan_mem_or_best(recs, target, best, g, heq):
   match recs:
@@ -1810,15 +2572,6 @@ def prune_with_opt_scan_eq(gov_opt, recs, cur, target, e, hgov, hs, hge):
           h_mem = governing_scan_mem_or_best(recs, target, None{}, g, hg2)
           prune_below_scan_eq(recs, g, e, cur, cur, hs, h_g_le_e, h_mem))
 
-# Law 19: terms_prune_preserves_governing_and_future
-def Laws.terms_prune_preserves_governing_and_future(recs, cur, target, e, hs, hge):
-  dup_k(Bool, M.terms_strictly_sorted(recs), True{},
-    {M.resolve_terms(True{}, M.prune_terms_for_epoch(recs, target), cur, e) == M.resolve_terms(True{}, recs, cur, e) : M.TermsPair}
-    & {M.terms_strictly_sorted(M.prune_terms_for_epoch(recs, target)) == True{} : Bool}, hs)(hs1 => hs2 =>
-      (prune_with_opt_scan_eq(M.governing_eff_scan(recs, target, None{}), recs, cur, target, e, {==}, hs1, hge),
-       prune_opt_sorted(M.governing_eff_scan(recs, target, None{}), recs, hs2)))
-
-# Helper for Law 18: upserting an entry at eff > target does NOT change resolve_terms_scan(..., target, best)!
 law upsert_gt_scan_unchanged_step:
   for c: Cmp
   for +ins_e: Nat
@@ -1882,7 +2635,6 @@ def upsert_gt_scan_unchanged(recs, ins_e, ins_t, target, best, hgt):
           upsert_gt_scan_unchanged_step(Nat.cmp(ins_e, re), ins_e, ins_t, re, rt, rest, target, best, {==}, h1,
             b => upsert_gt_scan_unchanged(rest, ins_e, ins_t, target, b, h2)))
 
-# Helper: when head of recs has e0 <= target, resolve_terms_scan(recs, target, b1) == resolve_terms_scan(recs, target, b2)
 law scan_indep_of_best_when_head_le:
   for +e0: Nat
   for +t0: M.TermsPair
@@ -1899,11 +2651,24 @@ def scan_indep_of_best_when_head_le(e0, t0, rest, target, b1, b2, hle):
     M.resolve_terms_scan(rest, target, M.pick_terms_step(_, t0, b2)) : M.TermsPair}
   {==}
 
-# Law 18: terms_update_preserves_existing_unsettled_epoch
-def Laws.terms_update_preserves_existing_unsettled_epoch(recs, old_t, new_t, cur_e, u, e, hs, hcov, hue, hec):
+law terms_update_preserves_unsettled:
+  for +recs: List<&2, M.TermRec>
+  for +old_t: M.TermsPair
+  for +new_t: M.TermsPair
+  for +cur_e: Nat
+  for +u: Nat
+  for +e: Nat
+  for hs: {M.terms_strictly_sorted(recs) == True{} : Bool}
+  for hcov: {M.terms_head_le(recs, u) == True{} : Bool}
+  for hue: {Nat.is_le(u, e) == True{} : Bool}
+  for hec: {Nat.is_le(e, cur_e) == True{} : Bool}
+  {M.resolve_terms(True{}, M.update_pillar_terms(True{}, recs, old_t, new_t, cur_e, u), new_t, e) ==
+   M.resolve_terms(True{}, recs, old_t, e) : M.TermsPair}
+
+def terms_update_preserves_unsettled(recs, old_t, new_t, cur_e, u, e, hs, hcov, hue, hec):
   match recs hs hcov:
     case Nil{} _ _:
-      Laws.terms_update_first_change_protects_unsettled_epochs(old_t, new_t, cur_e, u, e, hec)
+      terms_first_change_protects(old_t, new_t, cur_e, u, e, hec)
     case M.TRec{+e0, +t0} <> +rest hs0 hle0:
       +rs = {M.TRec{e0, t0} <> rest : List<&2, M.TermRec>}
       +pruned = M.prune_terms_for_epoch(rs, u)
@@ -1920,80 +2685,72 @@ def Laws.terms_update_preserves_existing_unsettled_epoch(recs, old_t, new_t, cur
             M.resolve_terms_scan(rs, e, old_t),
             e1, Equal.trans(M.TermsPair, M.resolve_terms_scan(pruned, e, new_t), M.resolve_terms_scan(rs, e, new_t), M.resolve_terms_scan(rs, e, old_t), e2, e3)))
 
-# Law 20: terms_update_same_epoch_overwrites_next
-def Laws.terms_update_same_epoch_overwrites_next(old_t, mid_t, fin_t, cur_e, u, hu):
-  +nxt = {1n+cur_e : Nat}
-  h_lt_u = Arith.nat_le_trans_lt(u, cur_e, nxt, hu, Arith.nat_lt_succ_self(cur_e))
-  hf_nxt_u = Arith.nat_le_false_of_lt(u, nxt, h_lt_u)
-  h_cmp_refl = Arith.cmp_refl(nxt)
-  h_le_refl = Arith.nat_le_refl(nxt)
-  hf_nxt_cur = Arith.nat_le_false_of_lt(cur_e, nxt, Arith.nat_lt_succ_self(cur_e))
-  dup_k(Bool, Nat.is_le(nxt, u), False{},
-    {M.resolve_terms(True{}, M.update_pillar_terms(True{}, M.update_pillar_terms(True{}, Nil{}, old_t, mid_t, cur_e, u), mid_t, fin_t, cur_e, u), fin_t, nxt) == fin_t : M.TermsPair}
-    & {M.resolve_terms(True{}, M.update_pillar_terms(True{}, M.update_pillar_terms(True{}, Nil{}, old_t, mid_t, cur_e, u), mid_t, fin_t, cur_e, u), fin_t, cur_e) == old_t : M.TermsPair},
-    hf_nxt_u)(hfu1 => hfu2 =>
-      dup_k(Cmp, Nat.cmp(nxt, nxt), EQ{},
-        {M.resolve_terms(True{}, M.update_pillar_terms(True{}, M.update_pillar_terms(True{}, Nil{}, old_t, mid_t, cur_e, u), mid_t, fin_t, cur_e, u), fin_t, nxt) == fin_t : M.TermsPair}
-        & {M.resolve_terms(True{}, M.update_pillar_terms(True{}, M.update_pillar_terms(True{}, Nil{}, old_t, mid_t, cur_e, u), mid_t, fin_t, cur_e, u), fin_t, cur_e) == old_t : M.TermsPair},
-        h_cmp_refl)(hcr1 => hcr2 =>
-          ((%sym_t(Nat.is_le(0n, u), Arith.nat_le_zero(u)) : {
-              M.resolve_terms_scan(
-                M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(Nat.is_le(nxt, u), nxt, M.pick_maybe_nat_step(_, 0n, None{})), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, fin_t),
-                nxt, fin_t) == fin_t : M.TermsPair}
-            %sym_f(Nat.is_le(nxt, u), hfu1) : {
-              M.resolve_terms_scan(
-                M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(_, nxt, Some{0n}), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, fin_t),
-                nxt, fin_t) == fin_t : M.TermsPair}
-            %Equal.sym(Cmp, Nat.cmp(nxt, nxt), EQ{}, hcr1) : {
-              M.resolve_terms_scan(
-                M.TRec{0n, old_t} <> M.terms_upsert_step(_, nxt, fin_t, nxt, mid_t, Nil{}, [M.TRec{nxt, fin_t}]),
-                nxt, fin_t) == fin_t : M.TermsPair}
-            %sym_t(Nat.is_le(nxt, nxt), h_le_refl) : {M.pick_terms_step(_, fin_t, old_t) == fin_t : M.TermsPair}
-            {==}),
-           (%sym_t(Nat.is_le(0n, u), Arith.nat_le_zero(u)) : {
-              M.resolve_terms_scan(
-                M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(Nat.is_le(nxt, u), nxt, M.pick_maybe_nat_step(_, 0n, None{})), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, fin_t),
-                cur_e, fin_t) == old_t : M.TermsPair}
-            %sym_f(Nat.is_le(nxt, u), hfu2) : {
-              M.resolve_terms_scan(
-                M.terms_upsert(M.prune_with_opt(M.pick_maybe_nat_step(_, nxt, Some{0n}), [M.TRec{0n, old_t}, M.TRec{nxt, mid_t}]), nxt, fin_t),
-                cur_e, fin_t) == old_t : M.TermsPair}
-            %Equal.sym(Cmp, Nat.cmp(nxt, nxt), EQ{}, hcr2) : {
-              M.resolve_terms_scan(
-                M.TRec{0n, old_t} <> M.terms_upsert_step(_, nxt, fin_t, nxt, mid_t, Nil{}, [M.TRec{nxt, fin_t}]),
-                cur_e, fin_t) == old_t : M.TermsPair}
-            %sym_t(Nat.is_le(0n, cur_e), Arith.nat_le_zero(cur_e)) : {
-              M.pick_terms_step(Nat.is_le(nxt, cur_e), fin_t, M.pick_terms_step(_, old_t, fin_t)) == old_t : M.TermsPair}
-            %sym_f(Nat.is_le(nxt, cur_e), hf_nxt_cur) : {M.pick_terms_step(_, fin_t, old_t) == old_t : M.TermsPair}
-            {==}))))
+def Laws.terms_unsettled_epochs_preserved(recs, old_t, new_t, cur_e, u, e):
+  (hle => terms_first_change_protects(old_t, new_t, cur_e, u, e, hle),
+   (hs => hcov => hue => hec => terms_update_preserves_unsettled(recs, old_t, new_t, cur_e, u, e, hs, hcov, hue, hec),
+    hs => hge =>
+      dup_k(Bool, M.terms_strictly_sorted(recs), True{},
+        {M.resolve_terms(True{}, M.prune_terms_for_epoch(recs, u), old_t, e) == M.resolve_terms(True{}, recs, old_t, e) : M.TermsPair}
+        & {M.terms_strictly_sorted(M.prune_terms_for_epoch(recs, u)) == True{} : Bool}, hs)(hs1 => hs2 =>
+          (prune_with_opt_scan_eq(M.governing_eff_scan(recs, u, None{}), recs, old_t, u, e, {==}, hs1, hge),
+           prune_opt_sorted(M.governing_eff_scan(recs, u, None{}), recs, hs2)))))
 
-# Law 21: terms_percentages_bounded_by_100
+# Law 12: terms_percentages_bounded_by_100
 def Laws.terms_percentages_bounded_by_100(gb, gd, hv):
   and_k(Nat.is_le(gb, 100n), Nat.is_le(gd, 100n),
     {Nat.is_le(gb, 100n) == True{} : Bool} & {Nat.is_le(gd, 100n) == True{} : Bool}, hv)(h1 => h2 => (h1, h2))
 
 # =============================================================================
-# Section 4 Proofs: Pillar Two-Pool Split & Zero-Backer Fallback (Laws 22-31)
+# Section 4 Proofs: Pillar Two-Pool Split & Zero-Backer Fallback (Laws 13-17)
 # =============================================================================
 
-# Law 22: pillar_zero_expected_earns_zero
-def Laws.pillar_zero_expected_earns_zero(p_mom, d_mom, prod, w_p, b_exp, w_tot):
+# Law 13: pillar_zero_denominator_earns_zero
+law pillar_deleg_zero_exp:
+  for d_mom: Nat
+  for prod: Nat
+  for w_p: Nat
+  for b_exp: Nat
+  for w_tot: Nat
+  {M.pillar_deleg_reward(d_mom, prod, 0n, w_p, b_exp, w_tot) == 0n : Nat}
+
+def pillar_deleg_zero_exp(d_mom, prod, w_p, b_exp, w_tot):
   match w_tot:
     case 0n:
-      ({==}, {==})
+      {==}
     case 1n+_:
-      ({==}, {==})
+      {==}
 
-# Law 23: pillar_zero_total_weight_deleg_reward_zero
-def Laws.pillar_zero_total_weight_deleg_reward_zero(d_mom, prod, exp_n, w_p, b_exp):
+law pillar_deleg_zero_wtot:
+  for d_mom: Nat
+  for prod: Nat
+  for exp_n: Nat
+  for w_p: Nat
+  for b_exp: Nat
+  {M.pillar_deleg_reward(d_mom, prod, exp_n, w_p, b_exp, 0n) == 0n : Nat}
+
+def pillar_deleg_zero_wtot(d_mom, prod, exp_n, w_p, b_exp):
   match exp_n:
     case 0n:
       {==}
     case 1n+_:
       {==}
 
-# Law 24: pillar_to_give_le_total_reward
-def Laws.pillar_to_give_le_total_reward(br, dr, gb, gd, hgb, hgd):
+def Laws.pillar_zero_denominator_earns_zero(p_mom, d_mom, prod, exp_n, w_p, b_exp, w_tot):
+  ({==},
+   (pillar_deleg_zero_exp(d_mom, prod, w_p, b_exp, w_tot),
+    pillar_deleg_zero_wtot(d_mom, prod, exp_n, w_p, b_exp)))
+
+# Law 14: pillar_owner_plus_to_give_equals_total
+law pillar_to_give_le_total:
+  for +br: Nat
+  for +dr: Nat
+  for +gb: Nat
+  for +gd: Nat
+  for hgb: {Nat.is_le(gb, 100n) == True{} : Bool}
+  for hgd: {Nat.is_le(gd, 100n) == True{} : Bool}
+  {Nat.is_le(M.pillar_to_give(br, dr, gb, gd), Nat.add(br, dr)) == True{} : Bool}
+
+def pillar_to_give_le_total(br, dr, gb, gd, hgb, hgd):
   h1 = Arith.nat_mul_le_compat_r(gb, 100n, br, hgb)
   h2 = Arith.nat_mul_le_compat_r(gd, 100n, dr, hgd)
   h_sum = Arith.nat_add_le_compat(Nat.mul(gb, br), Nat.mul(100n, br), Nat.mul(gd, dr), Nat.mul(100n, dr), h1, h2)
@@ -2011,13 +2768,22 @@ def Laws.pillar_to_give_le_total_reward(br, dr, gb, gd, hgb, hgd):
       x => Nat.is_le(Nat.add(Nat.mul(gb, br), Nat.mul(gd, dr)), x),
       Equal.sym(Nat, Nat.add(Nat.mul(100n, br), Nat.mul(100n, dr)), Nat.mul(Nat.add(br, dr), 100n), e_rhs)),
     h_sum)
-  nat_div_le_of_le_mul(Nat.add(Nat.mul(gb, br), Nat.mul(gd, dr)), Nat.add(br, dr), 99n, h_bound)
+  Arith.nat_div_le_of_mul_le(Nat.add(Nat.mul(gb, br), Nat.mul(gd, dr)), Nat.add(br, dr), 99n, h_bound)
 
-# Law 25: pillar_owner_plus_to_give_equals_total
-def Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd, hgb, hgd):
+law pillar_owner_plus_tg_eq:
+  for +br: Nat
+  for +dr: Nat
+  for +gb: Nat
+  for +gd: Nat
+  for hgb: {Nat.is_le(gb, 100n) == True{} : Bool}
+  for hgd: {Nat.is_le(gd, 100n) == True{} : Bool}
+  {Nat.add(Nat.sub(Nat.add(br, dr), M.pillar_to_give(br, dr, gb, gd)),
+     M.pillar_to_give(br, dr, gb, gd)) == Nat.add(br, dr) : Nat}
+
+def pillar_owner_plus_tg_eq(br, dr, gb, gd, hgb, hgd):
   +tg = M.pillar_to_give(br, dr, gb, gd)
   +tot = Nat.add(br, dr)
-  hle = Laws.pillar_to_give_le_total_reward(br, dr, gb, gd, hgb, hgd)
+  hle = pillar_to_give_le_total(br, dr, gb, gd, hgb, hgd)
   Equal.trans(Nat,
     Nat.add(Nat.sub(tot, tg), tg),
     Nat.add(tg, Nat.sub(tot, tg)),
@@ -2025,76 +2791,25 @@ def Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd, hgb, hgd):
     Arith.add_comm(Nat.sub(tot, tg), tg),
     Arith.nat_le_add_sub(tot, tg, hle))
 
-# Law 26: pillar_give_boundary_splits_exact
-def Laws.pillar_give_boundary_splits_exact(br, dr):
-  p1 = nat_div_zero_l(99n)
-  p2 = Equal.trans(Nat,
-    Nat.div(Nat.add(Nat.mul(100n, br), 0n), 100n),
-    Nat.div(Nat.mul(100n, br), 100n),
-    br,
-    cong(Nat, Nat, Nat.add(Nat.mul(100n, br), 0n), Nat.mul(100n, br), x => Nat.div(x, 100n), Arith.add_zero_r(Nat.mul(100n, br))),
-    nat_div_mul_cancel_l(99n, br))
-  p3 = nat_div_mul_cancel_l(99n, dr)
-  (p1, (p2, p3))
+def Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd):
+  ({==},
+   hgb => hgd =>
+     dup_k(Bool, Nat.is_le(gb, 100n), True{},
+       {Nat.is_le(M.pillar_to_give(br, dr, gb, gd), Nat.add(br, dr)) == True{} : Bool}
+       & {Nat.add(Nat.sub(Nat.add(br, dr), M.pillar_to_give(br, dr, gb, gd)),
+            M.pillar_to_give(br, dr, gb, gd)) == Nat.add(br, dr) : Nat}, hgb)(hgb1 => hgb2 =>
+         dup_k(Bool, Nat.is_le(gd, 100n), True{},
+           {Nat.is_le(M.pillar_to_give(br, dr, gb, gd), Nat.add(br, dr)) == True{} : Bool}
+           & {Nat.add(Nat.sub(Nat.add(br, dr), M.pillar_to_give(br, dr, gb, gd)),
+                M.pillar_to_give(br, dr, gb, gd)) == Nat.add(br, dr) : Nat}, hgd)(hgd1 => hgd2 =>
+             (pillar_to_give_le_total(br, dr, gb, gd, hgb1, hgd1),
+              pillar_owner_plus_tg_eq(br, dr, gb, gd, hgb2, hgd2)))))
 
-# Law 27: pillar_give_100_gives_all_to_delegators
-def Laws.pillar_give_100_gives_all_to_delegators(br, dr):
-  e_sum = Equal.sym(Nat, Nat.mul(100n, Nat.add(br, dr)), Nat.add(Nat.mul(100n, br), Nat.mul(100n, dr)),
-    Arith.mul_add_distr_l(100n, br, dr))
-  p1 = Equal.trans(Nat,
-    Nat.div(Nat.add(Nat.mul(100n, br), Nat.mul(100n, dr)), 100n),
-    Nat.div(Nat.mul(100n, Nat.add(br, dr)), 100n),
-    Nat.add(br, dr),
-    cong(Nat, Nat, Nat.add(Nat.mul(100n, br), Nat.mul(100n, dr)), Nat.mul(100n, Nat.add(br, dr)), x => Nat.div(x, 100n), e_sum),
-    nat_div_mul_cancel_l(99n, Nat.add(br, dr)))
-  dup_k(Nat, M.pillar_to_give(br, dr, 100n, 100n), Nat.add(br, dr),
-    {M.pillar_to_give(br, dr, 100n, 100n) == Nat.add(br, dr) : Nat}
-    & {Nat.sub(Nat.add(br, dr), M.pillar_to_give(br, dr, 100n, 100n)) == 0n : Nat}, p1)(e1 => e2 =>
-      (e1,
-       Equal.trans(Nat,
-         Nat.sub(Nat.add(br, dr), M.pillar_to_give(br, dr, 100n, 100n)),
-         Nat.sub(Nat.add(br, dr), Nat.add(br, dr)),
-         0n,
-         cong(Nat, Nat, M.pillar_to_give(br, dr, 100n, 100n), Nat.add(br, dr), x => Nat.sub(Nat.add(br, dr), x), e2),
-         Arith.sub_self(Nat.add(br, dr)))))
-
-# Law 28: pillar_zero_backer_fallback_pays_withdraw_addr
+# Law 15: pillar_zero_backer_fallback_pays_withdraw_addr
 def Laws.pillar_zero_backer_fallback_pays_withdraw_addr(br, dr, gb, gd, ws, hgb, hgd):
-  (Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd, hgb, hgd), {==})
+  (pillar_owner_plus_tg_eq(br, dr, gb, gd, hgb, hgd), {==})
 
-# Law 29: pillar_backer_distribution_conserves_to_give
-def Laws.pillar_backer_distribution_conserves_to_give(br, dr, gb, gd, total_w, ws, hgb, hgd, hws):
-  match total_w hws:
-    case 0n _:
-      +tot = Nat.add(br, dr)
-      +tg = M.pillar_to_give(br, dr, gb, gd)
-      +ob = Nat.sub(tot, tg)
-      e_own = Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd, hgb, hgd)
-      Equal.trans(Bool,
-        Nat.is_le(Nat.add(Nat.add(ob, tg), 0n), tot),
-        Nat.is_le(tot, tot),
-        True{},
-        cong(Nat, Bool, Nat.add(Nat.add(ob, tg), 0n), tot, x => Nat.is_le(x, tot),
-          Equal.trans(Nat, Nat.add(Nat.add(ob, tg), 0n), Nat.add(ob, tg), tot, Arith.add_zero_r(Nat.add(ob, tg)), e_own)),
-        Arith.nat_le_refl(tot))
-    case 1n+tw hws1:
-      +tot = Nat.add(br, dr)
-      +tg = M.pillar_to_give(br, dr, gb, gd)
-      +ob = Nat.sub(tot, tg)
-      +d = {1n+tw : Nat}
-      h_sum_le_div = sum_prop_div_le(ws, tg, tw)
-      h_mul_le = Arith.nat_mul_le_compat_l(tg, M.sum_nats(ws), d, hws1)
-      h_div_le_tg = nat_div_le_of_le_mul(Nat.mul(tg, M.sum_nats(ws)), tg, tw, h_mul_le)
-      h_backers_le_tg = Arith.nat_le_trans(
-        M.sum_nats(M.backer_payouts_go(ws, tg, d)),
-        Nat.div(Nat.mul(tg, M.sum_nats(ws)), d),
-        tg, h_sum_le_div, h_div_le_tg)
-      h_add = Arith.nat_add_le_compat_l(ob, M.sum_nats(M.backer_payouts_go(ws, tg, d)), tg, h_backers_le_tg)
-      e_tot = Laws.pillar_owner_plus_to_give_equals_total(br, dr, gb, gd, hgb, hgd)
-      %e_tot : {Nat.is_le(Nat.add(ob, M.sum_nats(M.backer_payouts_go(ws, tg, d))), _) == True{} : Bool}
-      h_add
-
-# Law 30: pillar_deleg_reward_monotone_in_produced
+# Law 16: pillar_deleg_reward_monotone_in_produced
 def Laws.pillar_deleg_reward_monotone_in_produced(d_mom, p1, p2, exp_n, w_p, b_exp, w_tot, hle):
   match exp_n w_tot:
     case 0n 0n:
@@ -2113,15 +2828,12 @@ def Laws.pillar_deleg_reward_monotone_in_produced(d_mom, p1, p2, exp_n, w_p, b_e
         Nat.div(Nat.mul(d_mom, Nat.mul(p2, k)), 1n+ep),
         wp, h_div1)
 
-# Law 31: pillar_full_production_bounded_by_epoch_deleg_pool
+# Law 17: pillar_full_production_bounded_by_epoch_deleg_pool
 def Laws.pillar_full_production_bounded_by_epoch_deleg_pool(d_mom, prod, ep, w_p, b_exp, wp, hpe, hww):
   +e = {1n+ep : Nat}
   +wt = {1n+wp : Nat}
   +pool = Nat.mul(d_mom, b_exp)
   +num = Nat.mul(d_mom, Nat.mul(prod, Nat.mul(w_p, b_exp)))
-  # Step 1: num = prod * (d_mom * (w_p * b_exp)) <= e * (d_mom * (w_p * b_exp))
-  # So num / e <= d_mom * (w_p * b_exp) = w_p * (d_mom * b_exp) <= wt * (d_mom * b_exp)
-  # So (num / e) / wt <= d_mom * b_exp!
   +mid = Nat.mul(d_mom, Nat.mul(w_p, b_exp))
   h1 = Arith.nat_mul_le_compat_l(d_mom, Nat.mul(prod, Nat.mul(w_p, b_exp)), Nat.mul(e, Nat.mul(w_p, b_exp)),
     Arith.nat_mul_le_compat_r(prod, e, Nat.mul(w_p, b_exp), hpe))
@@ -2145,8 +2857,7 @@ def Laws.pillar_full_production_bounded_by_epoch_deleg_pool(d_mom, prod, ep, w_p
   h1_m = Equal.trans(Bool, Nat.is_le(num, Nat.mul(mid, e)), Nat.is_le(num, Nat.mul(d_mom, Nat.mul(e, Nat.mul(w_p, b_exp)))), True{},
     cong(Nat, Bool, Nat.mul(mid, e), Nat.mul(d_mom, Nat.mul(e, Nat.mul(w_p, b_exp))), x => Nat.is_le(num, x),
       Equal.sym(Nat, Nat.mul(d_mom, Nat.mul(e, Nat.mul(w_p, b_exp))), Nat.mul(mid, e), e_rearr1)), h1)
-  h_div_e = nat_div_le_of_le_mul(num, mid, ep, h1_m)
-  # Now mid = d_mom * (w_p * b_exp) == pool * w_p <= pool * wt
+  h_div_e = Arith.nat_div_le_of_mul_le(num, mid, ep, h1_m)
   e_mid = Equal.trans(Nat,
     mid,
     Nat.mul(d_mom, Nat.mul(b_exp, w_p)),
@@ -2159,250 +2870,115 @@ def Laws.pillar_full_production_bounded_by_epoch_deleg_pool(d_mom, prod, ep, w_p
     True{},
     cong(Nat, Bool, mid, Nat.mul(pool, w_p), x => Nat.is_le(x, Nat.mul(pool, wt)), e_mid),
     Arith.nat_mul_le_compat_l(pool, w_p, wt, hww))
-  nat_div_le_of_le_mul(Nat.div(num, e), pool, wp, Arith.nat_le_trans(Nat.div(num, e), mid, Nat.mul(pool, wt), h_div_e, h_mid_le))
+  Arith.nat_div_le_of_mul_le(Nat.div(num, e), pool, wp, Arith.nat_le_trans(Nat.div(num, e), mid, Nat.mul(pool, wt), h_div_e, h_mid_le))
 
 # =============================================================================
-# Section 5 Proofs: Sentinel Strict `> 90%` Uptime & Distribution (Laws 32-37)
+# Section 5 Proofs: Sentinel Strict `> 90%` Uptime & Re-Registration (Laws 18-19)
 # =============================================================================
 
-law pick_bool_false_r:
+# Law 18: sentinel_uptime_eligible_iff
+law pick_bool_and_false:
   for a: Bool
   for b: Bool
-  for hb: {b == False{} : Bool}
-  {M.pick_bool(a, b, False{}) == False{} : Bool}
+  {M.pick_bool(a, b, False{}) == Bool.and(a, b) : Bool}
 
-def pick_bool_false_r(a, b, hb):
+def pick_bool_and_false(a, b):
   match a:
     case True{}:
-      hb
+      {==}
     case False{}:
       {==}
 
-# Law 32: sentinel_exact_90pct_not_eligible
-def Laws.sentinel_exact_90pct_not_eligible(k, start_t):
-  e_sub = Arith.add_sub_cancel_l(start_t, Nat.mul(9n, k))
+law nat_mul_lt_iff_r_go:
+  for lt: Bool
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  for hlt: {Nat.is_lt(a, b) == lt : Bool}
+  {Nat.is_lt(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == lt : Bool}
+
+def nat_mul_lt_iff_r_go(lt, a, b, dp, hlt):
+  match lt hlt:
+    case True{} ht:
+      +d = {1n+dp : Nat}
+      h_sa_le_b = Equal.trans(Bool,
+        Nat.is_le(1n+a, b), Nat.is_lt(a, b), True{},
+        Equal.sym(Bool, Nat.is_lt(a, b), Nat.is_le(1n+a, b), Arith.nat_lt_to_succ_le(a, b)),
+        ht)
+      h_mul_le = Arith.nat_mul_le_compat_r(1n+a, b, d, h_sa_le_b)
+      h_lt_step = Arith.nat_lt_add_r(Nat.mul(a, d), dp)
+      Arith.nat_lt_trans_le(Nat.mul(a, d), Nat.mul(1n+a, d), Nat.mul(b, d), h_lt_step, h_mul_le)
+    case False{} hf:
+      +d = {1n+dp : Nat}
+      h_b_le_a = Arith.nat_lt_false_implies_le(a, b, hf)
+      h_mul_le = Arith.nat_mul_le_compat_r(b, a, d, h_b_le_a)
+      Arith.nat_lt_false_of_le(Nat.mul(a, d), Nat.mul(b, d), h_mul_le)
+
+law nat_mul_lt_iff_r:
+  for +a: Nat
+  for +b: Nat
+  for +dp: Nat
+  {Nat.is_lt(Nat.mul(a, 1n+dp), Nat.mul(b, 1n+dp)) == Nat.is_lt(a, b) : Bool}
+
+def nat_mul_lt_iff_r(a, b, dp):
+  nat_mul_lt_iff_r_go(Nat.is_lt(a, b), a, b, dp, {==})
+
+def Laws.sentinel_uptime_eligible_iff(day_secs, start_t, end_t):
+  +delta = Nat.sub(end_t, start_t)
   e_lhs = Equal.trans(Nat,
-    Nat.mul(Nat.mul(10n, k), 90n),
-    Nat.mul(10n, Nat.mul(k, 90n)),
-    Nat.mul(900n, k),
-    Arith.mul_assoc(10n, k, 90n),
-    Equal.trans(Nat,
-      Nat.mul(10n, Nat.mul(k, 90n)),
-      Nat.mul(10n, Nat.mul(90n, k)),
-      Nat.mul(900n, k),
-      cong(Nat, Nat, Nat.mul(k, 90n), Nat.mul(90n, k), x => Nat.mul(10n, x), Arith.mul_comm(k, 90n)),
-      Equal.sym(Nat, Nat.mul(900n, k), Nat.mul(10n, Nat.mul(90n, k)), Arith.mul_assoc(10n, 90n, k))))
+    Nat.mul(day_secs, 90n),
+    Nat.mul(Nat.mul(day_secs, 9n), 10n),
+    Nat.mul(Nat.mul(9n, day_secs), 10n),
+    Equal.sym(Nat, Nat.mul(Nat.mul(day_secs, 9n), 10n), Nat.mul(day_secs, 90n), Arith.mul_assoc(day_secs, 9n, 10n)),
+    cong(Nat, Nat, Nat.mul(day_secs, 9n), Nat.mul(9n, day_secs), x => Nat.mul(x, 10n), Arith.mul_comm(day_secs, 9n)))
   e_rhs = Equal.trans(Nat,
-    Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n),
-    Nat.mul(Nat.mul(9n, k), 100n),
-    Nat.mul(900n, k),
-    cong(Nat, Nat, Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), Nat.mul(9n, k), x => Nat.mul(x, 100n), e_sub),
-    Equal.trans(Nat,
-      Nat.mul(Nat.mul(9n, k), 100n),
-      Nat.mul(9n, Nat.mul(k, 100n)),
-      Nat.mul(900n, k),
-      Arith.mul_assoc(9n, k, 100n),
-      Equal.trans(Nat,
-        Nat.mul(9n, Nat.mul(k, 100n)),
-        Nat.mul(9n, Nat.mul(100n, k)),
-        Nat.mul(900n, k),
-        cong(Nat, Nat, Nat.mul(k, 100n), Nat.mul(100n, k), x => Nat.mul(9n, x), Arith.mul_comm(k, 100n)),
-        Equal.sym(Nat, Nat.mul(900n, k), Nat.mul(9n, Nat.mul(100n, k)), Arith.mul_assoc(9n, 100n, k)))))
-  h_lt_f = Equal.trans(Bool,
-    Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n)),
-    Nat.is_lt(Nat.mul(900n, k), Nat.mul(900n, k)),
-    False{},
+    Nat.mul(delta, 100n),
+    Nat.mul(Nat.mul(delta, 10n), 10n),
+    Nat.mul(Nat.mul(10n, delta), 10n),
+    Equal.sym(Nat, Nat.mul(Nat.mul(delta, 10n), 10n), Nat.mul(delta, 100n), Arith.mul_assoc(delta, 10n, 10n)),
+    cong(Nat, Nat, Nat.mul(delta, 10n), Nat.mul(10n, delta), x => Nat.mul(x, 10n), Arith.mul_comm(delta, 10n)))
+  e_cmp = Equal.trans(Bool,
+    Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n)),
+    Nat.is_lt(Nat.mul(Nat.mul(9n, day_secs), 10n), Nat.mul(Nat.mul(10n, delta), 10n)),
+    Nat.is_lt(Nat.mul(9n, day_secs), Nat.mul(10n, delta)),
     Equal.trans(Bool,
-      Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n)),
-      Nat.is_lt(Nat.mul(900n, k), Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n)),
-      Nat.is_lt(Nat.mul(900n, k), Nat.mul(900n, k)),
-      cong(Nat, Bool, Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(900n, k),
-        x => Nat.is_lt(x, Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n)), e_lhs),
-      cong(Nat, Bool, Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n), Nat.mul(900n, k),
-        y => Nat.is_lt(Nat.mul(900n, k), y), e_rhs)),
-    Arith.nat_lt_irrefl(Nat.mul(900n, k)))
-  pick_bool_false_r(
-    Nat.is_lt(start_t, Nat.add(start_t, Nat.mul(9n, k))),
-    Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(Nat.add(start_t, Nat.mul(9n, k)), start_t), 100n)),
-    h_lt_f)
+      Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n)),
+      Nat.is_lt(Nat.mul(Nat.mul(9n, day_secs), 10n), Nat.mul(delta, 100n)),
+      Nat.is_lt(Nat.mul(Nat.mul(9n, day_secs), 10n), Nat.mul(Nat.mul(10n, delta), 10n)),
+      cong(Nat, Bool, Nat.mul(day_secs, 90n), Nat.mul(Nat.mul(9n, day_secs), 10n), x => Nat.is_lt(x, Nat.mul(delta, 100n)), e_lhs),
+      cong(Nat, Bool, Nat.mul(delta, 100n), Nat.mul(Nat.mul(10n, delta), 10n), y => Nat.is_lt(Nat.mul(Nat.mul(9n, day_secs), 10n), y), e_rhs)),
+    nat_mul_lt_iff_r(Nat.mul(9n, day_secs), Nat.mul(10n, delta), 9n))
+  Equal.trans(Bool,
+    M.pick_bool(Nat.is_lt(start_t, end_t), Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n)), False{}),
+    Bool.and(Nat.is_lt(start_t, end_t), Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n))),
+    Bool.and(Nat.is_lt(start_t, end_t), Nat.is_lt(Nat.mul(9n, day_secs), Nat.mul(10n, delta))),
+    pick_bool_and_false(Nat.is_lt(start_t, end_t), Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n))),
+    cong(Bool, Bool, Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(delta, 100n)),
+      Nat.is_lt(Nat.mul(9n, day_secs), Nat.mul(10n, delta)),
+      x => Bool.and(Nat.is_lt(start_t, end_t), x), e_cmp))
 
-# Law 33: sentinel_above_90pct_is_eligible
-def Laws.sentinel_above_90pct_is_eligible(k, start_t, extra):
-  +delta = Nat.add(Nat.mul(9n, k), 1n+extra)
-  +end_t = Nat.add(start_t, delta)
-  # 1. start_t < end_t (since delta = 9k + (1+extra) = 1 + (9k + extra))
-  +m0 = Nat.add(Nat.mul(9n, k), extra)
-  e_end_comm = Equal.trans(Nat,
-    end_t,
-    Nat.add(start_t, 1n+m0),
-    Nat.add(1n+m0, start_t),
-    cong(Nat, Nat, delta, 1n+m0, x => Nat.add(start_t, x), Arith.add_succ_r(Nat.mul(9n, k), extra)),
-    Arith.add_comm(start_t, 1n+m0))
-  h_pos = Equal.trans(Bool,
-    Nat.is_lt(start_t, end_t),
-    Nat.is_lt(start_t, Nat.add(1n+m0, start_t)),
-    True{},
-    cong(Nat, Bool, end_t, Nat.add(1n+m0, start_t), x => Nat.is_lt(start_t, x), e_end_comm),
-    Arith.nat_lt_add_r(start_t, m0))
-  # 2. (10*k)*90 = 900*k < (end_t - start_t)*100 = (1 + (99 + extra*100)) + 900*k
-  e_sub = Arith.add_sub_cancel_l(start_t, delta)
-  e_lhs = Equal.trans(Nat,
-    Nat.mul(Nat.mul(10n, k), 90n),
-    Nat.mul(10n, Nat.mul(k, 90n)),
-    Nat.mul(900n, k),
-    Arith.mul_assoc(10n, k, 90n),
-    Equal.trans(Nat,
-      Nat.mul(10n, Nat.mul(k, 90n)),
-      Nat.mul(10n, Nat.mul(90n, k)),
-      Nat.mul(900n, k),
-      cong(Nat, Nat, Nat.mul(k, 90n), Nat.mul(90n, k), x => Nat.mul(10n, x), Arith.mul_comm(k, 90n)),
-      Equal.sym(Nat, Nat.mul(900n, k), Nat.mul(10n, Nat.mul(90n, k)), Arith.mul_assoc(10n, 90n, k))))
-  e_9k100 = Equal.trans(Nat,
-    Nat.mul(Nat.mul(9n, k), 100n),
-    Nat.mul(9n, Nat.mul(k, 100n)),
-    Nat.mul(900n, k),
-    Arith.mul_assoc(9n, k, 100n),
-    Equal.trans(Nat,
-      Nat.mul(9n, Nat.mul(k, 100n)),
-      Nat.mul(9n, Nat.mul(100n, k)),
-      Nat.mul(900n, k),
-      cong(Nat, Nat, Nat.mul(k, 100n), Nat.mul(100n, k), x => Nat.mul(9n, x), Arith.mul_comm(k, 100n)),
-      Equal.sym(Nat, Nat.mul(900n, k), Nat.mul(9n, Nat.mul(100n, k)), Arith.mul_assoc(9n, 100n, k))))
-  +m1 = Nat.add(99n, Nat.mul(extra, 100n))
-  e_rhs = Equal.trans(Nat,
-    Nat.mul(Nat.sub(end_t, start_t), 100n),
-    Nat.add(Nat.mul(900n, k), 1n+m1),
-    Nat.add(1n+m1, Nat.mul(900n, k)),
-    Equal.trans(Nat,
-      Nat.mul(Nat.sub(end_t, start_t), 100n),
-      Nat.mul(delta, 100n),
-      Nat.add(Nat.mul(900n, k), 1n+m1),
-      cong(Nat, Nat, Nat.sub(end_t, start_t), delta, x => Nat.mul(x, 100n), e_sub),
-      Equal.trans(Nat,
-        Nat.mul(delta, 100n),
-        Nat.add(Nat.mul(Nat.mul(9n, k), 100n), Nat.mul(1n+extra, 100n)),
-        Nat.add(Nat.mul(900n, k), 1n+m1),
-        Arith.mul_add_distr_r(Nat.mul(9n, k), 1n+extra, 100n),
-        cong(Nat, Nat, Nat.mul(Nat.mul(9n, k), 100n), Nat.mul(900n, k), x => Nat.add(x, Nat.mul(1n+extra, 100n)), e_9k100))),
-    Arith.add_comm(Nat.mul(900n, k), 1n+m1))
-  h_gt90 = Equal.trans(Bool,
-    Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(end_t, start_t), 100n)),
-    Nat.is_lt(Nat.mul(900n, k), Nat.add(1n+m1, Nat.mul(900n, k))),
-    True{},
-    Equal.trans(Bool,
-      Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(end_t, start_t), 100n)),
-      Nat.is_lt(Nat.mul(900n, k), Nat.mul(Nat.sub(end_t, start_t), 100n)),
-      Nat.is_lt(Nat.mul(900n, k), Nat.add(1n+m1, Nat.mul(900n, k))),
-      cong(Nat, Bool, Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(900n, k),
-        x => Nat.is_lt(x, Nat.mul(Nat.sub(end_t, start_t), 100n)), e_lhs),
-      cong(Nat, Bool, Nat.mul(Nat.sub(end_t, start_t), 100n), Nat.add(1n+m1, Nat.mul(900n, k)),
-        y => Nat.is_lt(Nat.mul(900n, k), y), e_rhs)),
-    Arith.nat_lt_add_r(Nat.mul(900n, k), m1))
-  %sym_t(Nat.is_lt(start_t, end_t), h_pos) :
-    {M.pick_bool(_, Nat.is_lt(Nat.mul(Nat.mul(10n, k), 90n), Nat.mul(Nat.sub(end_t, start_t), 100n)), M.sentinel_nonpos_result()) == True{} : Bool}
-  h_gt90
-
-# Law 34: sentinel_nonpositive_interval_not_eligible
-def Laws.sentinel_nonpositive_interval_not_eligible(day_secs, start_t, end_t, hle):
-  %sym_f(Nat.is_lt(start_t, end_t), Arith.nat_lt_false_of_le(start_t, end_t, hle)) :
-    {M.pick_bool(_, Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(Nat.sub(end_t, start_t), 100n)), M.sentinel_nonpos_result()) == False{} : Bool}
-  {==}
-
-law pick_bool_true_elim:
-  for a: Bool
-  for b: Bool
-  for -R: Type
-  for h: {M.pick_bool(a, b, False{}) == True{} : Bool}
-  ({a == True{} : Bool} -> {b == True{} : Bool} -> R) -> R
-
-def pick_bool_true_elim(a, b, R, h):
-  match a:
-    case False{}:
-      k => Arith.absurd(R, Arith.bool_false_ne_true(h))
-    case True{}:
-      k => k({==}, h)
-
-# Law 35: sentinel_uptime_monotone_in_end
-def Laws.sentinel_uptime_monotone_in_end(day_secs, start_t, e1, e2, hle, helig):
-  dup_k(Bool, Nat.is_le(e1, e2), True{},
-    {M.sentinel_uptime_eligible(day_secs, start_t, e2) == True{} : Bool}, hle)(h1 => h2 =>
-      pick_bool_true_elim(Nat.is_lt(start_t, e1), Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(Nat.sub(e1, start_t), 100n)),
-        {M.sentinel_uptime_eligible(day_secs, start_t, e2) == True{} : Bool}, helig)(hpos1 => hgt1 =>
-          hpos2 = Arith.nat_lt_trans_le(start_t, e1, e2, hpos1, h1)
-          hsub = nat_sub_monotone_l(e1, e2, start_t, h2)
-          hmul = Arith.nat_mul_le_compat_r(Nat.sub(e1, start_t), Nat.sub(e2, start_t), 100n, hsub)
-          hgt2 = Arith.nat_lt_trans_le(Nat.mul(day_secs, 90n), Nat.mul(Nat.sub(e1, start_t), 100n), Nat.mul(Nat.sub(e2, start_t), 100n), hgt1, hmul)
-          %sym_t(Nat.is_lt(start_t, e2), hpos2) :
-            {M.pick_bool(_, Nat.is_lt(Nat.mul(day_secs, 90n), Nat.mul(Nat.sub(e2, start_t), 100n)), M.sentinel_nonpos_result()) == True{} : Bool}
-          hgt2))
-
-# Law 36: sentinel_equal_distribution_conserves_pools
-def Laws.sentinel_equal_distribution_conserves_pools(z_tot, q_tot, c):
-  match c:
-    case 0n:
-      (Arith.nat_le_zero(z_tot), (Arith.nat_le_zero(q_tot), ({==}, {==})))
-    case 1n+cp:
-      (nat_div_mul_le(z_tot, cp),
-       (nat_div_mul_le(q_tot, cp),
-        ({==}, {==})))
-
-# Law 37: sentinel_revoked_address_cannot_reregister
+# Law 19: sentinel_revoked_address_cannot_reregister
 def Laws.sentinel_revoked_address_cannot_reregister(znn_amt, req_znn):
   {==}
 
 # =============================================================================
-# Section 6 Proofs: Stake Duration Weighting & Epoch Share Distribution (Laws 38-43)
+# Section 6 Proofs: Stake Duration Weighting & Pruning (Laws 20-22)
 # =============================================================================
 
-# Law 38: stake_1_month_weight_equals_amount
-def Laws.stake_1_month_weight_equals_amount(amt):
-  nat_div_mul_cancel_l(9n, amt)
+# Law 20: stake_weight_monotone_in_months_and_amount
+def Laws.stake_weight_monotone_in_months_and_amount(a1, a2, m1, m2):
+  ({==},
+   ha => hm =>
+     h_m = Arith.nat_add_le_compat_l(9n, m1, m2, hm)
+     h_mul1 = Arith.nat_mul_le_compat_r(Nat.add(9n, m1), Nat.add(9n, m2), a1, h_m)
+     h_mul2 = Arith.nat_mul_le_compat_l(Nat.add(9n, m2), a1, a2, ha)
+     nat_div_monotone(
+       Nat.mul(Nat.add(9n, m1), a1),
+       Nat.mul(Nat.add(9n, m2), a2),
+       9n,
+       Arith.nat_le_trans(Nat.mul(Nat.add(9n, m1), a1), Nat.mul(Nat.add(9n, m2), a1), Nat.mul(Nat.add(9n, m2), a2), h_mul1, h_mul2)))
 
-# Law 39: stake_12_month_weight_21_tenths
-def Laws.stake_12_month_weight_21_tenths(amt, k):
-  e_rearr = Equal.trans(Nat,
-    Nat.mul(21n, Nat.mul(10n, k)),
-    Nat.mul(Nat.mul(21n, 10n), k),
-    Nat.mul(10n, Nat.mul(21n, k)),
-    Equal.sym(Nat, Nat.mul(Nat.mul(21n, 10n), k), Nat.mul(21n, Nat.mul(10n, k)), Arith.mul_assoc(21n, 10n, k)),
-    Equal.trans(Nat,
-      Nat.mul(Nat.mul(21n, 10n), k),
-      Nat.mul(Nat.mul(10n, 21n), k),
-      Nat.mul(10n, Nat.mul(21n, k)),
-      cong(Nat, Nat, Nat.mul(21n, 10n), Nat.mul(10n, 21n), x => Nat.mul(x, k), Arith.mul_comm(21n, 10n)),
-      Arith.mul_assoc(10n, 21n, k)))
-  p2 = Equal.trans(Nat,
-    Nat.div(Nat.mul(21n, Nat.mul(10n, k)), 10n),
-    Nat.div(Nat.mul(10n, Nat.mul(21n, k)), 10n),
-    Nat.mul(21n, k),
-    cong(Nat, Nat, Nat.mul(21n, Nat.mul(10n, k)), Nat.mul(10n, Nat.mul(21n, k)), x => Nat.div(x, 10n), e_rearr),
-    nat_div_mul_cancel_l(9n, Nat.mul(21n, k)))
-  ({==}, p2)
-
-# Law 40: stake_weight_monotone_in_months_and_amount
-def Laws.stake_weight_monotone_in_months_and_amount(a1, a2, m1, m2, ha, hm):
-  h_m = Arith.nat_add_le_compat_l(9n, m1, m2, hm)
-  h_mul1 = Arith.nat_mul_le_compat_r(Nat.add(9n, m1), Nat.add(9n, m2), a1, h_m)
-  h_mul2 = Arith.nat_mul_le_compat_l(Nat.add(9n, m2), a1, a2, ha)
-  nat_div_monotone(
-    Nat.mul(Nat.add(9n, m1), a1),
-    Nat.mul(Nat.add(9n, m2), a2),
-    9n,
-    Arith.nat_le_trans(Nat.mul(Nat.add(9n, m1), a1), Nat.mul(Nat.add(9n, m2), a1), Nat.mul(Nat.add(9n, m2), a2), h_mul1, h_mul2))
-
-# Law 41: stake_distribution_conserves_qsr_pool
-def Laws.stake_distribution_conserves_qsr_pool(q_tot, ws, sum_w, hws):
-  match sum_w hws:
-    case 0n _:
-      (Arith.nat_le_zero(q_tot), {==})
-    case 1n+sp hws1:
-      h_sum = sum_stake_div_le(ws, q_tot, sp)
-      h_mul = Arith.nat_mul_le_compat_l(q_tot, M.sum_nats(ws), 1n+sp, hws1)
-      h_div = nat_div_le_of_le_mul(Nat.mul(q_tot, M.sum_nats(ws)), q_tot, sp, h_mul)
-      (Arith.nat_le_trans(M.sum_nats(M.stake_payouts_go(ws, q_tot, 1n+sp)), Nat.div(Nat.mul(q_tot, M.sum_nats(ws)), 1n+sp), q_tot, h_sum, h_div),
-       {==})
-
-# Law 42: stake_revoked_before_epoch_earns_zero
+# Law 21: stake_revoked_before_epoch_earns_zero
 def Laws.stake_revoked_before_epoch_earns_zero(w, st, rp, s_ep, e_ep, hle):
   +hi = M.nat_min(e_ep, 1n+rp)
   +lo = M.nat_max(s_ep, st)
@@ -2412,50 +2988,346 @@ def Laws.stake_revoked_before_epoch_earns_zero(w, st, rp, s_ep, e_ep, hle):
   e_sub0 = nat_sub_zero_of_le(hi, lo, h_hi_le_lo)
   cong(Nat, Nat, Nat.sub(hi, lo), 0n, x => Nat.mul(x, w), e_sub0)
 
-# Law 43: stake_prune_post_dp_vs_pre_dp_when_zero_sum
+# Law 22: stake_prune_post_dp_vs_pre_dp_when_zero_sum
 def Laws.stake_prune_post_dp_vs_pre_dp_when_zero_sum(rp, e_ep, hlt):
   (Arith.bool_and_intro(Nat.is_lt(1n+rp, e_ep), True{}, hlt, {==}),
    (bool_and_false_r(Nat.is_lt(1n+rp, e_ep), False{}, {==}),
     {==}))
 
 # =============================================================================
-# Section 7 Proofs: MaxRewardEpochsPerCall = 50 Cap & Update Delays (Laws 44-47)
+# Section 7 Proofs: Unified Pro-Rata & Floored-Average Conservation (Law 23)
 # =============================================================================
 
-# Law 44: update_height_gap_enforced
+law sum_nats_eq_arith_sum:
+  for xs: List<&2, Nat>
+  {M.sum_nats(xs) == Arith.nat_list_sum(xs) : Nat}
+
+def sum_nats_eq_arith_sum(xs):
+  match xs:
+    case Nil{}:
+      {==}
+    case h <> t:
+      cong(Nat, Nat, M.sum_nats(t), Arith.nat_list_sum(t), x => Nat.add(h, x), sum_nats_eq_arith_sum(t))
+
+def ones_list(n: Nat) -> List<&2, Nat>:
+  match n:
+    case 0n:
+      Nil{}
+    case 1n+np:
+      1n <> ones_list(np)
+
+law arith_sum_ones:
+  for n: Nat
+  {Arith.nat_list_sum(ones_list(n)) == n : Nat}
+
+def arith_sum_ones(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+np:
+      cong(Nat, Nat, Arith.nat_list_sum(ones_list(np)), np, x => 1n+x, arith_sum_ones(np))
+
+law arith_sum_pro_rata_ones:
+  for n: Nat
+  for +pool: Nat
+  for +dp: Nat
+  {Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(n), pool, 1n+dp)) == Nat.mul(n, Nat.div(pool, 1n+dp)) : Nat}
+
+def arith_sum_pro_rata_ones(n, pool, dp):
+  match n:
+    case 0n:
+      {==}
+    case 1n+np:
+      +d = {1n+dp : Nat}
+      e_p1 = cong(Nat, Nat, Nat.mul(pool, 1n), pool, x => Nat.div(x, d), Arith.mul_one_r(pool))
+      Equal.trans(Nat,
+        Nat.add(Nat.div(Nat.mul(pool, 1n), d), Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(np), pool, d))),
+        Nat.add(Nat.div(pool, d), Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(np), pool, d))),
+        Nat.add(Nat.div(pool, d), Nat.mul(np, Nat.div(pool, d))),
+        cong(Nat, Nat, Nat.div(Nat.mul(pool, 1n), d), Nat.div(pool, d),
+          x => Nat.add(x, Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(np), pool, d))), e_p1),
+        cong(Nat, Nat, Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(np), pool, d)),
+          Nat.mul(np, Nat.div(pool, d)),
+          x => Nat.add(Nat.div(pool, d), x),
+          arith_sum_pro_rata_ones(np, pool, dp)))
+
+law equal_share_pos_conserves_pool:
+  for +pool: Nat
+  for +cp: Nat
+  {Nat.is_le(Nat.mul(Nat.div(pool, 1n+cp), 1n+cp), pool) == True{} : Bool}
+
+def equal_share_pos_conserves_pool(pool, cp):
+  +c = {1n+cp : Nat}
+  h_sum_le = Equal.trans(Bool,
+    Nat.is_le(Arith.nat_list_sum(ones_list(c)), c),
+    Nat.is_le(c, c),
+    True{},
+    cong(Nat, Bool, Arith.nat_list_sum(ones_list(c)), c, x => Nat.is_le(x, c), arith_sum_ones(c)),
+    Arith.nat_le_refl(c))
+  h_pro = Arith.share_distribution_conserves_pool(pool, ones_list(c), c, h_sum_le)
+  e_eq = Equal.trans(Nat,
+    Nat.mul(Nat.div(pool, c), c),
+    Nat.mul(c, Nat.div(pool, c)),
+    Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(c), pool, c)),
+    Arith.mul_comm(Nat.div(pool, c), c),
+    Equal.sym(Nat, Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(c), pool, c)),
+      Nat.mul(c, Nat.div(pool, c)), arith_sum_pro_rata_ones(c, pool, cp)))
+  Equal.trans(Bool,
+    Nat.is_le(Nat.mul(Nat.div(pool, c), c), pool),
+    Nat.is_le(Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(c), pool, c)), pool),
+    True{},
+    cong(Nat, Bool, Nat.mul(Nat.div(pool, c), c), Arith.nat_list_sum(Arith.pro_rata_shares_pos(ones_list(c), pool, c)),
+      x => Nat.is_le(x, pool), e_eq),
+    h_pro)
+
+law sentinel_dist_conserves_znn:
+  for +br: Nat
+  for +dr: Nat
+  for +c: Nat
+  {Nat.is_le(Nat.mul(M.sshare_znn(M.sentinel_distribute(br, dr, c)), c), br) == True{} : Bool}
+
+def sentinel_dist_conserves_znn(br, dr, c):
+  match c:
+    case 0n:
+      Arith.nat_le_zero(br)
+    case 1n+cp:
+      equal_share_pos_conserves_pool(br, cp)
+
+law sentinel_dist_conserves_qsr:
+  for +br: Nat
+  for +dr: Nat
+  for +c: Nat
+  {Nat.is_le(Nat.mul(M.sshare_qsr(M.sentinel_distribute(br, dr, c)), c), dr) == True{} : Bool}
+
+def sentinel_dist_conserves_qsr(br, dr, c):
+  match c:
+    case 0n:
+      Arith.nat_le_zero(dr)
+    case 1n+cp:
+      equal_share_pos_conserves_pool(dr, cp)
+
+law stake_payouts_eq_pro_rata:
+  for ws: List<&2, Nat>
+  for +q_tot: Nat
+  for +sp: Nat
+  {M.stake_payouts_go(ws, q_tot, 1n+sp) == Arith.pro_rata_shares_pos(ws, q_tot, 1n+sp) : List<&2, Nat>}
+
+def stake_payouts_eq_pro_rata(ws, q_tot, sp):
+  match ws:
+    case Nil{}:
+      {==}
+    case w <> rest:
+      cong(List<&2, Nat>, List<&2, Nat>,
+        M.stake_payouts_go(rest, q_tot, 1n+sp), Arith.pro_rata_shares_pos(rest, q_tot, 1n+sp),
+        rs => Nat.div(Nat.mul(q_tot, w), 1n+sp) <> rs,
+        stake_payouts_eq_pro_rata(rest, q_tot, sp))
+
+law stake_dist_conserves:
+  for +dr: Nat
+  for +ws: List<&2, Nat>
+  for +sum_w: Nat
+  for hws: {Nat.is_le(M.sum_nats(ws), sum_w) == True{} : Bool}
+  {Nat.is_le(M.sum_nats(M.stake_distribute(dr, ws, sum_w)), dr) == True{} : Bool}
+
+def stake_dist_conserves(dr, ws, sum_w, hws):
+  match sum_w hws:
+    case 0n _:
+      Arith.nat_le_zero(dr)
+    case 1n+sp hws1:
+      h_ws_arith = Equal.trans(Bool,
+        Nat.is_le(Arith.nat_list_sum(ws), 1n+sp),
+        Nat.is_le(M.sum_nats(ws), 1n+sp),
+        True{},
+        cong(Nat, Bool, Arith.nat_list_sum(ws), M.sum_nats(ws), x => Nat.is_le(x, 1n+sp),
+          Equal.sym(Nat, M.sum_nats(ws), Arith.nat_list_sum(ws), sum_nats_eq_arith_sum(ws))),
+        hws1)
+      h_pro = Arith.share_distribution_conserves_pool(dr, ws, 1n+sp, h_ws_arith)
+      e_sum = Equal.trans(Nat,
+        M.sum_nats(M.stake_payouts_go(ws, dr, 1n+sp)),
+        Arith.nat_list_sum(M.stake_payouts_go(ws, dr, 1n+sp)),
+        Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, dr, 1n+sp)),
+        sum_nats_eq_arith_sum(M.stake_payouts_go(ws, dr, 1n+sp)),
+        cong(List<&2, Nat>, Nat, M.stake_payouts_go(ws, dr, 1n+sp), Arith.pro_rata_shares_pos(ws, dr, 1n+sp),
+          xs => Arith.nat_list_sum(xs), stake_payouts_eq_pro_rata(ws, dr, sp)))
+      Equal.trans(Bool,
+        Nat.is_le(M.sum_nats(M.stake_payouts_go(ws, dr, 1n+sp)), dr),
+        Nat.is_le(Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, dr, 1n+sp)), dr),
+        True{},
+        cong(Nat, Bool, M.sum_nats(M.stake_payouts_go(ws, dr, 1n+sp)), Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, dr, 1n+sp)),
+          x => Nat.is_le(x, dr), e_sum),
+        h_pro)
+
+law backer_payouts_eq_pro_rata:
+  for ws: List<&2, Nat>
+  for +tg: Nat
+  for +tw: Nat
+  {M.backer_payouts_go(ws, tg, 1n+tw) == Arith.pro_rata_shares_pos(ws, tg, 1n+tw) : List<&2, Nat>}
+
+def backer_payouts_eq_pro_rata(ws, tg, tw):
+  match ws:
+    case Nil{}:
+      {==}
+    case w <> rest:
+      cong(List<&2, Nat>, List<&2, Nat>,
+        M.backer_payouts_go(rest, tg, 1n+tw), Arith.pro_rata_shares_pos(rest, tg, 1n+tw),
+        rs => Nat.div(Nat.mul(tg, w), 1n+tw) <> rs,
+        backer_payouts_eq_pro_rata(rest, tg, tw))
+
+law pillar_split_conserves:
+  for +br: Nat
+  for +dr: Nat
+  for +gb: Nat
+  for +gd: Nat
+  for +sum_w: Nat
+  for +ws: List<&2, Nat>
+  for hgb: {Nat.is_le(gb, 100n) == True{} : Bool}
+  for hgd: {Nat.is_le(gd, 100n) == True{} : Bool}
+  for hws: {Nat.is_le(M.sum_nats(ws), sum_w) == True{} : Bool}
+  {Nat.is_le(
+     Nat.add(M.psplit_owner(M.pillar_split(br, dr, gb, gd, sum_w, ws)),
+       M.sum_nats(M.psplit_backers(M.pillar_split(br, dr, gb, gd, sum_w, ws)))),
+     Nat.add(br, dr)) == True{} : Bool}
+
+def pillar_split_conserves(br, dr, gb, gd, sum_w, ws, hgb, hgd, hws):
+  match sum_w hws:
+    case 0n _:
+      +tot = Nat.add(br, dr)
+      +tg = M.pillar_to_give(br, dr, gb, gd)
+      +ob = Nat.sub(tot, tg)
+      e_own = pillar_owner_plus_tg_eq(br, dr, gb, gd, hgb, hgd)
+      Equal.trans(Bool,
+        Nat.is_le(Nat.add(Nat.add(ob, tg), 0n), tot),
+        Nat.is_le(tot, tot),
+        True{},
+        cong(Nat, Bool, Nat.add(Nat.add(ob, tg), 0n), tot, x => Nat.is_le(x, tot),
+          Equal.trans(Nat, Nat.add(Nat.add(ob, tg), 0n), Nat.add(ob, tg), tot, Arith.add_zero_r(Nat.add(ob, tg)), e_own)),
+        Arith.nat_le_refl(tot))
+    case 1n+tw hws1:
+      +tot = Nat.add(br, dr)
+      +tg = M.pillar_to_give(br, dr, gb, gd)
+      +ob = Nat.sub(tot, tg)
+      +d = {1n+tw : Nat}
+      h_ws_arith = Equal.trans(Bool,
+        Nat.is_le(Arith.nat_list_sum(ws), d),
+        Nat.is_le(M.sum_nats(ws), d),
+        True{},
+        cong(Nat, Bool, Arith.nat_list_sum(ws), M.sum_nats(ws), x => Nat.is_le(x, d),
+          Equal.sym(Nat, M.sum_nats(ws), Arith.nat_list_sum(ws), sum_nats_eq_arith_sum(ws))),
+        hws1)
+      h_pro = Arith.share_distribution_conserves_pool(tg, ws, d, h_ws_arith)
+      e_sum = Equal.trans(Nat,
+        M.sum_nats(M.backer_payouts_go(ws, tg, d)),
+        Arith.nat_list_sum(M.backer_payouts_go(ws, tg, d)),
+        Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, tg, d)),
+        sum_nats_eq_arith_sum(M.backer_payouts_go(ws, tg, d)),
+        cong(List<&2, Nat>, Nat, M.backer_payouts_go(ws, tg, d), Arith.pro_rata_shares_pos(ws, tg, d),
+          xs => Arith.nat_list_sum(xs), backer_payouts_eq_pro_rata(ws, tg, tw)))
+      h_backers_le_tg = Equal.trans(Bool,
+        Nat.is_le(M.sum_nats(M.backer_payouts_go(ws, tg, d)), tg),
+        Nat.is_le(Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, tg, d)), tg),
+        True{},
+        cong(Nat, Bool, M.sum_nats(M.backer_payouts_go(ws, tg, d)), Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, tg, d)),
+          x => Nat.is_le(x, tg), e_sum),
+        h_pro)
+      h_add = Arith.nat_add_le_compat_l(ob, M.sum_nats(M.backer_payouts_go(ws, tg, d)), tg, h_backers_le_tg)
+      e_tot = pillar_owner_plus_tg_eq(br, dr, gb, gd, hgb, hgd)
+      %e_tot : {Nat.is_le(Nat.add(ob, M.sum_nats(M.backer_payouts_go(ws, tg, d))), _) == True{} : Bool}
+      h_add
+
+def row_sums(rows: List<&2, List<&2, Nat>>) -> List<&2, Nat>:
+  match rows:
+    case Nil{}:
+      Nil{}
+    case ws <> rest:
+      M.sum_nats(ws) <> row_sums(rest)
+
+law sum_all_rows_eq_arith:
+  for rows: List<&2, List<&2, Nat>>
+  {M.sum_all_rows(rows) == Arith.nat_list_sum(row_sums(rows)) : Nat}
+
+def sum_all_rows_eq_arith(rows):
+  match rows:
+    case Nil{}:
+      {==}
+    case ws <> rest:
+      cong(Nat, Nat, M.sum_all_rows(rest), Arith.nat_list_sum(row_sums(rest)),
+        x => Nat.add(M.sum_nats(ws), x), sum_all_rows_eq_arith(rest))
+
+law sum_backer_avgs_eq_arith:
+  for rows: List<&2, List<&2, Nat>>
+  for +ntp: Nat
+  {M.sum_backer_avgs(rows, 1n+ntp) == Arith.nat_list_sum(Arith.map_div(row_sums(rows), 1n+ntp)) : Nat}
+
+def sum_backer_avgs_eq_arith(rows, ntp):
+  match rows:
+    case Nil{}:
+      {==}
+    case ws <> rest:
+      cong(Nat, Nat, M.sum_backer_avgs(rest, 1n+ntp), Arith.nat_list_sum(Arith.map_div(row_sums(rest), 1n+ntp)),
+        x => Nat.add(Nat.div(M.sum_nats(ws), 1n+ntp), x), sum_backer_avgs_eq_arith(rest, ntp))
+
+law backer_avgs_conserve_total:
+  for +rows: List<&2, List<&2, Nat>>
+  for +ntp: Nat
+  {Nat.is_le(M.sum_backer_avgs(rows, 1n+ntp), Nat.div(M.sum_all_rows(rows), 1n+ntp)) == True{} : Bool}
+
+def backer_avgs_conserve_total(rows, ntp):
+  +d = {1n+ntp : Nat}
+  +rs = row_sums(rows)
+  h_gen = Arith.floor_div_list_sum_le(rs, ntp)
+  Equal.trans(Bool,
+    Nat.is_le(M.sum_backer_avgs(rows, d), Nat.div(M.sum_all_rows(rows), d)),
+    Nat.is_le(Arith.nat_list_sum(Arith.map_div(rs, d)), Nat.div(Arith.nat_list_sum(rs), d)),
+    True{},
+    Equal.trans(Bool,
+      Nat.is_le(M.sum_backer_avgs(rows, d), Nat.div(M.sum_all_rows(rows), d)),
+      Nat.is_le(Arith.nat_list_sum(Arith.map_div(rs, d)), Nat.div(M.sum_all_rows(rows), d)),
+      Nat.is_le(Arith.nat_list_sum(Arith.map_div(rs, d)), Nat.div(Arith.nat_list_sum(rs), d)),
+      cong(Nat, Bool, M.sum_backer_avgs(rows, d), Arith.nat_list_sum(Arith.map_div(rs, d)),
+        x => Nat.is_le(x, Nat.div(M.sum_all_rows(rows), d)), sum_backer_avgs_eq_arith(rows, ntp)),
+      cong(Nat, Bool, M.sum_all_rows(rows), Arith.nat_list_sum(rs),
+        x => Nat.is_le(Arith.nat_list_sum(Arith.map_div(rs, d)), Nat.div(x, d)), sum_all_rows_eq_arith(rows))),
+    h_gen)
+
+def Laws.pro_rata_distribution_conserves_pools(br, dr, gb, gd, c, ws, sum_w, rows, ntp):
+  (sentinel_dist_conserves_znn(br, dr, c),
+   (sentinel_dist_conserves_qsr(br, dr, c),
+    ({==},
+     ({==},
+      (hws => stake_dist_conserves(dr, ws, sum_w, hws),
+       ({==},
+        (hgb => hgd => hws => pillar_split_conserves(br, dr, gb, gd, sum_w, ws, hgb, hgd, hws),
+         backer_avgs_conserve_total(rows, ntp))))))))
+
+# =============================================================================
+# Section 8 Proofs: MaxRewardEpochsPerCall = 50 Cap & Update Delays (Laws 24-26)
+# =============================================================================
+
+# Law 24: update_height_gap_enforced
 def Laws.update_height_gap_enforced(lh, fh, gap):
   (hlt => Arith.nat_le_false_of_lt(fh, Nat.add(lh, gap), hlt),
    hle => hle)
 
-# Law 45: update_epoch_settle_delay_enforced
+# Law 25: update_epoch_settle_delay_enforced
 def Laws.update_epoch_settle_delay_enforced(fts, ets, delay):
   (hlt => Arith.nat_le_false_of_lt(fts, Nat.add(ets, delay), hlt),
    hle => hle)
 
-# Law 46: update_post_dp_capped_at_50_epochs
-def Laws.update_post_dp_capped_at_50_epochs(pre_lim, due):
+# Law 26: update_epoch_cap_and_monotonicity
+def Laws.update_epoch_cap_and_monotonicity(lp1, is_dp, pre_lim, due):
+  +lim = M.max_epochs_per_call(is_dp, pre_lim)
   (nat_min_le_r(due, 50n),
    (nat_min_le_l(due, 50n),
-    hge => nat_min_eq_r_of_ge(due, 50n, hge)))
-
-# Law 47: update_progresses_monotonically_without_overshoot
-def Laws.update_progresses_monotonically_without_overshoot(lp1, is_dp, pre_lim, due):
-  +lim = M.max_epochs_per_call(is_dp, pre_lim)
-  (Arith.nat_le_add_r(lp1, M.epochs_settled_in_call(is_dp, pre_lim, due)),
-   (Arith.nat_add_le_compat_l(lp1, M.epochs_settled_in_call(is_dp, pre_lim, due), due,
-      nat_min_le_l(due, lim)),
-    (%sym_t(Nat.is_le(0n, lim), Arith.nat_le_zero(lim)) : {Nat.add(lp1, M.nat_min_step(_, 0n, lim)) == lp1 : Nat}
-     Arith.add_zero_r(lp1))))
+    (hge => nat_min_eq_r_of_ge(due, 50n, hge),
+     (Arith.nat_le_add_r(lp1, M.epochs_settled_in_call(is_dp, pre_lim, due)),
+      (Arith.nat_add_le_compat_l(lp1, M.epochs_settled_in_call(is_dp, pre_lim, due), due,
+         nat_min_le_l(due, lim)),
+       (%sym_t(Nat.is_le(0n, lim), Arith.nat_le_zero(lim)) : {Nat.add(lp1, M.nat_min_step(_, 0n, lim)) == lp1 : Nat}
+        Arith.add_zero_r(lp1)))))))
 
 # =============================================================================
-# Section 8 Proofs: Isolated Per-Contract CollectReward & History (Laws 48-53)
+# Section 9 Proofs: Isolated CollectReward, Conservation & PR #359 Guard (Laws 27-29)
 # =============================================================================
-
-# Map lemmas for DepRec and HistRec
-law dep_get_znn_remove_eq:
-  for ds: List<&2, M.DepRec>
-  for +a: Nat
-  {M.dep_get_znn(M.dep_remove(ds, a), a) == 0n : Nat}
 
 law dep_get_znn_remove_step:
   for hit: Bool
@@ -2476,17 +3348,17 @@ def dep_get_znn_remove_step(hit, k, z, q, rest, a, hhit, ih):
       %sym_f(Nat.is_eq(k, a), hf) : {M.pick_nat(_, z, M.dep_get_znn(M.dep_remove(rest, a), a)) == 0n : Nat}
       ih
 
+law dep_get_znn_remove_eq:
+  for ds: List<&2, M.DepRec>
+  for +a: Nat
+  {M.dep_get_znn(M.dep_remove(ds, a), a) == 0n : Nat}
+
 def dep_get_znn_remove_eq(ds, a):
   match ds:
     case Nil{}:
       {==}
     case M.DRec{+k, +z, +q} <> +rest:
       dep_get_znn_remove_step(Nat.is_eq(k, a), k, z, q, rest, a, {==}, dep_get_znn_remove_eq(rest, a))
-
-law dep_get_qsr_remove_eq:
-  for ds: List<&2, M.DepRec>
-  for +a: Nat
-  {M.dep_get_qsr(M.dep_remove(ds, a), a) == 0n : Nat}
 
 law dep_get_qsr_remove_step:
   for hit: Bool
@@ -2507,19 +3379,17 @@ def dep_get_qsr_remove_step(hit, k, z, q, rest, a, hhit, ih):
       %sym_f(Nat.is_eq(k, a), hf) : {M.pick_nat(_, q, M.dep_get_qsr(M.dep_remove(rest, a), a)) == 0n : Nat}
       ih
 
+law dep_get_qsr_remove_eq:
+  for ds: List<&2, M.DepRec>
+  for +a: Nat
+  {M.dep_get_qsr(M.dep_remove(ds, a), a) == 0n : Nat}
+
 def dep_get_qsr_remove_eq(ds, a):
   match ds:
     case Nil{}:
       {==}
     case M.DRec{+k, +z, +q} <> +rest:
       dep_get_qsr_remove_step(Nat.is_eq(k, a), k, z, q, rest, a, {==}, dep_get_qsr_remove_eq(rest, a))
-
-law dep_get_znn_remove_ne:
-  for ds: List<&2, M.DepRec>
-  for +a1: Nat
-  for +a2: Nat
-  for hne: {Nat.is_eq(a1, a2) == False{} : Bool}
-  {M.dep_get_znn(M.dep_remove(ds, a1), a2) == M.dep_get_znn(ds, a2) : Nat}
 
 law dep_get_znn_remove_ne_step:
   for hit: Bool
@@ -2546,6 +3416,13 @@ def dep_get_znn_remove_ne_step(hit, k, z, q, rest, a1, a2, hhit, hne, ih):
     case False{} _:
       cong(Nat, Nat, M.dep_get_znn(M.dep_remove(rest, a1), a2), M.dep_get_znn(rest, a2), x => M.pick_nat(Nat.is_eq(k, a2), z, x), ih)
 
+law dep_get_znn_remove_ne:
+  for ds: List<&2, M.DepRec>
+  for +a1: Nat
+  for +a2: Nat
+  for hne: {Nat.is_eq(a1, a2) == False{} : Bool}
+  {M.dep_get_znn(M.dep_remove(ds, a1), a2) == M.dep_get_znn(ds, a2) : Nat}
+
 def dep_get_znn_remove_ne(ds, a1, a2, hne):
   match ds:
     case Nil{}:
@@ -2555,13 +3432,6 @@ def dep_get_znn_remove_ne(ds, a1, a2, hne):
         {M.dep_get_znn(M.dep_remove_keep(Nat.is_eq(k, a1), M.DRec{k, z, q}, M.dep_remove(rest, a1)), a2) ==
          M.pick_nat(Nat.is_eq(k, a2), z, M.dep_get_znn(rest, a2)) : Nat}, hne)(h1 => h2 =>
           dep_get_znn_remove_ne_step(Nat.is_eq(k, a1), k, z, q, rest, a1, a2, {==}, h1, dep_get_znn_remove_ne(rest, a1, a2, h2)))
-
-law dep_get_qsr_remove_ne:
-  for ds: List<&2, M.DepRec>
-  for +a1: Nat
-  for +a2: Nat
-  for hne: {Nat.is_eq(a1, a2) == False{} : Bool}
-  {M.dep_get_qsr(M.dep_remove(ds, a1), a2) == M.dep_get_qsr(ds, a2) : Nat}
 
 law dep_get_qsr_remove_ne_step:
   for hit: Bool
@@ -2587,6 +3457,13 @@ def dep_get_qsr_remove_ne_step(hit, k, z, q, rest, a1, a2, hhit, hne, ih):
       ih
     case False{} _:
       cong(Nat, Nat, M.dep_get_qsr(M.dep_remove(rest, a1), a2), M.dep_get_qsr(rest, a2), x => M.pick_nat(Nat.is_eq(k, a2), q, x), ih)
+
+law dep_get_qsr_remove_ne:
+  for ds: List<&2, M.DepRec>
+  for +a1: Nat
+  for +a2: Nat
+  for hne: {Nat.is_eq(a1, a2) == False{} : Bool}
+  {M.dep_get_qsr(M.dep_remove(ds, a1), a2) == M.dep_get_qsr(ds, a2) : Nat}
 
 def dep_get_qsr_remove_ne(ds, a1, a2, hne):
   match ds:
@@ -2642,7 +3519,16 @@ def get_set_ledger_ne(sys, c1, c2, led, hne):
     case M.RSys{_, _, _} M.CStake{} M.CStake{} e:
       Arith.absurd({led == M.get_ledger(sys, M.CStake{}) : M.ContractLedger}, Arith.bool_true_ne_false(e))
 
-# Law 48: collect_reward_pays_once_then_refuses
+law ledger_eta:
+  for l: M.ContractLedger
+  {l == M.CLed{M.led_deps(l), M.led_hist(l)} : M.ContractLedger}
+
+def ledger_eta(l):
+  match l:
+    case M.CLed{_, _}:
+      {==}
+
+# Law 27: collect_reward_claim_once_and_empty_refused
 law collect_twice_step:
   for has_any: Bool
   for +sys: M.RewardsSys
@@ -2663,9 +3549,7 @@ law collect_twice_step:
 def collect_twice_step(has_any, sys, cid, ds, hs, addr, z, q, h_led, h_z, h_q, h_any):
   match has_any h_any:
     case False{} hf:
-      +sys1 = sys
-      e_l = h_led
-      %Equal.sym(M.ContractLedger, M.get_ledger(sys, cid), M.CLed{ds, hs}, e_l) : {
+      %Equal.sym(M.ContractLedger, M.get_ledger(sys, cid), M.CLed{ds, hs}, h_led) : {
         M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(M.dep_get_znn(M.led_deps(_), addr), 0n), Nat.is_gt(M.dep_get_qsr(M.led_deps(_), addr), 0n)),
           sys, cid, M.led_deps(_), M.led_hist(_), addr, M.dep_get_znn(M.led_deps(_), addr), M.dep_get_qsr(M.led_deps(_), addr))) == False{} : Bool}
         & {M.cres_znn(M.collect_step(Bool.or(Nat.is_gt(M.dep_get_znn(M.led_deps(_), addr), 0n), Nat.is_gt(M.dep_get_qsr(M.led_deps(_), addr), 0n)),
@@ -2709,38 +3593,50 @@ def collect_twice_step(has_any, sys, cid, ds, hs, addr, z, q, h_led, h_z, h_q, h
         & {M.cres_qsr(M.collect_step(Bool.or(False{}, Nat.is_gt(_, 0n)), sys1, cid, ds1, hs, addr, 0n, _)) == 0n : Nat}
       ({==}, ({==}, {==}))
 
-law ledger_eta:
-  for l: M.ContractLedger
-  {l == M.CLed{M.led_deps(l), M.led_hist(l)} : M.ContractLedger}
-
-def ledger_eta(l):
-  match l:
-    case M.CLed{_, _}:
-      {==}
-
-def Laws.collect_reward_pays_once_then_refuses(sys, cid, addr):
+def Laws.collect_reward_claim_once_and_empty_refused(sys, cid, addr):
   +led = M.get_ledger(sys, cid)
   +ds = M.led_deps(led)
   +hs = M.led_hist(led)
   +z = M.dep_get_znn(ds, addr)
   +q = M.dep_get_qsr(ds, addr)
-  collect_twice_step(Bool.or(Nat.is_gt(z, 0n), Nat.is_gt(q, 0n)), sys, cid, ds, hs, addr, z, q,
-    ledger_eta(led), {==}, {==}, {==})
+  pair_k(
+    {M.cres_ok(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == False{} : Bool},
+    {M.cres_znn(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat}
+    & {M.cres_qsr(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat},
+    {M.cres_ok(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == False{} : Bool}
+    & {M.cres_znn(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat}
+    & {M.cres_qsr(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat}
+    & ({M.dep_get_znn(ds, addr) == 0n : Nat} ->
+       {M.dep_get_qsr(ds, addr) == 0n : Nat} ->
+       {M.cres_ok(M.collect_reward(sys, cid, addr)) == False{} : Bool}
+       & {M.cres_sys(M.collect_reward(sys, cid, addr)) == sys : M.RewardsSys}),
+    collect_twice_step(Bool.or(Nat.is_gt(z, 0n), Nat.is_gt(q, 0n)), sys, cid, ds, hs, addr, z, q, ledger_eta(led), {==}, {==}, {==}),
+    c1 => c23 =>
+      pair_k(
+        {M.cres_znn(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat},
+        {M.cres_qsr(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat},
+        {M.cres_ok(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == False{} : Bool}
+        & {M.cres_znn(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat}
+        & {M.cres_qsr(M.collect_reward(M.cres_sys(M.collect_reward(sys, cid, addr)), cid, addr)) == 0n : Nat}
+        & ({M.dep_get_znn(ds, addr) == 0n : Nat} ->
+           {M.dep_get_qsr(ds, addr) == 0n : Nat} ->
+           {M.cres_ok(M.collect_reward(sys, cid, addr)) == False{} : Bool}
+           & {M.cres_sys(M.collect_reward(sys, cid, addr)) == sys : M.RewardsSys}),
+        c23,
+        c2 => c3 =>
+          (c1,
+           (c2,
+            (c3,
+             hz => hq =>
+               %Equal.sym(Nat, M.dep_get_znn(ds, addr), 0n, hz) : {
+                 M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(_, 0n), Nat.is_gt(M.dep_get_qsr(ds, addr), 0n)), sys, cid, ds, hs, addr, _, M.dep_get_qsr(ds, addr))) == False{} : Bool}
+                 & {M.cres_sys(M.collect_step(Bool.or(Nat.is_gt(_, 0n), Nat.is_gt(M.dep_get_qsr(ds, addr), 0n)), sys, cid, ds, hs, addr, _, M.dep_get_qsr(ds, addr))) == sys : M.RewardsSys}
+               %Equal.sym(Nat, M.dep_get_qsr(ds, addr), 0n, hq) : {
+                 M.cres_ok(M.collect_step(Bool.or(False{}, Nat.is_gt(_, 0n)), sys, cid, ds, hs, addr, 0n, _)) == False{} : Bool}
+                 & {M.cres_sys(M.collect_step(Bool.or(False{}, Nat.is_gt(_, 0n)), sys, cid, ds, hs, addr, 0n, _)) == sys : M.RewardsSys}
+               ({==}, {==}))))))
 
-# Law 49: collect_reward_empty_refused
-def Laws.collect_reward_empty_refused(sys, cid, addr, hz, hq):
-  +led = M.get_ledger(sys, cid)
-  +ds = M.led_deps(led)
-  +hs = M.led_hist(led)
-  %Equal.sym(Nat, M.dep_get_znn(ds, addr), 0n, hz) : {
-    M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(_, 0n), Nat.is_gt(M.dep_get_qsr(ds, addr), 0n)), sys, cid, ds, hs, addr, _, M.dep_get_qsr(ds, addr))) == False{} : Bool}
-    & {M.cres_sys(M.collect_step(Bool.or(Nat.is_gt(_, 0n), Nat.is_gt(M.dep_get_qsr(ds, addr), 0n)), sys, cid, ds, hs, addr, _, M.dep_get_qsr(ds, addr))) == sys : M.RewardsSys}
-  %Equal.sym(Nat, M.dep_get_qsr(ds, addr), 0n, hq) : {
-    M.cres_ok(M.collect_step(Bool.or(False{}, Nat.is_gt(_, 0n)), sys, cid, ds, hs, addr, 0n, _)) == False{} : Bool}
-    & {M.cres_sys(M.collect_step(Bool.or(False{}, Nat.is_gt(_, 0n)), sys, cid, ds, hs, addr, 0n, _)) == sys : M.RewardsSys}
-  ({==}, {==})
-
-# Law 50: collect_reward_isolated_across_contracts
+# Law 28: reward_ledger_isolation_and_conservation
 law collect_iso_c_step:
   for has_any: Bool
   for +sys: M.RewardsSys
@@ -2831,18 +3727,6 @@ def collect_iso_aq_step(has_any, sys, c1, ds, hs, a1, a2, z, q, h_ds, hne):
           cong(List<&2, M.DepRec>, Nat, ds, M.led_deps(M.get_ledger(sys, c1)), d => M.dep_get_qsr(d, a2),
             Equal.sym(List<&2, M.DepRec>, M.led_deps(M.get_ledger(sys, c1)), ds, h_ds))))
 
-def Laws.collect_reward_isolated_across_contracts(sys, c1, c2, a1, a2):
-  +led = M.get_ledger(sys, c1)
-  +ds = M.led_deps(led)
-  +hs = M.led_hist(led)
-  +z = M.dep_get_znn(ds, a1)
-  +q = M.dep_get_qsr(ds, a1)
-  +ha = Bool.or(Nat.is_gt(z, 0n), Nat.is_gt(q, 0n))
-  (hne => collect_iso_c_step(ha, sys, c1, c2, ds, hs, a1, z, q, hne),
-   (hne => collect_iso_az_step(ha, sys, c1, ds, hs, a1, a2, z, q, {==}, hne),
-    hne => collect_iso_aq_step(ha, sys, c1, ds, hs, a1, a2, z, q, {==}, hne)))
-
-# Law 51: add_reward_isolated_and_accumulates_exact
 law pick_bool_same_true:
   for b: Bool
   {M.pick_bool(b, True{}, True{}) == True{} : Bool}
@@ -2946,31 +3830,6 @@ def ledger_add_hqsr(led, ep, addr, z, q):
         {M.pick_nat(_, hq, M.hist_get_qsr(M.hist_remove(hs, addr, ep), addr, ep)) == hq : Nat}
       {==}
 
-def Laws.add_reward_isolated_and_accumulates_exact(sys, cid, c2, ep, addr, z, q):
-  +led1 = M.ledger_add_reward(M.get_ledger(sys, cid), ep, addr, z, q)
-  +sys1 = M.set_ledger(sys, cid, led1)
-  (Equal.trans(Bool, M.dep_has(M.led_deps(M.get_ledger(sys1, cid)), addr), M.dep_has(M.led_deps(led1), addr), True{},
-     cong(M.ContractLedger, Bool, M.get_ledger(sys1, cid), led1, l => M.dep_has(M.led_deps(l), addr), get_set_ledger_eq(sys, cid, led1)),
-     ledger_add_has(M.get_ledger(sys, cid), ep, addr, z, q)),
-   (Equal.trans(Nat, M.dep_get_znn(M.led_deps(M.get_ledger(sys1, cid)), addr), M.dep_get_znn(M.led_deps(led1), addr),
-      Nat.add(M.dep_get_znn(M.led_deps(M.get_ledger(sys, cid)), addr), z),
-      cong(M.ContractLedger, Nat, M.get_ledger(sys1, cid), led1, l => M.dep_get_znn(M.led_deps(l), addr), get_set_ledger_eq(sys, cid, led1)),
-      ledger_add_znn(M.get_ledger(sys, cid), ep, addr, z, q)),
-    (Equal.trans(Nat, M.dep_get_qsr(M.led_deps(M.get_ledger(sys1, cid)), addr), M.dep_get_qsr(M.led_deps(led1), addr),
-       Nat.add(M.dep_get_qsr(M.led_deps(M.get_ledger(sys, cid)), addr), q),
-       cong(M.ContractLedger, Nat, M.get_ledger(sys1, cid), led1, l => M.dep_get_qsr(M.led_deps(l), addr), get_set_ledger_eq(sys, cid, led1)),
-       ledger_add_qsr(M.get_ledger(sys, cid), ep, addr, z, q)),
-     (Equal.trans(Nat, M.hist_get_znn(M.led_hist(M.get_ledger(sys1, cid)), addr, ep), M.hist_get_znn(M.led_hist(led1), addr, ep),
-        Nat.add(M.hist_get_znn(M.led_hist(M.get_ledger(sys, cid)), addr, ep), z),
-        cong(M.ContractLedger, Nat, M.get_ledger(sys1, cid), led1, l => M.hist_get_znn(M.led_hist(l), addr, ep), get_set_ledger_eq(sys, cid, led1)),
-        ledger_add_hznn(M.get_ledger(sys, cid), ep, addr, z, q)),
-      (Equal.trans(Nat, M.hist_get_qsr(M.led_hist(M.get_ledger(sys1, cid)), addr, ep), M.hist_get_qsr(M.led_hist(led1), addr, ep),
-         Nat.add(M.hist_get_qsr(M.led_hist(M.get_ledger(sys, cid)), addr, ep), q),
-         cong(M.ContractLedger, Nat, M.get_ledger(sys1, cid), led1, l => M.hist_get_qsr(M.led_hist(l), addr, ep), get_set_ledger_eq(sys, cid, led1)),
-         ledger_add_hqsr(M.get_ledger(sys, cid), ep, addr, z, q)),
-       hne => get_set_ledger_ne(sys, cid, c2, led1, hne))))))
-
-# Law 52: collect_reward_preserves_history_and_conserves_total
 law dep_remove_absent_id:
   for ds: List<&2, M.DepRec>
   for +a: Nat
@@ -3235,61 +4094,101 @@ def collect_conserves_qsr_step(has_any, sys, cid, ds, hs, addr, z, q, h_led, h_q
           cong(M.ContractLedger, Nat, M.CLed{ds, hs}, M.get_ledger(sys, cid), l => M.dep_total_qsr(M.led_deps(l)),
             Equal.sym(M.ContractLedger, M.get_ledger(sys, cid), M.CLed{ds, hs}, h_led))))
 
-def Laws.collect_reward_preserves_history_and_conserves_total(sys, cid, addr, hnd):
+def Laws.reward_ledger_isolation_and_conservation(sys, c1, c2, ep, a1, a2, z, q):
+  +led = M.get_ledger(sys, c1)
+  +ds = M.led_deps(led)
+  +hs = M.led_hist(led)
+  +cz = M.dep_get_znn(ds, a1)
+  +cq = M.dep_get_qsr(ds, a1)
+  +ha = Bool.or(Nat.is_gt(cz, 0n), Nat.is_gt(cq, 0n))
+  +led1 = M.ledger_add_reward(led, ep, a1, z, q)
+  +sys1 = M.set_ledger(sys, c1, led1)
+  (hne => collect_iso_c_step(ha, sys, c1, c2, ds, hs, a1, cz, cq, hne),
+   (hne => collect_iso_az_step(ha, sys, c1, ds, hs, a1, a2, cz, cq, {==}, hne),
+    (hne => collect_iso_aq_step(ha, sys, c1, ds, hs, a1, a2, cz, cq, {==}, hne),
+     (Equal.trans(Bool, M.dep_has(M.led_deps(M.get_ledger(sys1, c1)), a1), M.dep_has(M.led_deps(led1), a1), True{},
+        cong(M.ContractLedger, Bool, M.get_ledger(sys1, c1), led1, l => M.dep_has(M.led_deps(l), a1), get_set_ledger_eq(sys, c1, led1)),
+        ledger_add_has(led, ep, a1, z, q)),
+      (Equal.trans(Nat, M.dep_get_znn(M.led_deps(M.get_ledger(sys1, c1)), a1), M.dep_get_znn(M.led_deps(led1), a1),
+         Nat.add(M.dep_get_znn(ds, a1), z),
+         cong(M.ContractLedger, Nat, M.get_ledger(sys1, c1), led1, l => M.dep_get_znn(M.led_deps(l), a1), get_set_ledger_eq(sys, c1, led1)),
+         ledger_add_znn(led, ep, a1, z, q)),
+       (Equal.trans(Nat, M.dep_get_qsr(M.led_deps(M.get_ledger(sys1, c1)), a1), M.dep_get_qsr(M.led_deps(led1), a1),
+          Nat.add(M.dep_get_qsr(ds, a1), q),
+          cong(M.ContractLedger, Nat, M.get_ledger(sys1, c1), led1, l => M.dep_get_qsr(M.led_deps(l), a1), get_set_ledger_eq(sys, c1, led1)),
+          ledger_add_qsr(led, ep, a1, z, q)),
+        (Equal.trans(Nat, M.hist_get_znn(M.led_hist(M.get_ledger(sys1, c1)), a1, ep), M.hist_get_znn(M.led_hist(led1), a1, ep),
+           Nat.add(M.hist_get_znn(hs, a1, ep), z),
+           cong(M.ContractLedger, Nat, M.get_ledger(sys1, c1), led1, l => M.hist_get_znn(M.led_hist(l), a1, ep), get_set_ledger_eq(sys, c1, led1)),
+           ledger_add_hznn(led, ep, a1, z, q)),
+         (Equal.trans(Nat, M.hist_get_qsr(M.led_hist(M.get_ledger(sys1, c1)), a1, ep), M.hist_get_qsr(M.led_hist(led1), a1, ep),
+            Nat.add(M.hist_get_qsr(hs, a1, ep), q),
+            cong(M.ContractLedger, Nat, M.get_ledger(sys1, c1), led1, l => M.hist_get_qsr(M.led_hist(l), a1, ep), get_set_ledger_eq(sys, c1, led1)),
+            ledger_add_hqsr(led, ep, a1, z, q)),
+          (hne => get_set_ledger_ne(sys, c1, c2, led1, hne),
+           hnd =>
+             dup_k(Bool, M.deps_no_dups(ds), True{},
+               {M.led_hist(M.get_ledger(M.cres_sys(M.collect_reward(sys, c1, a1)), c1)) == M.led_hist(M.get_ledger(sys, c1)) : List<&2, M.HistRec>}
+               & {Nat.add(M.cres_znn(M.collect_reward(sys, c1, a1)),
+                    M.dep_total_znn(M.led_deps(M.get_ledger(M.cres_sys(M.collect_reward(sys, c1, a1)), c1)))) ==
+                  M.dep_total_znn(M.led_deps(M.get_ledger(sys, c1))) : Nat}
+               & {Nat.add(M.cres_qsr(M.collect_reward(sys, c1, a1)),
+                    M.dep_total_qsr(M.led_deps(M.get_ledger(M.cres_sys(M.collect_reward(sys, c1, a1)), c1)))) ==
+                  M.dep_total_qsr(M.led_deps(M.get_ledger(sys, c1))) : Nat}, hnd)(hn1 => hn2 =>
+                 (collect_preserves_hist_step(ha, sys, c1, ds, hs, a1, cz, cq, ledger_eta(led)),
+                  (collect_conserves_znn_step(ha, sys, c1, ds, hs, a1, cz, cq, ledger_eta(led), {==}, hn1),
+                   collect_conserves_qsr_step(ha, sys, c1, ds, hs, a1, cz, cq, ledger_eta(led), {==}, hn2)))))))))))))
+
+# Law 29 (PR #359): uint256_overflow_rejected_in_reward_credit
+def Laws.uint256_overflow_rejected_in_reward_credit(max_u256, sys, cid, ep, addr, z, q):
   +led = M.get_ledger(sys, cid)
   +ds = M.led_deps(led)
   +hs = M.led_hist(led)
-  +z = M.dep_get_znn(ds, addr)
-  +q = M.dep_get_qsr(ds, addr)
-  +ha = Bool.or(Nat.is_gt(z, 0n), Nat.is_gt(q, 0n))
-  dup_k(Bool, M.deps_no_dups(ds), True{},
-    {M.led_hist(M.get_ledger(M.cres_sys(M.collect_reward(sys, cid, addr)), cid)) == M.led_hist(M.get_ledger(sys, cid)) : List<&2, M.HistRec>}
-    & {Nat.add(M.cres_znn(M.collect_reward(sys, cid, addr)),
-         M.dep_total_znn(M.led_deps(M.get_ledger(M.cres_sys(M.collect_reward(sys, cid, addr)), cid)))) ==
-       M.dep_total_znn(M.led_deps(M.get_ledger(sys, cid))) : Nat}
-    & {Nat.add(M.cres_qsr(M.collect_reward(sys, cid, addr)),
-         M.dep_total_qsr(M.led_deps(M.get_ledger(M.cres_sys(M.collect_reward(sys, cid, addr)), cid)))) ==
-       M.dep_total_qsr(M.led_deps(M.get_ledger(sys, cid))) : Nat}, hnd)(hn1 => hn2 =>
-      (collect_preserves_hist_step(ha, sys, cid, ds, hs, addr, z, q, ledger_eta(led)),
-       (collect_conserves_znn_step(ha, sys, cid, ds, hs, addr, z, q, ledger_eta(led), {==}, hn1),
-        collect_conserves_qsr_step(ha, sys, cid, ds, hs, addr, z, q, ledger_eta(led), {==}, hn2))))
-
-# Law 53: rewards_end_to_end_story_and_conservation
-def Laws.rewards_end_to_end_story_and_conservation(cid, ep, addr, zp, q):
-  match cid:
-    case M.CPillar{}:
-      %sym_t(Nat.is_eq(addr, addr), Arith.nat_eq_refl(addr)) :
-        {M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CPillar{}, ep, addr, 1n+zp, q), M.CPillar{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == True{} : Bool}
-        & {M.cres_znn(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CPillar{}, ep, addr, 1n+zp, q), M.CPillar{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == 1n+zp : Nat}
-        & {M.cres_qsr(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CPillar{}, ep, addr, 1n+zp, q), M.CPillar{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == q : Nat}
-        & {M.dep_get_znn(M.led_deps(M.get_ledger(M.cres_sys(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CPillar{}, ep, addr, 1n+zp, q), M.CPillar{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))), M.CPillar{})), addr) == 0n : Nat}
-        & {M.story_rewards() == True{} : Bool}
-      ({==}, ({==}, ({==}, (dep_get_znn_remove_eq([M.DRec{addr, 1n+zp, q}], addr), {==}))))
-    case M.CSentinel{}:
-      %sym_t(Nat.is_eq(addr, addr), Arith.nat_eq_refl(addr)) :
-        {M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CSentinel{}, ep, addr, 1n+zp, q), M.CSentinel{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == True{} : Bool}
-        & {M.cres_znn(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CSentinel{}, ep, addr, 1n+zp, q), M.CSentinel{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == 1n+zp : Nat}
-        & {M.cres_qsr(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CSentinel{}, ep, addr, 1n+zp, q), M.CSentinel{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == q : Nat}
-        & {M.dep_get_znn(M.led_deps(M.get_ledger(M.cres_sys(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CSentinel{}, ep, addr, 1n+zp, q), M.CSentinel{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))), M.CSentinel{})), addr) == 0n : Nat}
-        & {M.story_rewards() == True{} : Bool}
-      ({==}, ({==}, ({==}, (dep_get_znn_remove_eq([M.DRec{addr, 1n+zp, q}], addr), {==}))))
-    case M.CStake{}:
-      %sym_t(Nat.is_eq(addr, addr), Arith.nat_eq_refl(addr)) :
-        {M.cres_ok(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CStake{}, ep, addr, 1n+zp, q), M.CStake{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == True{} : Bool}
-        & {M.cres_znn(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CStake{}, ep, addr, 1n+zp, q), M.CStake{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == 1n+zp : Nat}
-        & {M.cres_qsr(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CStake{}, ep, addr, 1n+zp, q), M.CStake{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))) == q : Nat}
-        & {M.dep_get_znn(M.led_deps(M.get_ledger(M.cres_sys(M.collect_step(Bool.or(Nat.is_gt(M.pick_nat(_, 1n+zp, 0n), 0n), Nat.is_gt(M.pick_nat(_, q, 0n), 0n)),
-          M.add_reward(M.empty_rewards_sys(), M.CStake{}, ep, addr, 1n+zp, q), M.CStake{}, [M.DRec{addr, 1n+zp, q}], [M.HRec{addr, ep, 1n+zp, q}], addr, M.pick_nat(_, 1n+zp, 0n), M.pick_nat(_, q, 0n))), M.CStake{})), addr) == 0n : Nat}
-        & {M.story_rewards() == True{} : Bool}
-      ({==}, ({==}, ({==}, (dep_get_znn_remove_eq([M.DRec{addr, 1n+zp, q}], addr), {==}))))
+  +dz = Nat.add(M.dep_get_znn(ds, addr), z)
+  +dq = Nat.add(M.dep_get_qsr(ds, addr), q)
+  +hz = Nat.add(M.hist_get_znn(hs, addr, ep), z)
+  +hq = Nat.add(M.hist_get_qsr(hs, addr, ep), q)
+  +bdz = Nat.is_le(dz, max_u256)
+  +bdq = Nat.is_le(dq, max_u256)
+  +bhz = Nat.is_le(hz, max_u256)
+  +bhq = Nat.is_le(hq, max_u256)
+  (hov =>
+    hf1 = Arith.nat_le_false_of_lt(max_u256, dz, hov)
+    hf_dep = bool_and_false_l(bdz, bdq, hf1)
+    hf_all = bool_and_false_l(Bool.and(bdz, bdq), Bool.and(bhz, bhq), hf_dep)
+    %sym_f(M.add_reward_u256_fits(max_u256, dz, dq, hz, hq), hf_all) :
+      {M.ares_ok(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == False{} : Bool}
+      & {M.ares_sys(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == sys : M.RewardsSys}
+    ({==}, {==}),
+   (hov =>
+     hf2 = Arith.nat_le_false_of_lt(max_u256, dq, hov)
+     hf_dep = bool_and_false_r(bdz, bdq, hf2)
+     hf_all = bool_and_false_l(Bool.and(bdz, bdq), Bool.and(bhz, bhq), hf_dep)
+     %sym_f(M.add_reward_u256_fits(max_u256, dz, dq, hz, hq), hf_all) :
+       {M.ares_ok(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == False{} : Bool}
+       & {M.ares_sys(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == sys : M.RewardsSys}
+     ({==}, {==}),
+    (hov =>
+      hf3 = Arith.nat_le_false_of_lt(max_u256, hz, hov)
+      hf_hist = bool_and_false_l(bhz, bhq, hf3)
+      hf_all = bool_and_false_r(Bool.and(bdz, bdq), Bool.and(bhz, bhq), hf_hist)
+      %sym_f(M.add_reward_u256_fits(max_u256, dz, dq, hz, hq), hf_all) :
+        {M.ares_ok(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == False{} : Bool}
+        & {M.ares_sys(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == sys : M.RewardsSys}
+      ({==}, {==}),
+     (hov =>
+       hf4 = Arith.nat_le_false_of_lt(max_u256, hq, hov)
+       hf_hist = bool_and_false_r(bhz, bhq, hf4)
+       hf_all = bool_and_false_r(Bool.and(bdz, bdq), Bool.and(bhz, bhq), hf_hist)
+       %sym_f(M.add_reward_u256_fits(max_u256, dz, dq, hz, hq), hf_all) :
+         {M.ares_ok(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == False{} : Bool}
+         & {M.ares_sys(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == sys : M.RewardsSys}
+       ({==}, {==}),
+      h1 => h2 => h3 => h4 =>
+        ht_dep = Arith.bool_and_intro(bdz, bdq, h1, h2)
+        ht_hist = Arith.bool_and_intro(bhz, bhq, h3, h4)
+        ht_all = Arith.bool_and_intro(Bool.and(bdz, bdq), Bool.and(bhz, bhq), ht_dep, ht_hist)
+        %sym_t(M.add_reward_u256_fits(max_u256, dz, dq, hz, hq), ht_all) :
+          {M.ares_ok(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == True{} : Bool}
+          & {M.ares_sys(M.add_reward_checked_step(_, sys, cid, ep, addr, z, q)) == M.add_reward(sys, cid, ep, addr, z, q) : M.RewardsSys}
+        ({==}, {==})))))

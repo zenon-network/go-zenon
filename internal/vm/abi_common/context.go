@@ -6,13 +6,14 @@ package abi_common
 import (
 	"errors"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 var defaultAlphanetParams = common.AlphanetParams()
@@ -98,6 +99,13 @@ func DynamicPlasmaSporkID(ctx VmContext, fallback *common.ProtocolParams) types.
 	return types.Hash(resolveContextParams(ctx, fallback).Config().DynamicPlasmaSporkID)
 }
 
+// IsConsensusHardeningEnforced reports whether the 0.0.11 consensus-hardening
+// validation rules are active at ctx's momentum (backed on-chain by
+// DynamicPlasmaSpork; see zenon-network/go-zenon-v1#167 and zenon-network/go-zenon#358).
+func IsConsensusHardeningEnforced(ctx VmContext) bool {
+	return ctx != nil && ctx.IsSporkActive(DynamicPlasmaSporkID(ctx, nil))
+}
+
 // EmbeddedRefundSporkID returns the configured EmbeddedRefundSpork ID from ctx/fallback params.
 func EmbeddedRefundSporkID(ctx VmContext, fallback *common.ProtocolParams) types.Hash {
 	return types.Hash(resolveContextParams(ctx, fallback).Config().EmbeddedRefundSporkID)
@@ -109,9 +117,13 @@ func EpochRewardTermsSporkID(ctx VmContext, fallback *common.ProtocolParams) typ
 }
 
 // ResolveSporkAddress returns the genesis spork authority address from params,
-// falling back to types.DefaultSporkAddress when params is nil or unbound.
+// falling back to types.DefaultSporkAddress only when params is nil or has not
+// yet bound a genesis SporkAddress (preserving explicit ZeroAddress bindings).
 func ResolveSporkAddress(params *common.ProtocolParams) types.Address {
 	if params != nil {
+		if params.HasBoundSporkAddress() {
+			return types.Address(params.SporkAddress())
+		}
 		if addr := types.Address(params.SporkAddress()); !addr.IsZero() {
 			return addr
 		}
@@ -120,9 +132,13 @@ func ResolveSporkAddress(params *common.ProtocolParams) types.Address {
 }
 
 // ResolveCommunitySporkAddress returns the community spork authority address
-// from params, falling back to vmerr.CommunitySporkAddress.
+// from params, falling back to vmerr.CommunitySporkAddress only when params is nil
+// or constructed without NewProtocolParams.
 func ResolveCommunitySporkAddress(params *common.ProtocolParams) types.Address {
 	if params != nil {
+		if params.HasBoundCommunitySporkAddress() {
+			return types.Address(params.CommunitySporkAddress())
+		}
 		if addr := types.Address(params.CommunitySporkAddress()); !addr.IsZero() {
 			return addr
 		}
@@ -159,44 +175,38 @@ func CheckSporkAuthorityReceive(params *common.ProtocolParams, frontier *nom.Mom
 	return nil
 }
 
-// EpochTickerFromContext resolves the active daily EpochTicker from ctx,
+// EpochTickerFromContext resolves the canonical election.Ticker from ctx,
 // checking EpochStatsProvider, ProtocolParams, and genesis momentum (height 1)
 // in order.
-func EpochTickerFromContext(ctx VmContext) (EpochTicker, error) {
+func EpochTickerFromContext(ctx VmContext) (election.Ticker, error) {
 	if ctx == nil {
-		return EpochTicker{}, errors.New("abi_common: nil vm context")
+		return election.Ticker{}, vmerr.InternalError(errors.New("abi_common: nil vm context"))
 	}
 	if provider := ctx.EpochStatsProvider(); provider != nil {
 		tk := provider.EpochTicker()
-		dur := tk.EpochDuration
-		if dur == 0 {
-			dur = SecsInDay
+		if tk.EpochDuration == 0 {
+			tk.EpochDuration = SecsInDay
 		}
-		return EpochTicker{
-			GenesisTs:       int64(tk.GenesisTs),
-			TickDurationSec: dur,
-		}, nil
+		return tk, nil
 	}
 	if params := ctx.Params(); params != nil && params.GenesisTimestampSec() > 0 {
-		return NewEpochTickerFromParams(params), nil
+		return election.NewTickerFromParams(params), nil
 	}
 	if ms := ctx.GetMomentumStore(); ms != nil {
 		gen, err := ms.ByHeight(1)
 		if err != nil {
-			return EpochTicker{}, err
+			return election.Ticker{}, vmerr.InternalError(err)
 		}
 		if gen != nil {
-			dur := SecsInDay
-			if params := ctx.Params(); params != nil && params.Config().EpochDurationSec > 0 {
-				dur = params.Config().EpochDurationSec
-			}
-			return EpochTicker{
-				GenesisTs:       int64(gen.TimestampUnix),
-				TickDurationSec: dur,
-			}, nil
+			tk := election.NewTickerFromParams(ctx.Params())
+			tk.GenesisTs = gen.TimestampUnix
+			return tk, nil
 		}
 	}
-	return NewEpochTicker(0), nil
+	if params := ctx.Params(); params != nil {
+		return election.NewTickerFromParams(params), nil
+	}
+	return election.NewTicker(0), nil
 }
 
 // getStorageRaw reads key from ctx and normalizes absent / storage.ErrNotFound

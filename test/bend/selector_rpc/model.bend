@@ -793,3 +793,223 @@ def story_selector_rpc() -> Bool:
         Bool.not(ws_sub_ok(ws_sub_admit(1n, 10n, 3n, 10n))))))
 
   Bool.and(s1, Bool.and(s2, Bool.and(s3, s4)))
+
+# =============================================================================
+# 4. Consensus Verifier & Descendant-Inclusive Momentum Work Helpers
+# =============================================================================
+
+def uc_valid(c: UserCand) -> Bool:
+  match c:
+    case UCand{_, _, _, _, _, _, _, v}:
+      v
+
+def uc_to_entry(c: UserCand) -> SelectedEntry:
+  match c:
+    case UCand{a, h, _, _, w, p, pl, _}:
+      SEntry{KindUser{}, a, h, 0n, w, p, pl}
+
+def kind_eq(a: BlockKind, b: BlockKind) -> Bool:
+  match a b:
+    case KindContract{} KindContract{}:
+      True{}
+    case KindUser{} KindUser{}:
+      True{}
+    case _ _:
+      False{}
+
+def entry_eq(a: SelectedEntry, b: SelectedEntry) -> Bool:
+  match a b:
+    case SEntry{k1, a1, h1, bid1, w1, p1, pl1} SEntry{k2, a2, h2, bid2, w2, p2, pl2}:
+      Bool.and(kind_eq(k1, k2),
+        Bool.and(Nat.is_eq(a1, a2),
+          Bool.and(Nat.is_eq(h1, h2),
+            Bool.and(Nat.is_eq(bid1, bid2),
+              Bool.and(Nat.is_eq(w1, w2),
+                Bool.and(Nat.is_eq(p1, p2), Nat.is_eq(pl1, pl2)))))))
+
+def pick_maybe_entries(
+  c: Bool,
+  t: Maybe<&2, List<&2, SelectedEntry>>,
+  f: Maybe<&2, List<&2, SelectedEntry>>
+) -> Maybe<&2, List<&2, SelectedEntry>>:
+  match c:
+    case True{}:
+      t
+    case False{}:
+      f
+
+def strip_entries_prefix(
+  pref: List<&2, SelectedEntry>,
+  xs: List<&2, SelectedEntry>
+) -> Maybe<&2, List<&2, SelectedEntry>>:
+  match pref:
+    case Nil{}:
+      Some{xs}
+    case p <> prest:
+      match xs:
+        case Nil{}:
+          None{}
+        case x <> xrest:
+          pick_maybe_entries(entry_eq(p, x), strip_entries_prefix(prest, xrest), None{})
+
+def take_contract_prefix(xs: List<&2, SelectedEntry>) -> List<&2, SelectedEntry>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case SEntry{KindContract{}, a, h, bid, w, p, pl} <> rest:
+      SEntry{KindContract{}, a, h, bid, w, p, pl} <> take_contract_prefix(rest)
+    case SEntry{KindUser{}, _, _, _, _, _, _} <> _:
+      Nil{}
+
+def drop_contract_prefix(xs: List<&2, SelectedEntry>) -> List<&2, SelectedEntry>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case SEntry{KindContract{}, _, _, _, _, _, _} <> rest:
+      drop_contract_prefix(rest)
+    case SEntry{KindUser{}, a, h, bid, w, p, pl} <> rest:
+      SEntry{KindUser{}, a, h, bid, w, p, pl} <> rest
+
+def entries_eq(xs: List<&2, SelectedEntry>, ys: List<&2, SelectedEntry>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}:
+      True{}
+    case x <> xrest y <> yrest:
+      Bool.and(entry_eq(x, y), entries_eq(xrest, yrest))
+    case _ _:
+      False{}
+
+def bool_list_head(xs: List<&2, Bool>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case b <> _:
+      b
+
+def bool_list_tail(xs: List<&2, Bool>) -> List<&2, Bool>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case _ <> rest:
+      rest
+
+def cb_match_shift(
+  pref: List<&2, SelectedEntry>,
+  es: List<&2, SelectedEntry>,
+  row: List<&2, Bool>
+) -> Bool:
+  match pref:
+    case Nil{}:
+      bool_list_head(row)
+    case p <> prest:
+      match es row:
+        case x <> xrest _ <> rrest:
+          Bool.and(entry_eq(p, x), cb_match_shift(prest, xrest, rrest))
+        case _ _:
+          False{}
+
+def cb_dp_base(es: List<&2, SelectedEntry>) -> List<&2, Bool>:
+  match es:
+    case Nil{}:
+      [True{}]
+    case _ <> rest:
+      False{} <> cb_dp_base(rest)
+
+def cb_dp_row(
+  +cb_es: List<&2, SelectedEntry>,
+  suf: List<&2, SelectedEntry>,
+  next_row: List<&2, Bool>
+) -> List<&2, Bool>:
+  match suf next_row:
+    case Nil{} +b <> brest:
+      [Bool.or(cb_match_shift(cb_es, Nil{}, b <> brest), b)]
+    case e <> +srest +b <> +brest:
+      Bool.or(cb_match_shift(cb_es, e <> srest, b <> brest), b) <> cb_dp_row(cb_es, srest, brest)
+    case _ _:
+      Nil{}
+
+def cb_dp(cbs: List<&2, ContractBatch>, +es: List<&2, SelectedEntry>) -> List<&2, Bool>:
+  match cbs:
+    case Nil{}:
+      cb_dp_base(es)
+    case cb <> rest:
+      cb_dp_row(batch_to_entries(cb), es, cb_dp(rest, es))
+
+def contract_batches_whole(cbs: List<&2, ContractBatch>, es: List<&2, SelectedEntry>) -> Bool:
+  bool_list_head(cb_dp(cbs, es))
+
+def verifier_within_budgets(+u: Usage, +b: Budgets) -> Bool:
+  Bool.and(usage_within_wire(u, b),
+    Bool.and(usage_within_proto(u, b),
+      Bool.and(usage_within_plasma(u, b),
+        Bool.and(usage_within_contract_cnt(u, b),
+          usage_within_account_cnt(u, b)))))
+
+def entries_kind_fields_valid(xs: List<&2, SelectedEntry>) -> Bool:
+  match xs:
+    case Nil{}:
+      True{}
+    case SEntry{KindContract{}, _, _, _, _, _, pl} <> rest:
+      Bool.and(Nat.is_eq(pl, 0n), entries_kind_fields_valid(rest))
+    case SEntry{KindUser{}, _, _, bid, _, _, _} <> rest:
+      Bool.and(Nat.is_eq(bid, 0n), entries_kind_fields_valid(rest))
+
+def verify_selected_momentum(+entries: List<&2, SelectedEntry>, base_u: Usage, b: Budgets) -> Bool:
+  Bool.and(contracts_precede_users(entries),
+    Bool.and(verifier_within_budgets(usage_add(base_u, entries_usage(entries)), b),
+      entries_kind_fields_valid(entries)))
+
+def descs_wire(ds: List<&2, DescSpec>) -> Nat:
+  match ds:
+    case Nil{}:
+      0n
+    case DSpec{_, _, w, _} <> rest:
+      Nat.add(w, descs_wire(rest))
+
+def descs_proto(ds: List<&2, DescSpec>) -> Nat:
+  match ds:
+    case Nil{}:
+      0n
+    case DSpec{_, _, _, p} <> rest:
+      Nat.add(p, descs_proto(rest))
+
+def batch_work_usage(cb: ContractBatch) -> Usage:
+  match cb:
+    case CBatch{_, _, _, pw, pp, +ds, _}:
+      +cnt = Nat.add(List.length(&2, DescSpec, ds), 1n)
+      Use{Nat.add(descs_wire(ds), pw), Nat.add(descs_proto(ds), pp), 0n, cnt, cnt}
+
+def entries_wire(xs: List<&2, SelectedEntry>) -> Nat:
+  match xs:
+    case Nil{}:
+      0n
+    case SEntry{_, _, _, _, w, _, _} <> rest:
+      Nat.add(w, entries_wire(rest))
+
+def entries_proto(xs: List<&2, SelectedEntry>) -> Nat:
+  match xs:
+    case Nil{}:
+      0n
+    case SEntry{_, _, _, _, _, p, _} <> rest:
+      Nat.add(p, entries_proto(rest))
+
+def entries_user_plasma(xs: List<&2, SelectedEntry>) -> Nat:
+  match xs:
+    case Nil{}:
+      0n
+    case SEntry{KindContract{}, _, _, _, _, _, _} <> rest:
+      entries_user_plasma(rest)
+    case SEntry{KindUser{}, _, _, _, _, _, pl} <> rest:
+      Nat.add(pl, entries_user_plasma(rest))
+
+def momentum_work_from_entries(base_u: Usage, +entries: List<&2, SelectedEntry>) -> Usage:
+  match base_u:
+    case Use{bw, bp, bpl, bcb, bab}:
+      +c_es = take_contract_prefix(entries)
+      +u_es = drop_contract_prefix(entries)
+      Use{
+        Nat.add(bw, Nat.add(entries_wire(c_es), entries_wire(u_es))),
+        Nat.add(bp, Nat.add(entries_proto(c_es), entries_proto(u_es))),
+        Nat.add(bpl, entries_user_plasma(u_es)),
+        Nat.add(bcb, List.length(&2, SelectedEntry, c_es)),
+        Nat.add(bab, Nat.add(List.length(&2, SelectedEntry, c_es), List.length(&2, SelectedEntry, u_es)))}

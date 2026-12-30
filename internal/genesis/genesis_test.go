@@ -7,12 +7,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func testUserAddr(tag byte) types.Address {
@@ -844,6 +844,7 @@ func TestMarshalGenesisJSONRoundTripAndAlphanetCompatibility(t *testing.T) {
 				{"Owner":"` + tokAddr + `","TokenName":"ZNN","TokenSymbol":"ZNN","TokenDomain":"zenon.network","TotalSupply":"500","MaxSupply":"1000","Decimals":8,"IsMintable":true,"IsBurnable":true,"IsUtility":true,"TokenStandard":"` + znn + `"}
 			]
 		},
+		"PlasmaConfig": {},
 		"SwapConfig": {
 			"Entries": {
 				"` + dupSwapLo + `": {"Znn": "111", "Qsr": "222"},
@@ -904,5 +905,105 @@ func TestMarshalGenesisJSONRoundTripAndAlphanetCompatibility(t *testing.T) {
 	if EffectiveSporkAddress(topCfg) != topSpork {
 		t.Fatalf("top-level SporkAddress should win over nested: got %s, want %s",
 			EffectiveSporkAddress(topCfg), topSpork)
+	}
+}
+
+func TestGenesisPlasmaConfigVariablesRoundTripAndValidation(t *testing.T) {
+	flatVars, ok := pow.PlasmaVariablesForProfile(pow.PlasmaProfileFlat)
+	if !ok {
+		t.Fatal("missing flat plasma profile")
+	}
+
+	// Base non-Alphanet genesis without Variables produces a distinct hash from
+	// one with Variables, and omitting Variables keeps JSON clean.
+	baseCfg := makeValidConfig(true)
+	baseCfg.ChainIdentifier = 73404
+	baseRes, err := BuildGenesis(baseCfg)
+	if err != nil {
+		t.Fatalf("BuildGenesis(base): %v", err)
+	}
+	baseJSON, err := MarshalGenesisJSON(baseCfg)
+	if err != nil {
+		t.Fatalf("MarshalGenesisJSON(base): %v", err)
+	}
+	if strings.Contains(string(baseJSON), `"Variables"`) {
+		t.Fatalf("expected omitted Variables when nil, got JSON: %s", string(baseJSON))
+	}
+
+	// Adding valid PlasmaConfig.Variables on a non-Alphanet chain passes
+	// CheckGenesis, writes canonical [0x04, 0x03] 160B ABI into PlasmaContract
+	// genesis storage, and round-trips JSON.
+	highCfg := makeValidConfig(true)
+	highCfg.ChainIdentifier = 73404
+	highCfg.PlasmaConfig.Variables = PlasmaVariablesGenesisFromPow(flatVars)
+	if err := CheckGenesis(highCfg); err != nil {
+		t.Fatalf("CheckGenesis(highCfg): %v", err)
+	}
+	highRes, err := BuildGenesis(highCfg)
+	if err != nil {
+		t.Fatalf("BuildGenesis(highCfg): %v", err)
+	}
+	if highRes.GenesisHash == baseRes.GenesisHash {
+		t.Fatalf("expected PlasmaConfig.Variables to commit into GenesisHash")
+	}
+
+	// Defense in depth (L4): PlasmaConfig.Variables is forbidden on Alphanet (chainID == 1).
+	alphanetVarsCfg := makeValidConfig(true)
+	alphanetVarsCfg.ChainIdentifier = 1
+	alphanetVarsCfg.PlasmaConfig.Variables = PlasmaVariablesGenesisFromPow(flatVars)
+	if err := CheckGenesis(alphanetVarsCfg); !errors.Is(err, ErrInvalidPlasmaVariables) {
+		t.Fatalf("CheckGenesis(alphanet + Variables) = %v, want ErrInvalidPlasmaVariables", err)
+	}
+	if _, err := BuildGenesis(alphanetVarsCfg); !errors.Is(err, ErrInvalidPlasmaVariables) {
+		t.Fatalf("BuildGenesis(alphanet + Variables) = %v, want ErrInvalidPlasmaVariables", err)
+	}
+
+	// Verify [0x03] || PlasmaContract || [0x04, 0x03] contains exact 160B ABI.
+	var wantKey [1 + types.AddressSize + 2]byte
+	wantKey[0] = momAccountPrefix
+	copy(wantKey[1:1+types.AddressSize], types.PlasmaContract[:])
+	wantKey[1+types.AddressSize] = acctStoragePrefix
+	wantKey[1+types.AddressSize+1] = plasmaVariablesPrefix
+	rawVars, found := highRes.MomentumPatch.Get(wantKey[:])
+	if !found {
+		t.Fatalf("PlasmaContract[0x03] not written into genesis patch")
+	}
+	decoded, err := pow.DecodeABI(rawVars.Value)
+	if err != nil || decoded != flatVars {
+		t.Fatalf("decoded genesis PlasmaVariables = (%+v, %v), want %+v", decoded, err, flatVars)
+	}
+
+	// MarshalGenesisJSON -> ParseGenesisJSON preserves Variables and identical GenesisHash.
+	rawJSON, err := MarshalGenesisJSON(highCfg)
+	if err != nil {
+		t.Fatalf("MarshalGenesisJSON(highCfg): %v", err)
+	}
+	parsed, err := ParseGenesisJSON(rawJSON)
+	if err != nil {
+		t.Fatalf("ParseGenesisJSON(highCfg): %v", err)
+	}
+	if parsed.PlasmaConfig == nil || parsed.PlasmaConfig.Variables == nil ||
+		parsed.PlasmaConfig.Variables.ToPowVariables() != flatVars {
+		t.Fatalf("round-tripped PlasmaConfig.Variables = %+v, want %+v", parsed.PlasmaConfig, flatVars)
+	}
+	parsedRes, err := BuildGenesis(parsed)
+	if err != nil || parsedRes.GenesisHash != highRes.GenesisHash {
+		t.Fatalf("round-trip GenesisHash mismatch: got %s (err=%v), want %s", parsedRes.GenesisHash, err, highRes.GenesisHash)
+	}
+
+	// Invalid PlasmaConfig.Variables fails closed in both CheckGenesis and BuildGenesis.
+	badCfg := makeValidConfig(true)
+	badCfg.PlasmaConfig.Variables = &PlasmaVariablesGenesisInfo{
+		MaxBasePlasmaInMomentum: 100, // below MinMaxBasePlasmaInMomentum (210,000)
+		FusedPlasmaTarget:       50,
+		PowPlasmaTarget:         50,
+		MaxPriceChangePercent:   10,
+		PriceChangeDenominator:  20,
+	}
+	if err := CheckGenesis(badCfg); !errors.Is(err, ErrInvalidPlasmaVariables) {
+		t.Fatalf("CheckGenesis(badCfg) = %v, want ErrInvalidPlasmaVariables", err)
+	}
+	if _, err := BuildGenesis(badCfg); !errors.Is(err, ErrInvalidPlasmaVariables) {
+		t.Fatalf("BuildGenesis(badCfg) = %v, want ErrInvalidPlasmaVariables", err)
 	}
 }

@@ -6,8 +6,8 @@ import (
 	"math"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Gossip and broadcast queue bounds (spec/08 §2.2, OWNERSHIP.tsv).
@@ -78,6 +78,18 @@ func (s *KnownSet) Add(h types.Hash) bool {
 	return true
 }
 
+// Delete removes h from the set if present, returning true if it was removed.
+func (s *KnownSet) Delete(h types.Hash) bool {
+	s.mu.Lock()
+	elem, ok := s.items[h]
+	if ok {
+		s.ll.Remove(elem)
+		delete(s.items, h)
+	}
+	s.mu.Unlock()
+	return ok
+}
+
 // Len returns the current number of tracked hashes.
 func (s *KnownSet) Len() int {
 	s.mu.Lock()
@@ -145,30 +157,68 @@ func (q *BroadcastQueue) signalLocked() {
 	}
 }
 
-// EnqueueTx attempts to enqueue a TxMsg payload. If adding the message would
-// exceed maxMsgs (1,024) or maxBytes (16 MiB), returns ErrTxQueueOverflow
-// without marking hashes known (spec/08 §2.2).
-func (q *BroadcastQueue) EnqueueTx(txHashes []types.Hash, payload []byte) error {
-	size := len(payload)
-	msg := p2p.Msg{
-		Code:    TxMsg,
-		Size:    uint32(size),
-		Payload: append([]byte(nil), payload...),
-	}
+// enqueueLocked is the single admission path shared by EnqueueTx and
+// EnqueueMomentum. It returns ErrQueueClosed if the queue is closed,
+// ErrTxQueueOverflow if one more message of len(payload) bytes would exceed
+// maxMsgs or maxBytes, and nil once the message is queued. The caller must
+// hold q.mu.
+//
+// Closure and BOTH caps are checked before payload is touched, so a rejected
+// enqueue allocates nothing: a closed or saturated peer must not cost a
+// payload-sized clone (multi-MiB for a NewBlockMsg) per broadcast (LUP-183,
+// #46).
+//
+// Only an admitted payload is copied, and the copy is taken under q.mu, so:
+//   - the queue owns a private copy and callers may reuse or mutate payload
+//     as soon as Enqueue* returns;
+//   - admission, insertion, byte accounting and the wake-up are one atomic
+//     step, so there is no reserved capacity to roll back if Close runs
+//     concurrently, and FIFO order is the order of admission.
+//
+// q.mu is per peer and contended only by that peer's writer (Pop), Close and
+// other broadcasters to the same peer, so holding it across a bounded copy is
+// cheaper than a reserve/copy/commit protocol.
+//
+// Under q.mu, 0 <= q.bytes <= q.maxBytes and len(q.queue) <= q.maxMsgs always
+// hold, so q.maxBytes-q.bytes cannot overflow, unlike q.bytes+size.
+func (q *BroadcastQueue) enqueueLocked(code uint64, payload []byte) error {
+	return q.enqueueWithLimitsLocked(code, payload, q.maxMsgs, q.maxBytes)
+}
 
-	q.mu.Lock()
+func (q *BroadcastQueue) enqueueWithLimitsLocked(code uint64, payload []byte, limitMsgs, limitBytes int) error {
 	if q.closed {
-		q.mu.Unlock()
 		return ErrQueueClosed
 	}
-	if len(q.queue)+1 > q.maxMsgs || q.bytes+size > q.maxBytes {
-		q.mu.Unlock()
+	size := len(payload)
+	if len(q.queue) >= limitMsgs || q.bytes > limitBytes || size > limitBytes-q.bytes {
 		return ErrTxQueueOverflow
 	}
-	q.queue = append(q.queue, queuedMsg{msg: msg, size: size})
+	q.queue = append(q.queue, queuedMsg{
+		msg: p2p.Msg{
+			Code: code,
+			Size: uint32(size),
+			// Private copy; nil for a nil or empty payload, as before.
+			Payload: append([]byte(nil), payload...),
+		},
+		size: size,
+	})
 	q.bytes += size
 	q.signalLocked()
+	return nil
+}
+
+// EnqueueTx attempts to enqueue a TxMsg payload. It returns ErrQueueClosed if
+// the queue is closed, and ErrTxQueueOverflow if adding the message would
+// exceed maxMsgs (1,024) or maxBytes (16 MiB); in both cases no hash is marked
+// known and payload is not copied (spec/08 §2.2). On success the queue holds
+// its own copy of payload, which the caller may reuse.
+func (q *BroadcastQueue) EnqueueTx(txHashes []types.Hash, payload []byte) error {
+	q.mu.Lock()
+	err := q.enqueueLocked(TxMsg, payload)
 	q.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	for _, h := range txHashes {
 		q.knownTxs.Add(h)
@@ -176,26 +226,47 @@ func (q *BroadcastQueue) EnqueueTx(txHashes []types.Hash, payload []byte) error 
 	return nil
 }
 
-// EnqueueMomentum attempts to enqueue a NewBlockMsg (0x17) or NewBlockHashesMsg
-// (0x11) for momentumHash. On queue overflow, drops the message WITHOUT marking
-// momentumHash known and returns false (spec/08 §2.2, OWNERSHIP.tsv).
-func (q *BroadcastQueue) EnqueueMomentum(code uint64, momentumHash types.Hash, payload []byte) bool {
-	size := len(payload)
-	msg := p2p.Msg{
-		Code:    code,
-		Size:    uint32(size),
-		Payload: append([]byte(nil), payload...),
-	}
-
+// EnqueueTxBestEffort attempts to enqueue a TxMsg payload only when the queue
+// is open and stays within BOTH softMaxMsgs and softMaxBytes (each clamped to
+// the queue's hard maxMsgs/maxBytes caps). On refusal it allocates nothing,
+// leaves knownTxs unchanged, and returns false without signaling an overflow
+// disconnect. Used by background re-broadcast of stuck uncommitted user blocks
+// so best-effort liveness recovery never disconnects peers or starves live
+// gossip/momentum headroom.
+func (q *BroadcastQueue) EnqueueTxBestEffort(txHashes []types.Hash, payload []byte, softMaxMsgs, softMaxBytes int) bool {
 	q.mu.Lock()
-	if q.closed || len(q.queue)+1 > q.maxMsgs || q.bytes+size > q.maxBytes {
-		q.mu.Unlock()
+	limitMsgs := q.maxMsgs
+	if softMaxMsgs > 0 && softMaxMsgs < limitMsgs {
+		limitMsgs = softMaxMsgs
+	}
+	limitBytes := q.maxBytes
+	if softMaxBytes > 0 && softMaxBytes < limitBytes {
+		limitBytes = softMaxBytes
+	}
+	err := q.enqueueWithLimitsLocked(TxMsg, payload, limitMsgs, limitBytes)
+	q.mu.Unlock()
+	if err != nil {
 		return false
 	}
-	q.queue = append(q.queue, queuedMsg{msg: msg, size: size})
-	q.bytes += size
-	q.signalLocked()
+
+	for _, h := range txHashes {
+		q.knownTxs.Add(h)
+	}
+	return true
+}
+
+// EnqueueMomentum attempts to enqueue a NewBlockMsg (0x17) or NewBlockHashesMsg
+// (0x11) for momentumHash. On queue overflow, or if the queue is closed, drops
+// the message WITHOUT marking momentumHash known or copying payload, and
+// returns false (spec/08 §2.2, OWNERSHIP.tsv). On success the queue holds its
+// own copy of payload, which the caller may reuse.
+func (q *BroadcastQueue) EnqueueMomentum(code uint64, momentumHash types.Hash, payload []byte) bool {
+	q.mu.Lock()
+	err := q.enqueueLocked(code, payload)
 	q.mu.Unlock()
+	if err != nil {
+		return false
+	}
 
 	if momentumHash != types.ZeroHash {
 		q.knownBlocks.Add(momentumHash)

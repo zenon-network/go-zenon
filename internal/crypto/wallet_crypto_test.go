@@ -2,138 +2,49 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
+	"math"
 	"strings"
 	"testing"
 )
 
-func TestBlake2bRFC7693Vectors(t *testing.T) {
-	t.Parallel()
-
-	// RFC 7693 Appendix A & official Blake2b vectors.
-	empty := Blake2b512()
-	wantEmpty := "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce"
-	if got := hex.EncodeToString(empty[:]); got != wantEmpty {
-		t.Fatalf("Blake2b512(\"\") = %s, want %s", got, wantEmpty)
-	}
-
-	abc := Blake2b512([]byte("abc"))
-	wantABC := "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"
-	if got := hex.EncodeToString(abc[:]); got != wantABC {
-		t.Fatalf("Blake2b512(\"abc\") = %s, want %s", got, wantABC)
-	}
-
-	abc256, err := Blake2bSum(32, []byte("abc"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantABC256 := "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"
-	if got := hex.EncodeToString(abc256); got != wantABC256 {
-		t.Fatalf("Blake2b-256(\"abc\") = %s, want %s", got, wantABC256)
-	}
-
-	// Exact block boundaries (127, 128, 129, 256, 257 bytes): single-shot vs 1-byte streaming.
-	for _, n := range []int{127, 128, 129, 255, 256, 257} {
-		msg := make([]byte, n)
-		for i := range msg {
-			msg[i] = byte(i*19 + 7)
-		}
-		want := Blake2b512(msg)
-
-		d, err := NewBlake2b(64)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i := 0; i < n; i++ {
-			_, _ = d.Write(msg[i : i+1])
-		}
-		got := d.SumBytes(nil)
-		if !bytes.Equal(got, want[:]) {
-			t.Fatalf("Blake2b512 streaming mismatch at len=%d", n)
-		}
-	}
-
-	if _, err := NewBlake2b(0); err != ErrInvalidBlake2bSize {
-		t.Fatalf("NewBlake2b(0) err = %v", err)
-	}
-	if _, err := NewBlake2b(65); err != ErrInvalidBlake2bSize {
-		t.Fatalf("NewBlake2b(65) err = %v", err)
-	}
-}
-
-func TestArgon2idRFC9106AndZenonParams(t *testing.T) {
-	t.Parallel()
-
-	// Official RFC 9106 Section 5.3 Argon2id test vector.
-	p := bytes.Repeat([]byte{0x01}, 32)
-	s := bytes.Repeat([]byte{0x02}, 16)
-	k := bytes.Repeat([]byte{0x03}, 8)
-	x := bytes.Repeat([]byte{0x04}, 12)
-	gotRFC, err := Argon2id(p, s, k, x, 3, 32, 4, 32)
-	if err != nil {
-		t.Fatalf("Argon2id RFC 9106 §5.3: %v", err)
-	}
-	const wantRFC = "0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"
-	if hex.EncodeToString(gotRFC) != wantRFC {
-		t.Fatalf("Argon2id RFC 9106 §5.3 = %x, want %s", gotRFC, wantRFC)
-	}
-
-	// Official PHC reference Argon2id vector with m=65536 (exercises data-independent chunks across >128 indices & pass>0 XOR).
-	gotPHC := Argon2idKey([]byte("password"), []byte("somesalt"), 2, 65536, 1, 32)
-	const wantPHC = "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7"
-	if hex.EncodeToString(gotPHC) != wantPHC {
-		t.Fatalf("Argon2id PHC vector = %x, want %s", gotPHC, wantPHC)
-	}
-
-	// Zenon wallet parameters: t=1, m=65536, p=4, keyLen=32 (4 parallel lanes under -race).
-	salt16 := []byte("0123456789abcdef")
-	k1 := Argon2idKey([]byte("devnet"), salt16, 1, 65536, 4, 32)
-	k2 := Argon2idKey([]byte("devnet"), salt16, 1, 65536, 4, 32)
-	if len(k1) != 32 || !bytes.Equal(k1, k2) {
-		t.Fatalf("Zenon Argon2id(t=1,m=65536,p=4) failed determinism: len=%d", len(k1))
-	}
-
-	// Multi-pass parallel lanes and >64B output length (exercises H' multi-block tag squeeze).
-	longTag, err := Argon2id([]byte("pw"), salt16, nil, nil, 2, 128, 4, 128)
-	if err != nil || len(longTag) != 128 {
-		t.Fatalf("Argon2id multi-pass 128B tag: len=%d err=%v", len(longTag), err)
-	}
-
-	if _, err := Argon2id(p, s, nil, nil, 0, 32, 4, 32); err != ErrInvalidArgon2Params {
-		t.Fatalf("t=0 err = %v", err)
-	}
-	if _, err := Argon2id(p, s, nil, nil, 1, 16, 4, 32); err != ErrInvalidArgon2Params {
-		t.Fatalf("m<8*p err = %v", err)
-	}
-
-	// P0-11 (RFC 9106): Argon2idKey must hash caller's raw memory into H0 BEFORE clamping
-	// allocated block count m' to >= 8*threads. Thus memory=1 with threads=4 differs from
-	// memory=32 with threads=4, and matches argon2idCore(..., h0Memory=1, allocMemory=32).
-	gotRaw1 := Argon2idKey([]byte("pw"), salt16, 1, 1, 4, 32)
-	gotMem32 := Argon2idKey([]byte("pw"), salt16, 1, 32, 4, 32)
-	if bytes.Equal(gotRaw1, gotMem32) {
-		t.Fatal("P0-11 regression: Argon2idKey(memory=1, threads=4) must hash raw memory=1 into H0 before clamping m' to 32")
-	}
-	wantRaw1, err := argon2idCore([]byte("pw"), salt16, nil, nil, 1, 1, 32, 4, 32)
-	if err != nil {
-		t.Fatalf("argon2idCore: %v", err)
-	}
-	if !bytes.Equal(gotRaw1, wantRaw1) {
-		t.Fatalf("P0-11 mismatch: Argon2idKey(memory=1, threads=4) = %x, want %x", gotRaw1, wantRaw1)
-	}
-	// Memory=0 with threads=1 also hashes raw memory=0 into H0 while clamping m'=8.
-	gotRaw0 := Argon2idKey([]byte("pw"), salt16, 1, 0, 1, 32)
-	gotMem8 := Argon2idKey([]byte("pw"), salt16, 1, 8, 1, 32)
-	if bytes.Equal(gotRaw0, gotMem8) {
-		t.Fatal("P0-11 regression: Argon2idKey(memory=0, threads=1) must differ from memory=8")
-	}
-}
-
 func TestPBKDF2SHA512MultiBlock(t *testing.T) {
 	t.Parallel()
 
-	// Verify multi-block derivation (keyLen > 64) and deterministic output.
+	// Cross-check PBKDF2SHA512 directly against stdlib crypto/pbkdf2.Key across
+	// single-block, multi-block, empty, and >128-byte (HMAC-hashed) passwords.
+	cases := []struct {
+		name     string
+		password []byte
+		salt     []byte
+		iter     int
+		keyLen   int
+	}{
+		{"empty_pw_salt", nil, nil, 1, 32},
+		{"short_1B", []byte("pw"), []byte("salt"), 2, 1},
+		{"exact_64B", []byte("password"), []byte("salt"), 2, 64},
+		{"boundary_63B", []byte("password"), []byte("salt"), 3, 63},
+		{"boundary_65B", []byte("password"), []byte("salt"), 3, 65},
+		{"multi_100B", []byte("password"), []byte("salt"), 2, 100},
+		{"multi_129B", []byte("password"), []byte("salt"), 4, 129},
+		{"long_pw_gt_block", bytes.Repeat([]byte("a"), 200), []byte("mnemonicTREZOR"), 16, 64},
+		{"bip39_2048", []byte("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"), []byte("mnemonicTREZOR"), 2048, 64},
+	}
+	for _, tc := range cases {
+		got := PBKDF2SHA512(tc.password, tc.salt, tc.iter, tc.keyLen)
+		want, err := pbkdf2.Key(sha512.New, string(tc.password), tc.salt, tc.iter, tc.keyLen)
+		if err != nil {
+			t.Fatalf("%s: stdlib pbkdf2.Key: %v", tc.name, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("%s: PBKDF2SHA512 = %x, want %x", tc.name, got, want)
+		}
+	}
+
+	// Verify multi-block prefix consistency and invalid-parameter guards (no panic).
 	dk1 := PBKDF2SHA512([]byte("password"), []byte("salt"), 2, 100)
 	dk2 := PBKDF2SHA512([]byte("password"), []byte("salt"), 2, 64)
 	if len(dk1) != 100 || !bytes.Equal(dk1[:64], dk2) {
@@ -141,6 +52,18 @@ func TestPBKDF2SHA512MultiBlock(t *testing.T) {
 	}
 	if PBKDF2SHA512([]byte("p"), []byte("s"), 0, 32) != nil {
 		t.Fatal("expected nil for iter=0")
+	}
+	if PBKDF2SHA512([]byte("p"), []byte("s"), -1, 32) != nil {
+		t.Fatal("expected nil for iter<0")
+	}
+	if PBKDF2SHA512([]byte("p"), []byte("s"), 1, 0) != nil {
+		t.Fatal("expected nil for keyLen=0")
+	}
+	if PBKDF2SHA512([]byte("p"), []byte("s"), 1, -1) != nil {
+		t.Fatal("expected nil for keyLen<0")
+	}
+	if PBKDF2SHA512([]byte("p"), []byte("s"), 1, math.MaxInt) != nil {
+		t.Fatal("expected nil for keyLen=math.MaxInt")
 	}
 }
 

@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // LiquidityContract storage key prefixes inside [0x04] (spec/07 §6).
@@ -117,8 +117,6 @@ var liquidityABIOnce = sync.OnceValue(func() abi.ABI {
 func ABI() abi.ABI {
 	return liquidityABIOnce()
 }
-
-var errUint256Overflow = errors.New("liquidity: uint256 arithmetic overflow")
 
 // -----------------------------------------------------------------------------
 // Storage Key Builders & CRUD Helpers (spec/07 §6)
@@ -341,76 +339,4 @@ func listLiquidityStakeEntriesWithPrefix(ctx abi_common.VmContext, prefix []byte
 		return nil, closeErr
 	}
 	return out, nil
-}
-
-// -----------------------------------------------------------------------------
-// Contract Definition (Spork-Variant Aware: 2 / 4 / 15 Active Methods, 16 Impls)
-// -----------------------------------------------------------------------------
-
-// Contract implements abi_common.EmbeddedContract for LiquidityContract.
-type Contract struct {
-	params  *common.ProtocolParams
-	methods map[[4]byte]abi_common.EmbeddedMethod
-}
-
-var _ abi_common.EmbeddedContract = (*Contract)(nil)
-
-// NewContract constructs LiquidityContract for the given spork flags (spec/05 §1.2):
-//   - Origin (false, false): Donate + LegacyUpdateMethod (2 methods)
-//   - +AcceleratorSpork (true, false): adds Fund + BurnZnn (4 methods)
-//   - +BridgeAndLiquiditySpork (_, true): implies AcceleratorSpork, swaps Update
-//     to post-spork UpdateMethod, and adds all 11 staking/governance methods (15 methods)
-func NewContract(params *common.ProtocolParams, accelActive, bridgeAndLiqActive bool) *Contract {
-	resolved := abi_common.ResolveParams(params)
-	if bridgeAndLiqActive {
-		accelActive = true
-	}
-
-	methods := make(map[[4]byte]abi_common.EmbeddedMethod, 15)
-	register := func(m abi_common.EmbeddedMethod) {
-		methods[m.Selector()] = m
-	}
-
-	register(&DonateMethod{params: resolved})
-	if bridgeAndLiqActive {
-		register(&UpdateMethod{params: resolved})
-	} else {
-		register(&LegacyUpdateMethod{params: resolved})
-	}
-	if accelActive {
-		register(&FundMethod{params: resolved})
-		register(&BurnZnnMethod{params: resolved})
-	}
-	if bridgeAndLiqActive {
-		register(&SetTokenTupleMethod{params: resolved})
-		register(&LiquidityStakeMethod{params: resolved})
-		register(&CancelLiquidityStakeMethod{params: resolved})
-		register(&UnlockLiquidityStakeEntriesMethod{params: resolved})
-		register(&SetAdditionalRewardMethod{params: resolved})
-		register(abi_common.CollectRewardMethod{})
-		register(&SetIsHaltedMethod{params: resolved})
-		register(&ChangeAdministratorMethod{params: resolved})
-		register(&ProposeAdministratorMethod{params: resolved})
-		register(&NominateGuardiansMethod{params: resolved})
-		register(&EmergencyMethod{params: resolved})
-	}
-
-	return &Contract{
-		params:  resolved,
-		methods: methods,
-	}
-}
-
-// NewFullContract returns LiquidityContract with all 15 post-BridgeAndLiquiditySpork
-// active methods registered.
-func NewFullContract(params *common.ProtocolParams) *Contract {
-	return NewContract(params, true, true)
-}
-
-func (*Contract) Address() types.Address { return types.LiquidityContract }
-func (*Contract) Name() string           { return "Liquidity" }
-
-func (c *Contract) GetMethod(selector [4]byte) (abi_common.EmbeddedMethod, bool) {
-	m, ok := c.methods[selector]
-	return m, ok
 }

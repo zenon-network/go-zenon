@@ -22,11 +22,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // =============================================================================
@@ -845,7 +845,7 @@ func (st *selRPCNodeState) evalSelectRun(args []string) (string, error) {
 
 	lastVisitIdx := make(map[types.Address]int, len(phase2VisitOrder))
 	for i, v := range phase2VisitOrder {
-		if selectedSet[addrHeight{addr: v.addr, height: v.height}] {
+		if selectedSet[addrHeight(v)] {
 			continue
 		}
 		lastVisitIdx[v.addr] = i

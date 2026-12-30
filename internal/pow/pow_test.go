@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func sha3Selector(sig string) [4]byte {
@@ -838,9 +838,9 @@ func TestNextResourcePriceEuclideanFloorDiv(t *testing.T) {
 		t.Fatalf("MinResourcePrice floor at P=1020, U=0: got %d, want 1000", got)
 	}
 
-	// 6. Saturation at MaxUint64 without panic/wrap.
+	// 6. uint64 overflow saturates at math.MaxUint64 (#159, matching go-zenon dp.NextResourcePrice).
 	if got := NextResourcePrice(math.MaxUint64, 4*1_050_000, 1_050_000, vars); got != math.MaxUint64 {
-		t.Fatalf("MaxUint64 saturation: got %d, want MaxUint64", got)
+		t.Fatalf("MaxUint64 step-up saturation: got %d, want %d", got, uint64(math.MaxUint64))
 	}
 }
 

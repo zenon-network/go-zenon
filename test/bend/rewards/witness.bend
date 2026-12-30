@@ -158,6 +158,48 @@ def w_31_add_reward_skips_zero_write() -> Bool:
   s0 = M.add_reward(M.empty_rewards_sys(), M.CPillar{}, 0n, 1n, 0n, 0n)
   M.dep_has(M.led_deps(M.get_ledger(s0, M.CPillar{})), 1n)
 
+# 32. add-reward-ignores-u256-overflow (PR #359 guard)
+def w_32_add_reward_ignores_u256_overflow() -> Bool:
+  +s0 = M.add_reward(M.empty_rewards_sys(), M.CPillar{}, 0n, 1n, 90n, 10n)
+  +r1 = M.add_reward_checked(100n, s0, M.CPillar{}, 0n, 1n, 15n, 0n)
+  s1 = M.cres_sys(M.collect_reward(s0, M.CPillar{}, 1n))
+  +r2 = M.add_reward_checked(100n, s1, M.CPillar{}, 0n, 1n, 15n, 0n)
+  Bool.and(
+    Bool.and(Bool.not(M.ares_ok(r1)), Nat.is_eq(M.dep_get_znn(M.led_deps(M.get_ledger(M.ares_sys(r1), M.CPillar{})), 1n), 90n)),
+    Bool.and(Bool.not(M.ares_ok(r2)), Nat.is_eq(M.hist_get_znn(M.led_hist(M.get_ledger(M.ares_sys(r2), M.CPillar{})), 1n, 0n), 90n)))
+
+# Regression check (Finding #22): live transfer & direct credit to missing recipients
+# insert an undelegated row for positive credits, conserve total ZNN supply, and update
+# existing recipients in place while preserving their delegation.
+def w_live_transfer_missing_recipient() -> Bool:
+  +ds0 = {M.DState{[M.DAcct{1n, 10n, Some{10n}}], [M.BRow{1n, [10n, 10n]}]} : M.DelegState}
+  +ds1 = M.ds_apply_live_op(M.OpLiveTransfer{1n, 2n, 4n}, ds0)
+  +l1 = M.ds_live(ds1)
+  ok1 = Bool.and(
+    Nat.is_eq(M.total_znn_supply(l1), 10n),
+    Bool.and(
+      Nat.is_eq(M.acct_bal(l1, 1n), 6n),
+      Bool.and(
+        Nat.is_eq(M.acct_bal(l1, 2n), 4n),
+        Nat.is_eq(M.total_delegated_weight(l1), 6n))))
+  +ds2 = M.ds_apply_live_ops([M.OpLiveDelegate{2n, 20n}, M.OpLiveTransfer{1n, 2n, 2n}], ds1)
+  +l2 = M.ds_live(ds2)
+  ok2 = Bool.and(
+    Nat.is_eq(M.total_znn_supply(l2), 10n),
+    Bool.and(
+      Nat.is_eq(M.acct_bal(l2, 2n), 6n),
+      Nat.is_eq(M.pillar_deleg_weight(l2, 20n), 6n)))
+  +ds3 = M.ds_apply_live_ops([M.OpLiveCredit{3n, 5n}, M.OpLiveCredit{4n, 0n}], ds2)
+  +l3 = M.ds_live(ds3)
+  ok3 = Bool.and(
+    Nat.is_eq(M.total_znn_supply(l3), 15n),
+    Bool.and(
+      Nat.is_eq(M.acct_bal(l3, 3n), 5n),
+      Bool.and(
+        Bool.not(M.acct_has(l3, 4n)),
+        Nat.is_eq(M.total_delegated_weight(l3), 10n))))
+  Bool.and(ok1, Bool.and(ok2, ok3))
+
 def main() -> Bool:
   Bool.and(w_01_znn_tail_emission_zeroed(),
   Bool.and(w_02_qsr_tail_emission_inflated(),
@@ -189,4 +231,6 @@ def main() -> Bool:
   Bool.and(w_28_update_post_dp_ignores_50_cap(),
   Bool.and(w_29_update_epoch_skips_settle_delay(),
   Bool.and(w_30_collect_reward_allows_double_claim(),
-           w_31_add_reward_skips_zero_write()))))))))))))))))))))))))))))))
+  Bool.and(w_31_add_reward_skips_zero_write(),
+  Bool.and(w_32_add_reward_ignores_u256_overflow(),
+           w_live_transfer_missing_recipient()))))))))))))))))))))))))))))))))

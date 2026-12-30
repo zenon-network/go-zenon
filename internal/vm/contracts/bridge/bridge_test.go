@@ -9,15 +9,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // -----------------------------------------------------------------------------
@@ -1467,5 +1467,305 @@ func TestP5_14_P5_17_SetAllowKeyGenAndSetOrchestratorInfoOrder(t *testing.T) {
 		Address: bi.Administrator, Amount: common.FromUint64(5), TokenStandard: types.ZnnTokenStandard, Data: okParams,
 	}); !errors.Is(err, vmerr.ErrInvalidTokenOrAmount) {
 		t.Fatalf("SetOrchestratorInfo(valid params, Amount>0): got %v, want ErrInvalidTokenOrAmount", err)
+	}
+}
+
+// TestBridgeRedeemRequiresExactPairAndRedeemable pins the post-DynamicPlasmaSpork
+// hardened Bridge.Redeem guard (matching bridge_swap Law 6):
+//   - matching TokenStandard with changed TokenAddress returns ErrTokenNotFound
+//     and leaves the unwrap request unredeemed;
+//   - matching (TokenStandard, TokenAddress) with Redeemable=false returns
+//     ErrTokenNotRedeemable and leaves the request unredeemed;
+//   - restoring the exact matching redeemable pair succeeds and marks Redeemed=1.
+func TestBridgeRedeemRequiresExactPairAndRedeemable(t *testing.T) {
+	t.Parallel()
+
+	c := NewContract(nil)
+	ctx := newTestVmCtx(200, 1_700_000_000, nil)
+	ctx.sporks[types.DynamicPlasmaSpork] = true
+	bootstrapBridge(t, c, ctx, 0x57)
+
+	user := makeAddr(0x61)
+	zts := makeZTS(0x71)
+	origAddr := "0x00000000000000000000000000000000000000aa"
+	changedAddr := "0x00000000000000000000000000000000000000bb"
+	txHash := makeHash(977)
+
+	if err := SaveUnwrapTokenRequest(ctx, &UnwrapTokenRequest{
+		RegistrationMomentumHeight: 100,
+		NetworkClass:               1,
+		ChainId:                    1,
+		TransactionHash:            txHash,
+		LogIndex:                   0,
+		ToAddress:                  user,
+		TokenAddress:               origAddr,
+		TokenStandard:              zts,
+		Amount:                     common.FromUint64(50),
+	}); err != nil {
+		t.Fatalf("SaveUnwrapTokenRequest: %v", err)
+	}
+	if err := ctx.AddBalance(zts, common.FromUint64(100)); err != nil {
+		t.Fatalf("AddBalance: %v", err)
+	}
+
+	redeemData, _ := ABI().PackMethod("Redeem", txHash, uint32(0))
+	redeemBlk := &nom.AccountBlock{Address: user, Data: redeemData}
+
+	// 1. Address changed for same TokenStandard -> ErrTokenNotFound, request unchanged.
+	if err := SaveNetworkInfo(ctx, &NetworkInfo{
+		NetworkClass: 1,
+		Id:           1,
+		Name:         "eth",
+		TokenPairs: []TokenPair{{
+			TokenStandard: zts,
+			TokenAddress:  changedAddr,
+			Bridgeable:    true,
+			Redeemable:    true,
+			Owned:         false,
+			RedeemDelay:   5,
+		}},
+	}); err != nil {
+		t.Fatalf("SaveNetworkInfo(changedAddr): %v", err)
+	}
+	if _, err := execMethod(t, c, ctx, SelectorRedeem, redeemBlk); !errors.Is(err, vmerr.ErrTokenNotFound) {
+		t.Fatalf("Redeem(changed TokenAddress) = %v, want ErrTokenNotFound", err)
+	}
+	req, err := GetUnwrapTokenRequest(ctx, txHash, 0)
+	if err != nil || req.Redeemed != 0 {
+		t.Fatalf("request after ErrTokenNotFound = (%+v, %v), want Redeemed=0", req, err)
+	}
+
+	// 2. Exact pair match with Redeemable=false -> ErrTokenNotRedeemable, request unchanged.
+	if err := SaveNetworkInfo(ctx, &NetworkInfo{
+		NetworkClass: 1,
+		Id:           1,
+		Name:         "eth",
+		TokenPairs: []TokenPair{{
+			TokenStandard: zts,
+			TokenAddress:  origAddr,
+			Bridgeable:    true,
+			Redeemable:    false,
+			Owned:         false,
+			RedeemDelay:   5,
+		}},
+	}); err != nil {
+		t.Fatalf("SaveNetworkInfo(unredeemable): %v", err)
+	}
+	if _, err := execMethod(t, c, ctx, SelectorRedeem, redeemBlk); !errors.Is(err, vmerr.ErrTokenNotRedeemable) {
+		t.Fatalf("Redeem(Redeemable=false) = %v, want ErrTokenNotRedeemable", err)
+	}
+	req, err = GetUnwrapTokenRequest(ctx, txHash, 0)
+	if err != nil || req.Redeemed != 0 {
+		t.Fatalf("request after ErrTokenNotRedeemable = (%+v, %v), want Redeemed=0", req, err)
+	}
+
+	// 3. Exact pair match with Redeemable=true -> succeeds and marks Redeemed=1.
+	if err := SaveNetworkInfo(ctx, &NetworkInfo{
+		NetworkClass: 1,
+		Id:           1,
+		Name:         "eth",
+		TokenPairs: []TokenPair{{
+			TokenStandard: zts,
+			TokenAddress:  origAddr,
+			Bridgeable:    true,
+			Redeemable:    true,
+			Owned:         false,
+			RedeemDelay:   5,
+		}},
+	}); err != nil {
+		t.Fatalf("SaveNetworkInfo(redeemable): %v", err)
+	}
+	descs, err := execMethod(t, c, ctx, SelectorRedeem, redeemBlk)
+	if err != nil || len(descs) != 1 || descs[0].Amount != common.FromUint64(50) {
+		t.Fatalf("Redeem(exact redeemable pair) = (%+v, %v), want 1 payout descendant of 50", descs, err)
+	}
+	req, err = GetUnwrapTokenRequest(ctx, txHash, 0)
+	if err != nil || req.Redeemed != 1 {
+		t.Fatalf("request after valid Redeem = (%+v, %v), want Redeemed=1", req, err)
+	}
+}
+
+// TestBridgeRemoveTokenPairZeroZTSParity verifies V-8 parity with go-zenon:
+// RemoveTokenPair accepts types.ZeroTokenStandard on send admission (checking
+// only IsHexAddress and Amount == 0), while SetTokenPair continues to reject
+// types.ZeroTokenStandard with ErrForbiddenParam (issue #151).
+func TestBridgeRemoveTokenPairZeroZTSParity(t *testing.T) {
+	t.Parallel()
+	c := NewContract(nil)
+	ctx := newTestVmCtx(100, 1_700_000_000, nil)
+	admin := DefaultBridgeInfo(ctx.Params()).Administrator
+	nonAdmin := makeAddr(42)
+	validAddr := "0x1111111111111111111111111111111111111111"
+
+	rmMethod, ok := c.GetMethod(SelectorRemoveTokenPair)
+	if !ok {
+		t.Fatal("RemoveTokenPair method not registered")
+	}
+	setMethod, ok := c.GetMethod(SelectorSetTokenPair)
+	if !ok {
+		t.Fatal("SetTokenPair method not registered")
+	}
+
+	rmZeroZTS, err := ABI().PackMethod("RemoveTokenPair", NetworkClassEVM, uint32(1), types.ZeroTokenStandard, validAddr)
+	if err != nil {
+		t.Fatalf("PackMethod RemoveTokenPair(ZeroZTS): %v", err)
+	}
+
+	// 1. ValidateSendBlock MUST accept ZeroTokenStandard with Amount == 0 and valid hex address.
+	sendBlk := &nom.AccountBlock{
+		Address:       nonAdmin,
+		ToAddress:     types.BridgeContract,
+		TokenStandard: types.ZeroTokenStandard,
+		Amount:        common.ZeroUint256(),
+		Data:          append([]byte(nil), rmZeroZTS...),
+	}
+	if err := rmMethod.ValidateSendBlock(sendBlk); err != nil {
+		t.Fatalf("RemoveTokenPair(ZeroZTS) ValidateSendBlock = %v, want nil", err)
+	}
+	if !bytes.Equal(sendBlk.Data, rmZeroZTS) {
+		t.Fatalf("RemoveTokenPair(ZeroZTS) repacked data mismatch")
+	}
+
+	// 2. Invalid hex address and non-zero Amount must still be rejected on send.
+	rmBadAddr, err := ABI().PackMethod("RemoveTokenPair", NetworkClassEVM, uint32(1), types.ZeroTokenStandard, "not-a-hex-address")
+	if err != nil {
+		t.Fatalf("PackMethod RemoveTokenPair(bad addr): %v", err)
+	}
+	if err := rmMethod.ValidateSendBlock(&nom.AccountBlock{
+		Address: nonAdmin, Amount: common.ZeroUint256(), Data: rmBadAddr,
+	}); !errors.Is(err, vmerr.ErrForbiddenParam) {
+		t.Fatalf("RemoveTokenPair(bad addr) ValidateSendBlock = %v, want ErrForbiddenParam", err)
+	}
+	if err := rmMethod.ValidateSendBlock(&nom.AccountBlock{
+		Address: nonAdmin, TokenStandard: types.ZnnTokenStandard, Amount: common.FromUint64(1), Data: append([]byte(nil), rmZeroZTS...),
+	}); !errors.Is(err, vmerr.ErrInvalidTokenOrAmount) {
+		t.Fatalf("RemoveTokenPair(Amount>0) ValidateSendBlock = %v, want ErrInvalidTokenOrAmount", err)
+	}
+
+	// 3. ReceiveBlock handles ZeroTokenStandard normally: non-admin -> ErrPermissionDenied,
+	// admin on unknown network -> ErrUnknownNetwork, admin on known network -> ErrTokenNotFound.
+	if _, err := rmMethod.ReceiveBlock(ctx, sendBlk); !errors.Is(err, vmerr.ErrPermissionDenied) {
+		t.Fatalf("RemoveTokenPair(ZeroZTS, non-admin) ReceiveBlock = %v, want ErrPermissionDenied", err)
+	}
+	adminSend := &nom.AccountBlock{
+		Address:       admin,
+		ToAddress:     types.BridgeContract,
+		TokenStandard: types.ZeroTokenStandard,
+		Amount:        common.ZeroUint256(),
+		Data:          append([]byte(nil), rmZeroZTS...),
+	}
+	if _, err := rmMethod.ReceiveBlock(ctx, adminSend); !errors.Is(err, vmerr.ErrUnknownNetwork) {
+		t.Fatalf("RemoveTokenPair(ZeroZTS, admin, unknown net) ReceiveBlock = %v, want ErrUnknownNetwork", err)
+	}
+	snData, err := ABI().PackMethod("SetNetwork", NetworkClassEVM, uint32(1), "Ethereum", validAddr, `{}`)
+	if err != nil {
+		t.Fatalf("PackMethod SetNetwork: %v", err)
+	}
+	if _, err := execMethod(t, c, ctx, SelectorSetNetwork, &nom.AccountBlock{Address: admin, Data: snData}); err != nil {
+		t.Fatalf("SetNetwork: %v", err)
+	}
+	if _, err := rmMethod.ReceiveBlock(ctx, adminSend); !errors.Is(err, vmerr.ErrTokenNotFound) {
+		t.Fatalf("RemoveTokenPair(ZeroZTS, admin, known net) ReceiveBlock = %v, want ErrTokenNotFound", err)
+	}
+
+	// 4. SetTokenPair MUST continue rejecting ZeroTokenStandard on send admission.
+	setZeroZTS, err := ABI().PackMethod(
+		"SetTokenPair",
+		NetworkClassEVM, uint32(1), types.ZeroTokenStandard, validAddr,
+		true, true, false, common.FromUint64(1), uint32(0), uint32(1), `{}`,
+	)
+	if err != nil {
+		t.Fatalf("PackMethod SetTokenPair(ZeroZTS): %v", err)
+	}
+	if err := setMethod.ValidateSendBlock(&nom.AccountBlock{
+		Address: admin, Amount: common.ZeroUint256(), Data: setZeroZTS,
+	}); !errors.Is(err, vmerr.ErrForbiddenParam) {
+		t.Fatalf("SetTokenPair(ZeroZTS) ValidateSendBlock = %v, want ErrForbiddenParam", err)
+	}
+}
+
+func TestBridgeWrapTokenFeeOverflowPolicy(t *testing.T) {
+	t.Parallel()
+
+	c := NewContract(nil)
+	user := makeAddr(77)
+	zts := makeZTS(77)
+	maxU := common.MaxUint256()
+
+	setupCtx := func(hardened bool) *testVmCtx {
+		ctx := newTestVmCtx(10_000, 1_700_000_000, nil)
+		if hardened {
+			ctx.sporks[types.DynamicPlasmaSpork] = true
+		}
+		bi := DefaultBridgeInfo(ctx.Params())
+		bi.Halted = false
+		bi.CompressedTssECDSAPubKey = "02" + "1111111111111111111111111111111111111111111111111111111111111111"
+		if err := SaveBridgeInfo(ctx, bi); err != nil {
+			t.Fatalf("SaveBridgeInfo: %v", err)
+		}
+		si := abi_common.DefaultSecurityInfo(ctx.Params())
+		si.Guardians = []types.Address{makeAddr(1), makeAddr(2), makeAddr(3), makeAddr(4), makeAddr(5)}
+		si.GuardiansVotes = make([]types.Address, 5)
+		if err := abi_common.SaveSecurityInfo(ctx, si); err != nil {
+			t.Fatalf("SaveSecurityInfo: %v", err)
+		}
+		if err := SaveOrchestratorInfo(ctx, &OrchestratorInfo{
+			WindowSize:              10,
+			KeyGenThreshold:         1,
+			ConfirmationsToFinality: 1,
+			EstimatedMomentumTime:   10,
+		}); err != nil {
+			t.Fatalf("SaveOrchestratorInfo: %v", err)
+		}
+		if err := SaveNetworkInfo(ctx, &NetworkInfo{
+			NetworkClass: NetworkClassEVM,
+			Id:           1,
+			Name:         "eth",
+			TokenPairs: []TokenPair{{
+				TokenStandard: zts,
+				TokenAddress:  "0x1111111111111111111111111111111111111111",
+				Bridgeable:    true,
+				Redeemable:    true,
+				Owned:         false,
+				MinAmount:     common.FromUint64(1),
+				FeePercentage: 1_000, // 10%
+				RedeemDelay:   5,
+			}},
+		}); err != nil {
+			t.Fatalf("SaveNetworkInfo: %v", err)
+		}
+		if err := SaveFeeTokenPair(ctx, &FeeTokenPair{
+			TokenStandard:  zts,
+			AccumulatedFee: maxU,
+		}); err != nil {
+			t.Fatalf("SaveFeeTokenPair: %v", err)
+		}
+		return ctx
+	}
+
+	wrapData, err := ABI().PackMethod("WrapToken", NetworkClassEVM, uint32(1), "0x2222222222222222222222222222222222222222")
+	if err != nil {
+		t.Fatalf("PackMethod WrapToken: %v", err)
+	}
+	blk := &nom.AccountBlock{
+		Hash:          types.NewHash([]byte("wrap-overflow")),
+		Address:       user,
+		ToAddress:     types.BridgeContract,
+		TokenStandard: zts,
+		Amount:        common.FromUint64(100), // fee = 10
+		Data:          wrapData,
+	}
+
+	// Both pre- and post-DynamicPlasmaSpork, AccumulatedFee wraps mod 2^256 (matching go-zenon PR #359).
+	wantWrapped, _ := maxU.Add(common.FromUint64(10))
+	for _, hardened := range []bool{false, true} {
+		ctx := setupCtx(hardened)
+		if _, err := execMethod(t, c, ctx, SelectorWrapToken, blk); err != nil {
+			t.Fatalf("WrapToken fee overflow (hardened=%v) = %v, want wrap nil", hardened, err)
+		}
+		fp, err := GetFeeTokenPair(ctx, zts)
+		if err != nil || fp.AccumulatedFee != wantWrapped {
+			t.Fatalf("AccumulatedFee (hardened=%v) = (%s, %v), want %s", hardened, fp.AccumulatedFee, err, wantWrapped)
+		}
 	}
 }

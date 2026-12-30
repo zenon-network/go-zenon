@@ -18,24 +18,24 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/legacy"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/legacy"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
 )
 
 // -----------------------------------------------------------------------------
@@ -91,28 +91,72 @@ func seedMomentum() *nom.Momentum {
 	return m
 }
 
+// rlpWithDescendantPayload returns ab's RLP encoding with the payload of its
+// DescendantBlocks list (element 12) replaced by payload, verbatim.
+func rlpWithDescendantPayload(tb testing.TB, ab *nom.AccountBlock, payload []byte) []byte {
+	tb.Helper()
+	enc, err := ab.EncodeRLP()
+	if err != nil {
+		tb.Fatalf("EncodeRLP: %v", err)
+	}
+	inner, _, err := rlp.SplitList(enc)
+	if err != nil {
+		tb.Fatalf("SplitList: %v", err)
+	}
+	rem := inner
+	for i := 0; i < 12; i++ {
+		if _, _, rem, err = rlp.Split(rem); err != nil {
+			tb.Fatalf("Split field %d: %v", i, err)
+		}
+	}
+	head := inner[:len(inner)-len(rem)]
+	_, _, tail, err := rlp.Split(rem)
+	if err != nil {
+		tb.Fatalf("Split descendant list: %v", err)
+	}
+	body := append([]byte(nil), head...)
+	body = rlp.AppendList(body, payload)
+	body = append(body, tail...)
+	return rlp.AppendList(nil, body)
+}
+
 // -----------------------------------------------------------------------------
 // 1. RLP Decode Fuzz Target
 // -----------------------------------------------------------------------------
 
 func FuzzRLPDecode(f *testing.F) {
+	// A seed that fails to encode would silently shrink the corpus, so it
+	// fails the target instead.
+	mustEncode := func(name string, encode func() ([]byte, error)) []byte {
+		f.Helper()
+		raw, err := encode()
+		if err != nil {
+			f.Fatalf("encode %s seed: %v", name, err)
+		}
+		return raw
+	}
+
 	b := seedAccountBlock()
-	if raw, err := b.EncodeRLP(); err == nil {
-		f.Add(raw)
-	}
+	blockRaw := mustEncode("account block", b.EncodeRLP)
+	f.Add(blockRaw)
 	m := seedMomentum()
-	if raw, err := m.EncodeRLP(); err == nil {
-		f.Add(raw)
-	}
+	f.Add(mustEncode("momentum", m.EncodeRLP))
 	dm := &nom.DetailedMomentum{Momentum: m, AccountBlocks: []*nom.AccountBlock{b}}
-	if raw, err := dm.EncodeRLP(); err == nil {
-		f.Add(raw)
-	}
+	f.Add(mustEncode("detailed momentum", dm.EncodeRLP))
 	f.Add([]byte{})
 	f.Add([]byte{0xc0})
 	f.Add([]byte{0x80})
 	f.Add([]byte{0xf8, 0xff, 0xff})
 	f.Add(bytes.Repeat([]byte{0xc1}, 128))
+
+	// #32 / LUP-166: nested DescendantBlocks, and descendant lists whose
+	// children are empty lists (valid siblings first, then 0xc0 bytes).
+	nested := seedAccountBlock()
+	nested.DescendantBlocks = []*nom.AccountBlock{seedAccountBlock(), seedAccountBlock()}
+	nested.DescendantBlocks[0].DescendantBlocks = []*nom.AccountBlock{seedAccountBlock()}
+	f.Add(mustEncode("nested account block", nested.EncodeRLP))
+	f.Add(rlpWithDescendantPayload(f, b, bytes.Repeat([]byte{0xc0}, 64)))
+	f.Add(rlpWithDescendantPayload(f, b, append(append([]byte(nil), blockRaw...), 0xc0, 0xc0, 0xc0)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		_, _, _, _ = rlp.Split(data)
@@ -120,8 +164,20 @@ func FuzzRLPDecode(f *testing.F) {
 		_, _, _ = rlp.SplitString(data)
 		_, _, _ = rlp.DecodeUint64(data)
 
-		if ab, err := nom.DecodeAccountBlockRLP(data); err == nil && ab != nil {
-			_, _ = ab.EncodeRLP()
+		// The standalone decoder accepts only canonical RLP with no trailing
+		// bytes, so every block it accepts, descendants included, must
+		// re-encode to exactly the input.
+		if ab, err := nom.DecodeAccountBlockRLP(data); err == nil {
+			if ab == nil {
+				t.Fatal("DecodeAccountBlockRLP returned a nil block without an error")
+			}
+			enc, err := ab.EncodeRLP()
+			if err != nil {
+				t.Fatalf("EncodeRLP of an accepted block: %v\ninput %x", err, data)
+			}
+			if !bytes.Equal(enc, data) {
+				t.Fatalf("accepted block does not re-encode to its input:\ninput %x\n got  %x", data, enc)
+			}
 		}
 		if mom, err := nom.DecodeMomentumRLP(data); err == nil && mom != nil {
 			_, _ = mom.EncodeRLP()

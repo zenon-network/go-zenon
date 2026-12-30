@@ -552,6 +552,131 @@ func TestUint256DifferentialAgainstBigInt(t *testing.T) {
 	}
 }
 
+// TestUint256Full256BitProperties exercises Uint256 algebraic and codec laws
+// across the full 256-bit domain (well beyond Bend's < 2^48 runtime trace bound)
+// differentially against math/big, including carry/borrow chains across all 4 limbs.
+func TestUint256Full256BitProperties(t *testing.T) {
+	t.Parallel()
+
+	two256 := new(big.Int).Lsh(big.NewInt(1), 256)
+	rng := rand.New(rand.NewSource(20261208))
+
+	// Boundary corpus: 0, 1, 2^k - 1, 2^k, 2^k + 1 at every 64-bit limb seam and 2^256-1.
+	boundaries := []Uint256{
+		ZeroUint256(),
+		OneUint256(),
+		MaxUint256(),
+		{math.MaxUint64, 0, 0, 0},
+		{0, 1, 0, 0},
+		{1, 1, 0, 0},
+		{math.MaxUint64, math.MaxUint64, 0, 0},
+		{0, 0, 1, 0},
+		{1, 0, 1, 0},
+		{math.MaxUint64, math.MaxUint64, math.MaxUint64, 0},
+		{0, 0, 0, 1},
+		{1, 0, 0, 1},
+		{math.MaxUint64 - 1, math.MaxUint64, math.MaxUint64, math.MaxUint64},
+		{1, 0, 0, math.MaxUint64},
+		{0, 0, 0, 1 << 63},
+	}
+
+	// Build an independent *big.Int reference directly from the 4 little-endian limbs
+	// (without calling Uint256.ToBigInt() / ToBytes32()) so byte-encoding bugs cannot hide.
+	limbsToBig := func(u Uint256) *big.Int {
+		out := new(big.Int)
+		var tmp big.Int
+		for i := 3; i >= 0; i-- {
+			out.Lsh(out, 64)
+			tmp.SetUint64(u[i])
+			out.Or(out, &tmp)
+		}
+		return out
+	}
+
+	checkPair := func(a, b Uint256) {
+		ab, bb := limbsToBig(a), limbsToBig(b)
+		if a.ToBigInt().Cmp(ab) != 0 {
+			t.Fatalf("ToBigInt(%s) mismatch against limb oracle", a)
+		}
+
+		// 1. Add overflow iff a+b >= 2^256, and Add/Sub exact cancellation when no carry.
+		sum, carry := a.Add(b)
+		bigSum := new(big.Int).Add(ab, bb)
+		if carry != (bigSum.Cmp(two256) >= 0) {
+			t.Fatalf("Add carry mismatch for a=%s b=%s: got %v", a, b, carry)
+		}
+		if !carry {
+			if limbsToBig(sum).Cmp(bigSum) != 0 {
+				t.Fatalf("Add sum mismatch for a=%s b=%s", a, b)
+			}
+			back, borrow := sum.Sub(b)
+			if borrow || back != a {
+				t.Fatalf("Add/Sub cancel failed for a=%s b=%s: back=%s borrow=%v", a, b, back, borrow)
+			}
+		}
+
+		// 2. Sub underflow iff a < b, and Sub/Add exact inverse when no borrow.
+		diff, borrow := a.Sub(b)
+		if borrow != (ab.Cmp(bb) < 0) {
+			t.Fatalf("Sub borrow mismatch for a=%s b=%s: got %v", a, b, borrow)
+		}
+		if !borrow {
+			back, c2 := diff.Add(b)
+			if c2 || back != a {
+				t.Fatalf("Sub/Add cancel failed for a=%s b=%s: back=%s carry=%v", a, b, back, c2)
+			}
+		}
+
+		// 3. Mul overflow iff a*b >= 2^256, and exact product when no overflow.
+		prod, mulOv := a.Mul(b)
+		bigProd := new(big.Int).Mul(ab, bb)
+		if mulOv != (bigProd.Cmp(two256) >= 0) {
+			t.Fatalf("Mul overflow mismatch for a=%s b=%s: got %v", a, b, mulOv)
+		}
+		if !mulOv && limbsToBig(prod).Cmp(bigProd) != 0 {
+			t.Fatalf("Mul exactness mismatch for a=%s b=%s", a, b)
+		}
+
+		// 4. Bytes32 & MinimalBytes canonical roundtrips against independent limb-built oracle.
+		b32 := a.ToBytes32()
+		var want32 [32]byte
+		ab.FillBytes(want32[:])
+		if b32 != want32 {
+			t.Fatalf("ToBytes32(%s) = %x, want %x", a, b32, want32)
+		}
+		if FromBytes32(b32) != a {
+			t.Fatalf("ToBytes32/FromBytes32 roundtrip failed for a=%s", a)
+		}
+		minB := a.ToMinimalBytes()
+		if a.IsZero() {
+			if len(minB) != 0 {
+				t.Fatalf("ToMinimalBytes(0) not empty: %x", minB)
+			}
+		} else if len(minB) == 0 || minB[0] == 0 {
+			t.Fatalf("ToMinimalBytes(%s) invalid leading zero: %x", a, minB)
+		}
+		if !bytes.Equal(minB, ab.Bytes()) {
+			t.Fatalf("ToMinimalBytes(%s) = %x, want %x", a, minB, ab.Bytes())
+		}
+	}
+
+	for _, a := range boundaries {
+		for _, b := range boundaries {
+			checkPair(a, b)
+		}
+	}
+	for i := 0; i < 20_000; i++ {
+		a := Uint256{rng.Uint64(), rng.Uint64(), rng.Uint64(), rng.Uint64()}
+		b := Uint256{rng.Uint64(), rng.Uint64(), rng.Uint64(), rng.Uint64()}
+		// Bias half of samples into no-overflow/limb-crossing regime so cancel paths get heavy coverage.
+		if i%2 == 0 {
+			a[3] >>= uint(rng.Intn(4) + 1)
+			b[3] >>= uint(rng.Intn(4) + 1)
+		}
+		checkPair(a, b)
+	}
+}
+
 func TestSignedDivisionTruncVsFloor(t *testing.T) {
 	t.Parallel()
 
@@ -781,5 +906,58 @@ func BenchmarkFloorDivInt64(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		benchSinkInt64, _ = FloorDivInt64(-int64(i)-1, 20)
+	}
+}
+
+func TestUint256FromBigIntWrapAndMulDivWrap(t *testing.T) {
+	t.Parallel()
+
+	two256 := new(big.Int).Lsh(big.NewInt(1), 256)
+	maxU := MaxUint256()
+
+	// nil and 0
+	if got, out := FromBigIntWrap(nil); got != ZeroUint256() || out {
+		t.Fatalf("FromBigIntWrap(nil) = (%s, %v), want (0, false)", got, out)
+	}
+	if got, out := FromBigIntWrap(big.NewInt(0)); got != ZeroUint256() || out {
+		t.Fatalf("FromBigIntWrap(0) = (%s, %v), want (0, false)", got, out)
+	}
+	// Exact upper bound 2^256 - 1
+	if got, out := FromBigIntWrap(maxU.ToBigInt()); got != maxU || out {
+		t.Fatalf("FromBigIntWrap(MaxUint256) = (%s, %v), want (MaxUint256, false)", got, out)
+	}
+	// Overflow 2^256 -> 0, outOfRange=true
+	if got, out := FromBigIntWrap(two256); got != ZeroUint256() || !out {
+		t.Fatalf("FromBigIntWrap(2^256) = (%s, %v), want (0, true)", got, out)
+	}
+	// Overflow 2^256 + 42 -> 42, outOfRange=true
+	if got, out := FromBigIntWrap(new(big.Int).Add(two256, big.NewInt(42))); got != FromUint64(42) || !out {
+		t.Fatalf("FromBigIntWrap(2^256+42) = (%s, %v), want (42, true)", got, out)
+	}
+	// Negative -1 -> MaxUint256, outOfRange=true (two's-complement math.U256)
+	if got, out := FromBigIntWrap(big.NewInt(-1)); got != maxU || !out {
+		t.Fatalf("FromBigIntWrap(-1) = (%s, %v), want (MaxUint256, true)", got, out)
+	}
+	// Negative -5 -> 2^256 - 5, outOfRange=true
+	wantNeg5, _ := maxU.Sub(FromUint64(4))
+	if got, out := FromBigIntWrap(big.NewInt(-5)); got != wantNeg5 || !out {
+		t.Fatalf("FromBigIntWrap(-5) = (%s, %v), want (%s, true)", got, out, wantNeg5)
+	}
+
+	// MulDivWrap: division by zero
+	if _, _, err := OneUint256().MulDivWrap(OneUint256(), ZeroUint256()); !errors.Is(err, ErrDivisionByZero) {
+		t.Fatalf("MulDivWrap(/0) err = %v, want ErrDivisionByZero", err)
+	}
+	// MulDivWrap: exact quotient overflow wraps mod 2^256.
+	// ((2^255 - 1) * 21) / 10 exceeds 2^256 - 1.
+	max255 := Uint256{^uint64(0), ^uint64(0), ^uint64(0), (uint64(1) << 63) - 1}
+	gotQ, ov, err := max255.MulDivWrap(FromUint64(21), FromUint64(10))
+	if err != nil || !ov {
+		t.Fatalf("MulDivWrap overflow = (%s, ov=%v, err=%v), want ov=true, err=nil", gotQ, ov, err)
+	}
+	exactQ := new(big.Int).Quo(new(big.Int).Mul(max255.ToBigInt(), big.NewInt(21)), big.NewInt(10))
+	wantQ, wantOut := FromBigIntWrap(exactQ)
+	if !wantOut || gotQ != wantQ {
+		t.Fatalf("MulDivWrap wrapped quotient = %s, want %s", gotQ, wantQ)
 	}
 }

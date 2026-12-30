@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"os/exec"
@@ -18,13 +19,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -228,6 +229,96 @@ func parsePRSporkCSV(s string) ([]prSporkSpec, error) {
 }
 
 // -----------------------------------------------------------------------------
+// Acknowledgement Recency store wiring (historical spork state source)
+// -----------------------------------------------------------------------------
+
+// prOverlayKVReader exposes a FlatOverlay as a read-only storage.KVReader so
+// AcknowledgementRequirement runs over a reader-backed MomentumStore +
+// SporkIndex, the historical spork path a live node takes. An overlay-only
+// MomentumStore has no source for the acknowledged momentum's own spork
+// state, and Check fails closed on it with ErrHistoricalSporkStateUnavailable
+// (LUP-142).
+type prOverlayKVReader struct {
+	ov *storage.FlatOverlay
+}
+
+type prNopCloser struct{}
+
+func (prNopCloser) Close() error { return nil }
+
+func (r prOverlayKVReader) Get(key []byte) ([]byte, io.Closer, error) {
+	val, ok, err := r.ov.Get(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !ok {
+		return nil, prNopCloser{}, storage.ErrNotFound
+	}
+	return val, prNopCloser{}, nil
+}
+
+func (r prOverlayKVReader) NewIter(lower, upper []byte) (storage.KVIterator, error) {
+	return r.ov.NewIter(lower, upper)
+}
+
+func newPRRecencyStore(ov *storage.FlatOverlay, spIdx *chain.SporkIndex) *chain.MomentumStore {
+	return chain.NewMomentumStoreReader(prOverlayKVReader{ov: ov}, nil, spIdx, nil)
+}
+
+// prSporkLandingHeight is the momentum height at which the harness lands a
+// spork record in the SporkIndex: the record's own EnforcementHeight, clamped
+// to [2, frontier]. The model has no landing heights; it treats a spork as
+// enforced at M iff EnforcementHeight <= M.Height, which is what the chain
+// says exactly when no record lands after its EnforcementHeight. A record
+// landing later than that is Rule 5b's late-landing case, which the model
+// does not describe and the internal/chain unit tests cover instead.
+func prSporkLandingHeight(enfHeight, frontierHeight uint64) uint64 {
+	if frontierHeight < 2 {
+		return frontierHeight
+	}
+	return min(max(enfHeight, 2), frontierHeight)
+}
+
+// applyPRSporkLandings replays changes into spIdx in ascending height order:
+// each spork record at landing[key] and every other entry (the frontier
+// identifier included) at frontierHeight.
+func applyPRSporkLandings(spIdx *chain.SporkIndex, changes *storage.Patch, landing map[string]uint64, frontierHeight uint64) error {
+	byHeight := make(map[uint64]*storage.Patch)
+	landed := 0
+	for _, e := range changes.Entries() {
+		h := frontierHeight
+		if lh, ok := landing[string(e.Key)]; ok {
+			h = lh
+			landed++
+		}
+		p := byHeight[h]
+		if p == nil {
+			p = storage.NewPatch()
+			byHeight[h] = p
+		}
+		if e.Deleted {
+			p.Delete(e.Key)
+		} else {
+			p.Put(e.Key, e.Value)
+		}
+	}
+	if landed != len(landing) {
+		return fmt.Errorf("found %d of %d spork records in the overlay changes", landed, len(landing))
+	}
+	heights := make([]uint64, 0, len(byHeight))
+	for h := range byHeight {
+		heights = append(heights, h)
+	}
+	slices.Sort(heights)
+	for _, h := range heights {
+		if err := spIdx.ApplyPatch(h, byHeight[h]); err != nil {
+			return fmt.Errorf("SporkIndex.ApplyPatch(%d): %w", h, err)
+		}
+	}
+	return nil
+}
+
+// -----------------------------------------------------------------------------
 // AccountPool Event Recorder (distinguishes Accepted / Replaced / Duplicate)
 // -----------------------------------------------------------------------------
 
@@ -355,7 +446,7 @@ func (st *poolRecencyNodeState) resetMailbox() {
 func (st *poolRecencyNodeState) resetRecency() error {
 	st.recOverlay = storage.NewFlatOverlay(nil, nil, nil)
 	st.recSporkIdx = chain.NewSporkIndex(nil)
-	st.recStore = chain.NewMomentumStoreOverlay(st.recOverlay, st.recSporkIdx, nil)
+	st.recStore = newPRRecencyStore(st.recOverlay, st.recSporkIdx)
 	req, err := chain.NewAcknowledgementRequirement(st.recStore)
 	if err != nil {
 		return err
@@ -826,6 +917,7 @@ func (st *poolRecencyNodeState) evalLine(line string) (traceLine string, checkEr
 		}
 
 		sporkAcct := ms.GetAccountStore(types.SporkContract)
+		landing := make(map[string]uint64, len(sporkList))
 		for i, sp := range sporkList {
 			id := prSporkID(uint64(i))
 			name := fmt.Sprintf("spork-%d", i)
@@ -850,22 +942,28 @@ func (st *poolRecencyNodeState) evalLine(line string) (traceLine string, checkEr
 			if err := sporkAcct.SetStorage(key[:], enc); err != nil {
 				return "", "", fmt.Sprintf("rec_init SetStorage: %v", err)
 			}
+			nomKey := chain.NomSporkKey(id)
+			landing[string(nomKey[:])] = prSporkLandingHeight(sp.enfHeight, fHeight)
 		}
 
 		if fHeight > 0 {
-			if err := spIdx.ApplyPatch(fHeight, ov.Changes()); err != nil {
-				return "", "", fmt.Sprintf("rec_init SporkIndex.ApplyPatch: %v", err)
+			if err := applyPRSporkLandings(spIdx, ov.Changes(), landing, fHeight); err != nil {
+				return "", "", fmt.Sprintf("rec_init: %v", err)
 			}
 		}
 
-		req, err := chain.NewAcknowledgementRequirement(ms)
+		// Run the requirement over a reader-backed store so Rule 5b resolves
+		// the acknowledged momentum's spork state through the SporkIndex; the
+		// overlay store ms stays the raw-record reference for the cross-check.
+		recStore := newPRRecencyStore(ov, spIdx)
+		req, err := chain.NewAcknowledgementRequirement(recStore)
 		if err != nil {
 			return "", "", fmt.Sprintf("NewAcknowledgementRequirement: %v", err)
 		}
 
 		st.recOverlay = ov
 		st.recSporkIdx = spIdx
-		st.recStore = ms
+		st.recStore = recStore
 		st.recReq = req
 
 		var chk string
@@ -1942,7 +2040,7 @@ func randomPoolRecencyScenarios(count int, seed int64) []poolRecencyScenario {
 		}
 		lines = append(lines,
 			fmt.Sprintf("rec_init %d 303 %d %s %s", dpInt, fHt, canonCSV, sporkCSV),
-			fmt.Sprintf("rec_check 0 101 1"),
+			"rec_check 0 101 1",
 			fmt.Sprintf("rec_check 0 202 %d", midHt),
 			fmt.Sprintf("rec_check 0 303 %d", fHt),
 			fmt.Sprintf("rec_check 0 999 %d", midHt),

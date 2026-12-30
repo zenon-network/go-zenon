@@ -13,24 +13,24 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/htlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/sentinel"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/swap"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/htlc"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/sentinel"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
 )
 
 func runPhase4(c *MixedCluster, seed int64, abiFuzzRounds int) error {
@@ -589,52 +589,172 @@ func runPhase4(c *MixedCluster, seed int64, abiFuzzRounds int) error {
 	fmt.Printf("  [OK] %d RPC boundary/method probes complete (err-class diffs=%d; 500-call batch HTTP ref=%d, v1=%d).\n",
 		len(rpcProbes), rpcParityDiffs, gSt, vSt)
 
-	// --- 4D. PR #351/#355/#357 Probe: accountPool Lookup-Miss RSS Amplification (2,000 unseen addrs × 3 RPCs) ---
+	// --- 4D. PR #351/#355/#357 Probe: accountPool Lookup-Miss RSS Amplification ---
+	// Warm the 50-way concurrent HTTP/RPC handler pool, Go GOGC heap target, and
+	// any OS-compressed pages using a small fixed pool of unseen addresses before
+	// sampling the baseline RSS. Using only 50 unique addresses during warmup
+	// prevents cold-RSS false positives while preserving full sensitivity to both
+	// unbounded and bounded lookup-miss cache leaks across the 2,000 fresh
+	// distinct addresses in the measured pass.
 	v1Idx := c.V1_1Idx()
-	rssBefore := c.NodeRSSKiB(v1Idx)
-	probeAddrs := make([]types.Address, 2_000)
-	for i := range probeAddrs {
-		var raw [20]byte
-		for j := range raw {
-			raw[j] = byte(rng.Intn(256))
-		}
-		probeAddrs[i] = types.Address(raw)
-	}
-	for start := 0; start < len(probeAddrs); start += 50 {
-		end := start + 50
-		if end > len(probeAddrs) {
-			end = len(probeAddrs)
-		}
-		var wg sync.WaitGroup
-		for _, addr := range probeAddrs[start:end] {
-			wg.Add(1)
-			go func(ad types.Address) {
-				defer wg.Done()
-				_, _ = v1.AccountInfo(ad)
-				_, _ = v1.UnconfirmedBlocks(ad)
-				_, _ = v1.PlasmaInfo(ad)
-			}(addr)
-		}
-		wg.Wait()
-	}
-	rssAfter := c.NodeRSSKiB(v1Idx)
-	deltaMB := 0.0
-	if rssAfter > rssBefore {
-		deltaMB = float64(rssAfter-rssBefore) / 1024.0
-	}
-	fmt.Printf("  [PROBE] PR #351/#355/#357 accountPool lookup-miss probe (2,000 unseen addrs × 3 RPCs): %s RSS %.1f -> %.1f MiB (delta +%.1f MiB).\n",
-		c.Nodes[v1Idx].Name, float64(rssBefore)/1024.0, float64(rssAfter)/1024.0, deltaMB)
-	if deltaMB > 30.0 {
-		c.RecordFinding("HIGH", phase, "PR #351/#355/#357 accountPool lookup-miss memory amplification on go-zenon-v1",
-			fmt.Sprintf("2,000 unseen-address read misses increased %s RSS by +%.1f MiB", c.Nodes[v1Idx].Name, deltaMB))
-	} else {
-		fmt.Printf("  [OK] PR #351/#355/#357 accountPool RSS delta remained bounded (+%.1f MiB <= 30.0 MiB).\n", deltaMB)
-	}
+	probeCfg := defaultAccountPoolRSSProbeConfig()
+	probeRes := runAccountPoolLookupMissProbe(rng, probeCfg, func(ad types.Address) {
+		_, _ = v1.AccountInfo(ad)
+		_, _ = v1.UnconfirmedBlocks(ad)
+		_, _ = v1.PlasmaInfo(ad)
+	}, func() uint64 {
+		return c.NodeRSSKiB(v1Idx)
+	})
+	evaluateAccountPoolLookupMissProbe(c, phase, c.Nodes[v1Idx].Name, probeCfg, probeRes)
 
 	if _, err := c.AssertNoChainSplit(phase, allSix, nil); err != nil {
 		return err
 	}
 	return c.AssertEmbeddedStateParity(phase)
+}
+
+const (
+	accountPoolProbeWarmupPoolSize = 50
+	accountPoolProbeWarmupCalls    = 2_000
+	accountPoolProbeMeasureAddrs   = 2_000
+	accountPoolProbeConcurrency    = 50
+	accountPoolProbeMaxDeltaMB     = 30.0
+)
+
+type accountPoolRSSProbeConfig struct {
+	WarmupPoolSize int
+	WarmupCalls    int
+	MeasureAddrs   int
+	Concurrency    int
+	MaxDeltaMB     float64
+}
+
+func defaultAccountPoolRSSProbeConfig() accountPoolRSSProbeConfig {
+	return accountPoolRSSProbeConfig{
+		WarmupPoolSize: accountPoolProbeWarmupPoolSize,
+		WarmupCalls:    accountPoolProbeWarmupCalls,
+		MeasureAddrs:   accountPoolProbeMeasureAddrs,
+		Concurrency:    accountPoolProbeConcurrency,
+		MaxDeltaMB:     accountPoolProbeMaxDeltaMB,
+	}
+}
+
+type accountPoolRSSProbeResult struct {
+	ColdRSSKiB      uint64
+	WarmRSSKiB      uint64
+	AfterRSSKiB     uint64
+	MeasuredDeltaMB float64
+}
+
+func randomUniqueUserAddresses(rng *rand.Rand, n int, seen map[types.Address]struct{}) []types.Address {
+	if n <= 0 {
+		return nil
+	}
+	if seen == nil {
+		seen = make(map[types.Address]struct{}, n)
+	}
+	out := make([]types.Address, 0, n)
+	for len(out) < n {
+		var raw [20]byte
+		raw[0] = types.UserAddrByte
+		for j := 1; j < len(raw); j++ {
+			raw[j] = byte(rng.Intn(256))
+		}
+		addr := types.Address(raw)
+		if addr == types.ZeroAddress || types.IsEmbeddedAddress(addr) {
+			continue
+		}
+		if _, dup := seen[addr]; dup {
+			continue
+		}
+		seen[addr] = struct{}{}
+		out = append(out, addr)
+	}
+	return out
+}
+
+func runAddressProbeBatch(addrs []types.Address, concurrency int, probeAddr func(types.Address)) {
+	if len(addrs) == 0 || probeAddr == nil {
+		return
+	}
+	if concurrency <= 0 {
+		concurrency = 1
+	}
+	for start := 0; start < len(addrs); start += concurrency {
+		end := start + concurrency
+		if end > len(addrs) {
+			end = len(addrs)
+		}
+		var wg sync.WaitGroup
+		for _, addr := range addrs[start:end] {
+			wg.Add(1)
+			go func(ad types.Address) {
+				defer wg.Done()
+				probeAddr(ad)
+			}(addr)
+		}
+		wg.Wait()
+	}
+}
+
+func runAccountPoolLookupMissProbe(
+	rng *rand.Rand,
+	cfg accountPoolRSSProbeConfig,
+	probeAddr func(types.Address),
+	sampleRSS func() uint64,
+) accountPoolRSSProbeResult {
+	seen := make(map[types.Address]struct{}, cfg.WarmupPoolSize+cfg.MeasureAddrs)
+	warmupPool := randomUniqueUserAddresses(rng, cfg.WarmupPoolSize, seen)
+	measureAddrs := randomUniqueUserAddresses(rng, cfg.MeasureAddrs, seen)
+
+	coldRSS := sampleRSS()
+	if cfg.WarmupCalls > 0 && len(warmupPool) > 0 {
+		warmupSeq := make([]types.Address, cfg.WarmupCalls)
+		for i := range warmupSeq {
+			warmupSeq[i] = warmupPool[i%len(warmupPool)]
+		}
+		runAddressProbeBatch(warmupSeq, cfg.Concurrency, probeAddr)
+	}
+	warmRSS := sampleRSS()
+	runAddressProbeBatch(measureAddrs, cfg.Concurrency, probeAddr)
+	afterRSS := sampleRSS()
+
+	deltaMB := 0.0
+	if afterRSS > warmRSS {
+		deltaMB = float64(afterRSS-warmRSS) / 1024.0
+	}
+	return accountPoolRSSProbeResult{
+		ColdRSSKiB:      coldRSS,
+		WarmRSSKiB:      warmRSS,
+		AfterRSSKiB:     afterRSS,
+		MeasuredDeltaMB: deltaMB,
+	}
+}
+
+func evaluateAccountPoolLookupMissProbe(
+	c *MixedCluster,
+	phase, nodeName string,
+	cfg accountPoolRSSProbeConfig,
+	res accountPoolRSSProbeResult,
+) {
+	fmt.Printf("  [PROBE] PR #351/#355/#357 accountPool lookup-miss probe (%d warmup calls over %d addrs + %d measured unseen addrs × 3 RPCs): %s RSS cold=%.1f -> warm=%.1f -> after=%.1f MiB (measured delta +%.1f MiB).\n",
+		cfg.WarmupCalls, cfg.WarmupPoolSize, cfg.MeasureAddrs,
+		nodeName,
+		float64(res.ColdRSSKiB)/1024.0,
+		float64(res.WarmRSSKiB)/1024.0,
+		float64(res.AfterRSSKiB)/1024.0,
+		res.MeasuredDeltaMB)
+	if res.MeasuredDeltaMB > cfg.MaxDeltaMB {
+		c.RecordFinding("HIGH", phase, "PR #351/#355/#357 accountPool lookup-miss memory amplification on go-zenon-v1",
+			fmt.Sprintf("%d post-warmup unseen-address read misses increased %s RSS by +%.1f MiB (cold=%.1f -> warm=%.1f -> after=%.1f MiB)",
+				cfg.MeasureAddrs, nodeName, res.MeasuredDeltaMB,
+				float64(res.ColdRSSKiB)/1024.0,
+				float64(res.WarmRSSKiB)/1024.0,
+				float64(res.AfterRSSKiB)/1024.0))
+	} else {
+		fmt.Printf("  [OK] PR #351/#355/#357 accountPool RSS delta remained bounded (+%.1f MiB <= %.1f MiB).\n",
+			res.MeasuredDeltaMB, cfg.MaxDeltaMB)
+	}
 }
 
 func runPhase5(c *MixedCluster, seed int64, dsRounds int) error {

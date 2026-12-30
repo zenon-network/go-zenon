@@ -17,20 +17,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/sentinel"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/sentinel"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 const (
@@ -1632,7 +1632,18 @@ func evalRWPillarRew(pMom, dMom, prod, expN, wP, bExpTot, wTot uint64) (uint64, 
 			},
 		}
 		if bExpTot > expN {
-			// Unregistered dummy entry adjusts B_exp_total to exact bExpTot.
+			// Auxiliary registered pillar adjusts B_exp_total to exact bExpTot.
+			if err := pillar.SavePillarInfo(ctx, &pillar.PillarInfo{
+				Name:                  "P_OTHER",
+				BlockProducingAddress: rwAddr(9112),
+				RewardWithdrawAddress: rwAddr(9111),
+				StakeAddress:          rwAddr(9113),
+				Amount:                common.FromUint64(1_500_000_000_000),
+				RegistrationTime:      int64(rwBaseT0),
+				PillarType:            pillar.PillarTypeNormal,
+			}); err != nil {
+				return 0, err
+			}
 			pilStats["P_OTHER"] = &engine.PillarEpochStat{
 				Name:             "P_OTHER",
 				ProducedBlockNum: 0,
@@ -1732,7 +1743,13 @@ func evalRWPillarSplit(br, dr, gb, gd, totalW uint64, ws []uint64) (owner, tg ui
 			return 0, nil, err
 		}
 
-		dels := map[string]*engine.PillarDelegationDetail{}
+		dels := map[string]*engine.PillarDelegationDetail{
+			"P1": {
+				Name:    "P1",
+				Weight:  common.ZeroUint256(),
+				Backers: map[types.Address]common.Uint256{},
+			},
+		}
 		if tw > 0 {
 			bMap := make(map[types.Address]common.Uint256, len(weights)+1)
 			var wSum uint64

@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 20 Phase 4A laws in test/bend/ledger/LAWS.bend.
+# Constructive proofs for all 17 Phase 4A + cross-cutting consensus laws in test/bend/ledger/LAWS.bend.
 # Zero @unsafe, zero ?TODO, zero mutual recursion, strict left-to-right structural termination.
 
 # =============================================================================
@@ -267,6 +267,81 @@ law some_send_inj:
 def some_send_inj(s1, s2, e):
   Equal.cong(Maybe<&2, M.SendRec>, M.SendRec, m => send_inner(m, s2), Some{s1}, Some{s2}, e)
 
+def ledger_status_ok_disc(st: M.LedgerStatus) -> Type:
+  match st:
+    case M.LOk{}:
+      Unit
+    case _:
+      Empty
+
+law lerr_ne_lok:
+  for st: M.LedgerStatus
+  for e: {st == M.LOk{} : M.LedgerStatus}
+  ledger_status_ok_disc(st)
+
+def lerr_ne_lok(st, e):
+  %Equal.sym(M.LedgerStatus, st, M.LOk{}, e) : ledger_status_ok_disc(_)
+  Unit{}
+
+def verify_res_disc(r: M.VerifyRes) -> Type:
+  match r:
+    case M.VAccept{_}:
+      Unit
+    case M.VReject{}:
+      Empty
+
+law vreject_ne_vaccept:
+  for -l: M.Ledger
+  for e: {M.VReject{} == M.VAccept{l} : M.VerifyRes}
+  Empty
+
+def vreject_ne_vaccept(l, e):
+  %Equal.sym(M.VerifyRes, M.VReject{}, M.VAccept{l}, e) : verify_res_disc(_)
+  Unit{}
+
+def verify_res_inner(r: M.VerifyRes, fb: M.Ledger) -> M.Ledger:
+  match r:
+    case M.VAccept{l}:
+      l
+    case M.VReject{}:
+      fb
+
+law vaccept_inj:
+  for -l1: M.Ledger
+  for +l2: M.Ledger
+  for e: {M.VAccept{l1} == M.VAccept{l2} : M.VerifyRes}
+  {l1 == l2 : M.Ledger}
+
+def vaccept_inj(l1, l2, e):
+  Equal.cong(M.VerifyRes, M.Ledger, r => verify_res_inner(r, l2), M.VAccept{l1}, M.VAccept{l2}, e)
+
+def tb_status_ok_disc(st: M.TokenBurnStatus) -> Type:
+  match st:
+    case M.TBOk{}:
+      Unit
+    case M.TBErrUnderflow{}:
+      Empty
+
+law tberr_ne_tbok:
+  for e: {M.TBErrUnderflow{} == M.TBOk{} : M.TokenBurnStatus}
+  Empty
+
+def tberr_ne_tbok(e):
+  %Equal.sym(M.TokenBurnStatus, M.TBErrUnderflow{}, M.TBOk{}, e) : tb_status_ok_disc(_)
+  Unit{}
+
+law nat_le_add_succ_false:
+  for s: Nat
+  for k: Nat
+  {Nat.is_le(1n+Nat.add(s, k), s) == False{} : Bool}
+
+def nat_le_add_succ_false(s, k):
+  match s:
+    case 0n:
+      {==}
+    case 1n+sp:
+      nat_le_add_succ_false(sp, k)
+
 # =============================================================================
 # Section 1: Dual-Ledger Conservation & Account/Send Lemmas (Laws 1-12, 20)
 # =============================================================================
@@ -395,6 +470,86 @@ def accts_credit_sum(xs, a, amt, bump_h):
     case M.AcctRec{+ea, +eb, +eh} <> +rest:
       accts_credit_sum_step(Nat.is_eq(ea, a), ea, eb, eh, amt, bump_h, rest, a,
         accts_credit_sum(rest, a, amt, bump_h))
+
+law accts_credit_get_bal_same_step:
+  for hit: Bool
+  for +ea: Nat
+  for +eb: Nat
+  for +eh: Nat
+  for +amt: Nat
+  for +rest: List<&2, M.Acct>
+  for +a: Nat
+  for hhit: {Nat.is_eq(ea, a) == hit : Bool}
+  for ih: {M.accts_get_bal(M.accts_credit_go(rest, a, amt, True{}), a) == Nat.add(M.accts_get_bal(rest, a), amt) : Nat}
+  {M.accts_get_bal(M.accts_credit_step(hit, ea, eb, eh, amt, True{}, rest, M.accts_credit_go(rest, a, amt, True{})), a) ==
+   Nat.add(M.pick_nat(hit, eb, M.accts_get_bal(rest, a)), amt) : Nat}
+
+def accts_credit_get_bal_same_step(hit, ea, eb, eh, amt, rest, a, hhit, ih):
+  match hit:
+    case True{}:
+      %sym_t(Nat.is_eq(ea, a), hhit) :
+        {M.pick_nat(_, Nat.add(eb, amt), M.accts_get_bal(rest, a)) == Nat.add(eb, amt) : Nat}
+      {==}
+    case False{}:
+      %sym_f(Nat.is_eq(ea, a), hhit) :
+        {M.pick_nat(_, eb, M.accts_get_bal(M.accts_credit_go(rest, a, amt, True{}), a)) ==
+         Nat.add(M.accts_get_bal(rest, a), amt) : Nat}
+      ih
+
+law accts_credit_get_bal_same:
+  for xs: List<&2, M.Acct>
+  for +a: Nat
+  for +amt: Nat
+  {M.accts_get_bal(M.accts_credit_go(xs, a, amt, True{}), a) == Nat.add(M.accts_get_bal(xs, a), amt) : Nat}
+
+def accts_credit_get_bal_same(xs, a, amt):
+  match xs:
+    case Nil{}:
+      %sym_t(Nat.is_eq(a, a), Arith.nat_eq_refl(a)) :
+        {M.pick_nat(_, amt, 0n) == amt : Nat}
+      {==}
+    case M.AcctRec{+ea, +eb, +eh} <> +rest:
+      accts_credit_get_bal_same_step(Nat.is_eq(ea, a), ea, eb, eh, amt, rest, a, {==}, accts_credit_get_bal_same(rest, a, amt))
+
+law accts_credit_get_height_same_step:
+  for hit: Bool
+  for +ea: Nat
+  for +eb: Nat
+  for +eh: Nat
+  for +amt: Nat
+  for +rest: List<&2, M.Acct>
+  for +a: Nat
+  for hhit: {Nat.is_eq(ea, a) == hit : Bool}
+  for ih: {M.accts_get_height(M.accts_credit_go(rest, a, amt, True{}), a) == 1n+M.accts_get_height(rest, a) : Nat}
+  {M.accts_get_height(M.accts_credit_step(hit, ea, eb, eh, amt, True{}, rest, M.accts_credit_go(rest, a, amt, True{})), a) ==
+   1n+M.pick_nat(hit, eh, M.accts_get_height(rest, a)) : Nat}
+
+def accts_credit_get_height_same_step(hit, ea, eb, eh, amt, rest, a, hhit, ih):
+  match hit:
+    case True{}:
+      %sym_t(Nat.is_eq(ea, a), hhit) :
+        {M.pick_nat(_, 1n+eh, M.accts_get_height(rest, a)) == 1n+eh : Nat}
+      {==}
+    case False{}:
+      %sym_f(Nat.is_eq(ea, a), hhit) :
+        {M.pick_nat(_, eh, M.accts_get_height(M.accts_credit_go(rest, a, amt, True{}), a)) ==
+         1n+M.accts_get_height(rest, a) : Nat}
+      ih
+
+law accts_credit_get_height_same:
+  for xs: List<&2, M.Acct>
+  for +a: Nat
+  for +amt: Nat
+  {M.accts_get_height(M.accts_credit_go(xs, a, amt, True{}), a) == 1n+M.accts_get_height(xs, a) : Nat}
+
+def accts_credit_get_height_same(xs, a, amt):
+  match xs:
+    case Nil{}:
+      %sym_t(Nat.is_eq(a, a), Arith.nat_eq_refl(a)) :
+        {M.pick_nat(_, 1n, 0n) == 1n : Nat}
+      {==}
+    case M.AcctRec{+ea, +eb, +eh} <> +rest:
+      accts_credit_get_height_same_step(Nat.is_eq(ea, a), ea, eb, eh, amt, rest, a, {==}, accts_credit_get_height_same(rest, a, amt))
 
 # --- Send list conservation & lookup lemmas ---
 
@@ -790,6 +945,574 @@ def recv_preserves_total(l, recv, sid, h, strict):
     case M.Led{+accts, sends, nid}:
       recv_preserves_total_ht(M.recv_height_ok(h, M.accts_get_height(accts, recv)), accts, sends, nid, recv, sid, strict)
 
+# --- Embedded receive value conservation (for deepened Law 1) ---
+
+law accts_advance_refund_sum:
+  for +accts: List<&2, M.Acct>
+  for +recv: Nat
+  {M.sum_balances(M.accts_advance_refund_height(accts, recv)) == M.sum_balances(accts) : Nat}
+
+def accts_advance_refund_sum(accts, recv):
+  Equal.trans(Nat,
+    M.sum_balances(M.accts_credit_go(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n, True{})),
+    M.sum_balances(M.accts_credit_go(accts, recv, 0n, True{})),
+    M.sum_balances(accts),
+    accts_credit_sum(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n, True{}),
+    accts_credit_sum(accts, recv, 0n, True{}))
+
+law emb_credit_zero_and_refund_sum:
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {Nat.add(M.sum_balances(M.accts_credit_go(accts, recv, 0n, True{})),
+     Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_credit_zero_and_refund_sum(accts, sends, recv, sid, fr, to, amt, conf, hfind):
+  e_bal = accts_credit_sum(accts, recv, 0n, True{})
+  e_snd = sends_mark_received_sum(sends, sid, fr, to, amt, conf, hfind)
+  Equal.trans(Nat,
+    Nat.add(M.sum_balances(M.accts_credit_go(accts, recv, 0n, True{})),
+      Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))),
+    Nat.add(M.sum_balances(accts),
+      Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))),
+    Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)),
+    cong(Nat, Nat, M.sum_balances(M.accts_credit_go(accts, recv, 0n, True{})), M.sum_balances(accts),
+      x => Nat.add(x, Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))), e_bal),
+    cong(Nat, Nat, Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid))), M.sum_unreceived(sends),
+      x => Nat.add(M.sum_balances(accts), x), e_snd))
+
+law emb_refund_advance_and_sum:
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {Nat.add(M.sum_balances(M.accts_advance_refund_height(accts, recv)),
+     Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_refund_advance_and_sum(accts, sends, recv, sid, fr, to, amt, conf, hfind):
+  e_bal = accts_advance_refund_sum(accts, recv)
+  e_snd = sends_mark_received_sum(sends, sid, fr, to, amt, conf, hfind)
+  Equal.trans(Nat,
+    Nat.add(M.sum_balances(M.accts_advance_refund_height(accts, recv)),
+      Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))),
+    Nat.add(M.sum_balances(accts),
+      Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))),
+    Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)),
+    cong(Nat, Nat, M.sum_balances(M.accts_advance_refund_height(accts, recv)), M.sum_balances(accts),
+      x => Nat.add(x, Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid)))), e_bal),
+    cong(Nat, Nat, Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid))), M.sum_unreceived(sends),
+      x => Nat.add(M.sum_balances(accts), x), e_snd))
+
+law emb_rollback_contract_preserves_total:
+  for transfer_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +ap: Nat
+  for +conf: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, 1n+ap, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(
+     M.ledger_emb_apply_outcome(
+       M.rollback_embedded_contract(transfer_ok, 1n+ap),
+       accts, sends, nid, recv, fr, sid)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_rollback_contract_preserves_total(transfer_ok, accts, sends, nid, recv, sid, fr, to, ap, conf, hfind):
+  match transfer_ok:
+    case True{}:
+      emb_refund_advance_and_sum(accts, sends, recv, sid, fr, to, 1n+ap, conf, hfind)
+    case False{}:
+      {==}
+
+law emb_rollback_preserves_total:
+  for +amt: Nat
+  for sender_is_emb: Bool
+  for refund_spork: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +conf: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(
+     M.ledger_emb_apply_outcome(
+       M.rollback_embedded(refund_spork, sender_is_emb, amt),
+       accts, sends, nid, recv, fr, sid)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_rollback_preserves_total(amt, sender_is_emb, refund_spork, accts, sends, nid, recv, sid, fr, to, conf, hfind):
+  match amt:
+    case 0n:
+      emb_credit_zero_and_refund_sum(accts, sends, recv, sid, fr, to, 0n, conf, hfind)
+    case 1n+ap:
+      match sender_is_emb:
+        case False{}:
+          emb_refund_advance_and_sum(accts, sends, recv, sid, fr, to, 1n+ap, conf, hfind)
+        case True{}:
+          emb_rollback_contract_preserves_total(
+            M.rollback_contract_transfer_enabled(refund_spork),
+            accts, sends, nid, recv, sid, fr, to, ap, conf, hfind)
+
+law emb_after_deposit_preserves_total:
+  for is_dep: Bool
+  for data_empty: Bool
+  for method_ok: Bool
+  for refund_spork: Bool
+  for sender_is_emb: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(
+     M.ledger_emb_apply_outcome(
+       M.emb_recv_after_deposit(is_dep, refund_spork, sender_is_emb, data_empty, method_ok, amt),
+       accts, sends, nid, recv, fr, sid)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_after_deposit_preserves_total(is_dep, data_empty, method_ok, refund_spork, sender_is_emb, accts, sends, nid, recv, sid, fr, to, amt, conf, hfind):
+  match is_dep data_empty method_ok:
+    case True{} _ _:
+      recv_preserves_total_already(False{}, accts, sends, nid, recv, sid, fr, to, amt, conf, hfind)
+    case False{} True{} _:
+      emb_rollback_preserves_total(amt, sender_is_emb, refund_spork, accts, sends, nid, recv, sid, fr, to, conf, hfind)
+    case False{} False{} True{}:
+      recv_preserves_total_already(False{}, accts, sends, nid, recv, sid, fr, to, amt, conf, hfind)
+    case False{} False{} False{}:
+      emb_rollback_preserves_total(amt, sender_is_emb, refund_spork, accts, sends, nid, recv, sid, fr, to, conf, hfind)
+
+law emb_apply_ht_preserves_total:
+  for ht_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, False{}}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(
+     M.ledger_emb_apply_ht(
+       ht_ok,
+       M.embedded_receive_outcome(rsp, semb, demp, mok, amt),
+       accts, sends, nid, recv, fr, sid)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_apply_ht_preserves_total(ht_ok, accts, sends, nid, recv, sid, fr, to, amt, conf, rsp, semb, demp, mok, hfind):
+  match ht_ok:
+    case False{}:
+      {==}
+    case True{}:
+      emb_after_deposit_preserves_total(
+        Bool.and(M.emb_empty_deposit_enabled(rsp), Bool.and(semb, demp)),
+        demp, mok, rsp, semb, accts, sends, nid, recv, sid, fr, to, amt, conf, hfind)
+
+law emb_recv_preserves_total_already:
+  for already: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, already}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(M.ledger_emb_recv_already(already, accts, sends, nid, recv, fr, sid, h, amt, rsp, semb, demp, mok)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_recv_preserves_total_already(already, accts, sends, nid, recv, sid, h, fr, to, amt, conf, rsp, semb, demp, mok, hfind):
+  match already:
+    case True{}:
+      {==}
+    case False{}:
+      emb_apply_ht_preserves_total(
+        M.emb_parent_height_ok(h, M.accts_get_height(accts, recv),
+          M.emb_outcome_height_delta(M.embedded_receive_outcome(rsp, semb, demp, mok, amt))),
+        accts, sends, nid, recv, sid, fr, to, amt, conf, rsp, semb, demp, mok, hfind)
+
+law emb_recv_preserves_total_addr:
+  for addr_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(M.ledger_emb_recv_addr(addr_ok, accts, sends, nid, recv, fr, sid, h, amt, rcvd, rsp, semb, demp, mok)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_recv_preserves_total_addr(addr_ok, accts, sends, nid, recv, sid, h, fr, to, amt, conf, rcvd, rsp, semb, demp, mok, hfind):
+  match addr_ok:
+    case False{}:
+      {==}
+    case True{}:
+      emb_recv_preserves_total_already(rcvd, accts, sends, nid, recv, sid, h, fr, to, amt, conf, rsp, semb, demp, mok, hfind)
+
+law emb_recv_preserves_total_conf:
+  for conf_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for +strict: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(M.ledger_emb_recv_conf(conf_ok, accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, rsp, semb, demp, mok)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_recv_preserves_total_conf(conf_ok, accts, sends, nid, recv, sid, h, fr, to, amt, conf, rcvd, strict, rsp, semb, demp, mok, hfind):
+  match conf_ok:
+    case False{}:
+      {==}
+    case True{}:
+      emb_recv_preserves_total_addr(M.recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, sid, h, fr, to, amt, conf, rcvd, rsp, semb, demp, mok, hfind)
+
+law emb_recv_preserves_total_found:
+  for ms: Maybe<&2, M.SendRec>
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  for hms: {M.sends_find(sends, sid) == ms : Maybe<&2, M.SendRec>}
+  {M.ledger_total_value(M.ledger_emb_recv_found(ms, accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok)) ==
+   Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def emb_recv_preserves_total_found(ms, accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok, hms):
+  match ms:
+    case None{}:
+      {==}
+    case Some{M.SRec{+fid, +fr, +to, +amt, +conf, +rcvd}}:
+      dup_k(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{fid, fr, to, amt, conf, rcvd}},
+        {M.ledger_total_value(M.ledger_emb_recv_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, rsp, semb, demp, mok)) ==
+         Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}, hms)(hm1 => hm2 =>
+          e_id = sends_find_id_eq(sends, sid, fid, fr, to, amt, conf, rcvd, hm1)
+          hf_sid = Equal.trans(Maybe<&2, M.SendRec>, M.sends_find(sends, sid),
+            Some{M.SRec{fid, fr, to, amt, conf, rcvd}}, Some{M.SRec{sid, fr, to, amt, conf, rcvd}},
+            hm2, cong(Nat, Maybe<&2, M.SendRec>, fid, sid, x => Some{M.SRec{x, fr, to, amt, conf, rcvd}}, e_id))
+          emb_recv_preserves_total_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, h, fr, to, amt, conf, rcvd, strict, rsp, semb, demp, mok, hf_sid))
+
+law emb_recv_preserves_total:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for +rsp: Bool
+  for +semb: Bool
+  for +demp: Bool
+  for +mok: Bool
+  {M.ledger_total_value(M.ledger_emb_receive(l, recv, sid, h, strict, rsp, semb, demp, mok)) == M.ledger_total_value(l) : Nat}
+
+def emb_recv_preserves_total(l, recv, sid, h, strict, rsp, semb, demp, mok):
+  match l:
+    case M.Led{accts, +sends, nid}:
+      emb_recv_preserves_total_found(
+        M.sends_find(sends, sid),
+        accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok, {==})
+
+# --- Receive-guard composition for Law 1 (no_value_created part b) ---
+
+law recv_ok_already_guard:
+  for already: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for hht: {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, already}} : Maybe<&2, M.SendRec>}
+  for hconf: {conf == True{} : Bool}
+  for haddr: {Bool.or(Bool.not(strict), Nat.is_eq(recv, to)) == True{} : Bool}
+  for hok: {M.lsr_status(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  & {Bool.and(conf, Bool.and(Bool.not(already), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt)), recv) ==
+     Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+  & {Nat.add(amt, M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt))))) ==
+     M.sum_unreceived(sends) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt))) ==
+     Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def recv_ok_already_guard(already, accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, hht, hfind, hconf, haddr, hok):
+  match already:
+    case True{}:
+      Arith.absurd(
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {Bool.and(conf, Bool.and(False{}, Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+        & {M.accts_get_bal(accts, recv) == Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+        & {Nat.add(amt, M.sum_unreceived(sends)) == M.sum_unreceived(sends) : Nat}
+        & {Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        lerr_ne_lok(M.LErrAlreadyReceived{}, hok))
+    case False{}:
+      dup_k(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, amt, conf, False{}}},
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {Bool.and(conf, Bool.and(True{}, Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+        & {M.accts_get_bal(M.accts_credit_go(accts, recv, amt, True{}), recv) == Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+        & {Nat.add(amt, M.sum_unreceived(M.sends_mark_received(sends, sid))) == M.sum_unreceived(sends) : Nat}
+        & {M.ledger_total_value(M.Led{M.accts_credit_go(accts, recv, amt, True{}), M.sends_mark_received(sends, sid), nid}) ==
+           Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        hfind)(hf1 => hf2 =>
+          hadm = Arith.bool_and_intro(conf, Bool.or(Bool.not(strict), Nat.is_eq(recv, to)), hconf, haddr)
+          (hht,
+            (hadm,
+              (accts_credit_get_bal_same(accts, recv, amt),
+                (sends_mark_received_sum(sends, sid, fr, to, amt, conf, hf1),
+                 recv_preserves_total_already(False{}, accts, sends, nid, recv, sid, fr, to, amt, conf, hf2))))))
+
+law recv_ok_addr_guard:
+  for addr_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for hht: {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  for hconf: {conf == True{} : Bool}
+  for haddr: {Bool.or(Bool.not(strict), Nat.is_eq(recv, to)) == addr_ok : Bool}
+  for hok: {M.lsr_status(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  & {Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd)), recv) ==
+     Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+  & {Nat.add(amt, M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd))))) ==
+     M.sum_unreceived(sends) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd))) ==
+     Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def recv_ok_addr_guard(addr_ok, accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, rcvd, hht, hfind, hconf, haddr, hok):
+  match addr_ok:
+    case False{}:
+      Arith.absurd(
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+        & {M.accts_get_bal(accts, recv) == Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+        & {Nat.add(amt, M.sum_unreceived(sends)) == M.sum_unreceived(sends) : Nat}
+        & {Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        lerr_ne_lok(M.LErrReceiverMismatch{}, hok))
+    case True{}:
+      recv_ok_already_guard(rcvd, accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, hht, hfind, hconf, haddr, hok)
+
+law recv_ok_conf_guard:
+  for conf_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for hht: {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  for hconf: {conf == conf_ok : Bool}
+  for hok: {M.lsr_status(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  & {Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict)), recv) ==
+     Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+  & {Nat.add(amt, M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict))))) ==
+     M.sum_unreceived(sends) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict))) ==
+     Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def recv_ok_conf_guard(conf_ok, accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, rcvd, hht, hfind, hconf, hok):
+  match conf_ok:
+    case False{}:
+      Arith.absurd(
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+        & {M.accts_get_bal(accts, recv) == Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+        & {Nat.add(amt, M.sum_unreceived(sends)) == M.sum_unreceived(sends) : Nat}
+        & {Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        lerr_ne_lok(M.LErrUnconfirmed{}, hok))
+    case True{}:
+      recv_ok_addr_guard(M.recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, rcvd, hht, hfind, hconf, {==}, hok)
+
+law recv_ok_found_guard:
+  for ms: Maybe<&2, M.SendRec>
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for hht: {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  for hms: {M.sends_find(sends, sid) == ms : Maybe<&2, M.SendRec>}
+  for hok: {M.lsr_status(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  & {M.maybe_send_admissible(ms, recv, strict) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict)), recv) ==
+     Nat.add(M.accts_get_bal(accts, recv), M.maybe_send_amount(ms)) : Nat}
+  & {Nat.add(M.maybe_send_amount(ms), M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict))))) ==
+     M.sum_unreceived(sends) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict))) ==
+     Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def recv_ok_found_guard(ms, accts, sends, nid, recv, sid, h, strict, hht, hms, hok):
+  match ms:
+    case None{}:
+      Arith.absurd(
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {False{} == True{} : Bool}
+        & {M.accts_get_bal(accts, recv) == Nat.add(M.accts_get_bal(accts, recv), 0n) : Nat}
+        & {Nat.add(0n, M.sum_unreceived(sends)) == M.sum_unreceived(sends) : Nat}
+        & {Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        lerr_ne_lok(M.LErrFromMissing{}, hok))
+    case Some{M.SRec{+fid, +fr, +to, +amt, +conf, +rcvd}}:
+      dup_k(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{fid, fr, to, amt, conf, rcvd}},
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == True{} : Bool}
+        & {M.acct_balance(M.lsr_ledger(M.ledger_recv_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, to, amt, rcvd, strict)), recv) ==
+           Nat.add(M.accts_get_bal(accts, recv), amt) : Nat}
+        & {Nat.add(amt, M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, to, amt, rcvd, strict))))) ==
+           M.sum_unreceived(sends) : Nat}
+        & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, to, amt, rcvd, strict))) ==
+           Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}, hms)(hm1 => hm2 =>
+          e_id = sends_find_id_eq(sends, sid, fid, fr, to, amt, conf, rcvd, hm1)
+          hf_sid = Equal.trans(Maybe<&2, M.SendRec>, M.sends_find(sends, sid),
+            Some{M.SRec{fid, fr, to, amt, conf, rcvd}}, Some{M.SRec{sid, fr, to, amt, conf, rcvd}},
+            hm2, cong(Nat, Maybe<&2, M.SendRec>, fid, sid, x => Some{M.SRec{x, fr, to, amt, conf, rcvd}}, e_id))
+          recv_ok_conf_guard(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, h, strict, fr, to, amt, conf, rcvd, hht, hf_sid, {==}, hok))
+
+law recv_ok_ht_guard:
+  for ht_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for hht: {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == ht_ok : Bool}
+  for hok: {M.lsr_status(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+  & {M.maybe_send_admissible(M.sends_find(sends, sid), recv, strict) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict)), recv) ==
+     Nat.add(M.accts_get_bal(accts, recv), M.maybe_send_amount(M.sends_find(sends, sid))) : Nat}
+  & {Nat.add(M.maybe_send_amount(M.sends_find(sends, sid)), M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict))))) ==
+     M.sum_unreceived(sends) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict))) ==
+     Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def recv_ok_ht_guard(ht_ok, accts, sends, nid, recv, sid, h, strict, hht, hok):
+  match ht_ok:
+    case False{}:
+      Arith.absurd(
+        {Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)) == True{} : Bool}
+        & {M.maybe_send_admissible(M.sends_find(sends, sid), recv, strict) == True{} : Bool}
+        & {M.accts_get_bal(accts, recv) == Nat.add(M.accts_get_bal(accts, recv), M.maybe_send_amount(M.sends_find(sends, sid))) : Nat}
+        & {Nat.add(M.maybe_send_amount(M.sends_find(sends, sid)), M.sum_unreceived(sends)) == M.sum_unreceived(sends) : Nat}
+        & {Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        lerr_ne_lok(M.LErrHeightContig{}, hok))
+    case True{}:
+      recv_ok_found_guard(M.sends_find(sends, sid), accts, sends, nid, recv, sid, h, strict, hht, {==}, hok)
+
+law recv_ok_implies_guard_and_transfer:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for hok: {M.lsr_status(M.ledger_receive(l, recv, sid, h, strict)) == M.LOk{} : M.LedgerStatus}
+  {Nat.is_eq(h, 1n+M.acct_height(l, recv)) == True{} : Bool}
+  & {M.maybe_send_admissible(M.find_send(l, sid), recv, strict) == True{} : Bool}
+  & {M.acct_balance(M.lsr_ledger(M.ledger_receive(l, recv, sid, h, strict)), recv) ==
+     Nat.add(M.acct_balance(l, recv), M.maybe_send_amount(M.find_send(l, sid))) : Nat}
+  & {Nat.add(M.maybe_send_amount(M.find_send(l, sid)),
+       M.sum_unreceived(M.ledger_sends(M.lsr_ledger(M.ledger_receive(l, recv, sid, h, strict))))) ==
+     M.sum_unreceived(M.ledger_sends(l)) : Nat}
+  & {M.ledger_total_value(M.lsr_ledger(M.ledger_receive(l, recv, sid, h, strict))) ==
+     M.ledger_total_value(l) : Nat}
+
+def recv_ok_implies_guard_and_transfer(l, recv, sid, h, strict, hok):
+  match l:
+    case M.Led{+accts, sends, nid}:
+      recv_ok_ht_guard(M.recv_height_ok(h, M.accts_get_height(accts, recv)), accts, sends, nid, recv, sid, h, strict, {==}, hok)
+
 law step_preserves_total:
   for step: M.LedgerStep
   for l: M.Ledger
@@ -803,6 +1526,8 @@ def step_preserves_total(step, l):
       confirm_preserves_total(l, ids)
     case M.StepReceive{recv, sid, h, strict}:
       recv_preserves_total(l, recv, sid, h, strict)
+    case M.StepEmbReceive{recv, sid, h, strict, rsp, semb, demp, mok}:
+      emb_recv_preserves_total(l, recv, sid, h, strict, rsp, semb, demp, mok)
 
 law steps_preserves_total:
   for steps: List<&2, M.LedgerStep>
@@ -821,8 +1546,10 @@ def steps_preserves_total(steps, l):
         steps_preserves_total(rest, M.apply_step(st, l)),
         step_preserves_total(st, l))
 
-def Laws.no_value_created(l, step, steps):
-  (step_preserves_total(step, l), steps_preserves_total(steps, l))
+def Laws.no_value_created(l, step, steps, recv, sid, h, strict):
+  (step_preserves_total(step, l),
+    (steps_preserves_total(steps, l),
+     hok => recv_ok_implies_guard_and_transfer(l, recv, sid, h, strict, hok)))
 
 # --- Law 2: overspend_refused ---
 
@@ -997,25 +1724,263 @@ def Laws.send_debits_and_enqueues_unconfirmed(l, from, to, amt, hle):
                         cong(M.LStepRes, Maybe<&2, M.SendRec>, res, res_eq_rhs, r => M.find_send(M.lsr_ledger(r), nid), e4),
                         sends_find_head_self(nid, from, to, amt, False{}, False{}, sends))))))))
 
-# --- Law 4: send_requires_strict_height_contiguity ---
+# --- Law 4: account_chain_strict_height_contiguity ---
 
-def Laws.send_requires_strict_height_contiguity(l, from, to, amt, h, hne):
+law send_height_contig_refused:
+  for l: M.Ledger
+  for +from: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +h: Nat
+  for hne: {Nat.is_eq(h, 1n+M.acct_height(l, from)) == False{} : Bool}
+  {M.ledger_send(l, from, to, amt, h) == M.LRes{M.LErrHeightContig{}, l} : M.LStepRes}
+
+def send_height_contig_refused(l, from, to, amt, h, hne):
   match l:
     case M.Led{+accts, sends, nid}:
       %sym_f(Nat.is_eq(h, 1n+M.accts_get_height(accts, from)), hne) :
         {M.ledger_send_ht(_, accts, sends, nid, from, to, amt) == M.LRes{M.LErrHeightContig{}, M.Led{accts, sends, nid}} : M.LStepRes}
       {==}
 
-# --- Law 5: receive_requires_strict_height_contiguity ---
+law recv_height_contig_refused:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for hne: {Nat.is_eq(h, 1n+M.acct_height(l, recv)) == False{} : Bool}
+  {M.ledger_receive(l, recv, sid, h, strict) == M.LRes{M.LErrHeightContig{}, l} : M.LStepRes}
 
-def Laws.receive_requires_strict_height_contiguity(l, recv, sid, h, strict, hne):
+def recv_height_contig_refused(l, recv, sid, h, strict, hne):
   match l:
     case M.Led{+accts, sends, nid}:
       %sym_f(Nat.is_eq(h, 1n+M.accts_get_height(accts, recv)), hne) :
         {M.ledger_recv_ht(_, accts, sends, nid, recv, sid, strict) == M.LRes{M.LErrHeightContig{}, M.Led{accts, sends, nid}} : M.LStepRes}
       {==}
 
-# --- Law 6: receive_once ---
+def Laws.account_chain_strict_height_contiguity(l, from, to, amt, recv, sid, h, strict):
+  ((hne => send_height_contig_refused(l, from, to, amt, h, hne)),
+   (hne => recv_height_contig_refused(l, recv, sid, h, strict, hne)))
+
+# --- Law 5: receive_admission_iff ---
+
+law recv_status_ok_iff_already:
+  for already: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for recv: Nat
+  for sid: Nat
+  for amt: Nat
+  {M.ledger_status_eq(M.lsr_status(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt)), M.LOk{}) ==
+   Bool.and(Bool.not(already), True{}) : Bool}
+
+def recv_status_ok_iff_already(already, accts, sends, nid, recv, sid, amt):
+  match already:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+law recv_status_ok_iff_addr:
+  for addr_ok: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for recv: Nat
+  for sid: Nat
+  for amt: Nat
+  for rcvd: Bool
+  {M.ledger_status_eq(M.lsr_status(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd)), M.LOk{}) ==
+   Bool.and(Bool.not(rcvd), addr_ok) : Bool}
+
+def recv_status_ok_iff_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd):
+  match addr_ok:
+    case False{}:
+      Equal.sym(Bool, Bool.and(Bool.not(rcvd), False{}), False{}, bool_and_false_r(Bool.not(rcvd), False{}, {==}))
+    case True{}:
+      recv_status_ok_iff_already(rcvd, accts, sends, nid, recv, sid, amt)
+
+law recv_status_ok_iff_conf:
+  for conf_ok: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for sid: Nat
+  for +to: Nat
+  for amt: Nat
+  for rcvd: Bool
+  for +strict: Bool
+  {M.ledger_status_eq(M.lsr_status(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict)), M.LOk{}) ==
+   Bool.and(conf_ok, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) : Bool}
+
+def recv_status_ok_iff_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict):
+  match conf_ok:
+    case False{}:
+      {==}
+    case True{}:
+      recv_status_ok_iff_addr(M.recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, sid, amt, rcvd)
+
+law recv_status_ok_iff_found:
+  for ms: Maybe<&2, M.SendRec>
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for sid: Nat
+  for +strict: Bool
+  {M.ledger_status_eq(M.lsr_status(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict)), M.LOk{}) ==
+   M.maybe_send_admissible(ms, recv, strict) : Bool}
+
+def recv_status_ok_iff_found(ms, accts, sends, nid, recv, sid, strict):
+  match ms:
+    case None{}:
+      {==}
+    case Some{M.SRec{_, _, to, amt, conf, rcvd}}:
+      recv_status_ok_iff_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, to, amt, rcvd, strict)
+
+law recv_status_ok_iff_ht:
+  for ht_ok: Bool
+  for accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +strict: Bool
+  {M.ledger_status_eq(M.lsr_status(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict)), M.LOk{}) ==
+   Bool.and(ht_ok, M.maybe_send_admissible(M.sends_find(sends, sid), recv, strict)) : Bool}
+
+def recv_status_ok_iff_ht(ht_ok, accts, sends, nid, recv, sid, strict):
+  match ht_ok:
+    case False{}:
+      {==}
+    case True{}:
+      recv_status_ok_iff_found(M.sends_find(sends, sid), accts, sends, nid, recv, sid, strict)
+
+law recv_status_ok_iff:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  {M.ledger_status_eq(M.lsr_status(M.ledger_receive(l, recv, sid, h, strict)), M.LOk{}) ==
+   M.recv_admitted_spec(l, recv, sid, h, strict) : Bool}
+
+def recv_status_ok_iff(l, recv, sid, h, strict):
+  match l:
+    case M.Led{+accts, sends, nid}:
+      recv_status_ok_iff_ht(M.recv_height_ok(h, M.accts_get_height(accts, recv)), accts, sends, nid, recv, sid, strict)
+
+law recv_refused_unchanged_already:
+  for already: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for recv: Nat
+  for sid: Nat
+  for amt: Nat
+  for href: {Bool.and(Bool.not(already), True{}) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_recv_already(already, accts, sends, nid, recv, sid, amt)) == M.Led{accts, sends, nid} : M.Ledger}
+
+def recv_refused_unchanged_already(already, accts, sends, nid, recv, sid, amt, href):
+  match already:
+    case True{}:
+      {==}
+    case False{}:
+      Arith.absurd(
+        {M.Led{M.accts_credit_go(accts, recv, amt, True{}), M.sends_mark_received(sends, sid), nid} == M.Led{accts, sends, nid} : M.Ledger},
+        Arith.bool_true_ne_false(href))
+
+law recv_refused_unchanged_addr:
+  for addr_ok: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for recv: Nat
+  for sid: Nat
+  for amt: Nat
+  for rcvd: Bool
+  for href: {Bool.and(Bool.not(rcvd), addr_ok) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_recv_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd)) == M.Led{accts, sends, nid} : M.Ledger}
+
+def recv_refused_unchanged_addr(addr_ok, accts, sends, nid, recv, sid, amt, rcvd, href):
+  match addr_ok:
+    case False{}:
+      {==}
+    case True{}:
+      recv_refused_unchanged_already(rcvd, accts, sends, nid, recv, sid, amt, href)
+
+law recv_refused_unchanged_conf:
+  for conf_ok: Bool
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for sid: Nat
+  for +to: Nat
+  for amt: Nat
+  for rcvd: Bool
+  for +strict: Bool
+  for href: {Bool.and(conf_ok, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to)))) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_recv_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict)) == M.Led{accts, sends, nid} : M.Ledger}
+
+def recv_refused_unchanged_conf(conf_ok, accts, sends, nid, recv, sid, to, amt, rcvd, strict, href):
+  match conf_ok:
+    case False{}:
+      {==}
+    case True{}:
+      recv_refused_unchanged_addr(M.recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, sid, amt, rcvd, href)
+
+law recv_refused_unchanged_found:
+  for ms: Maybe<&2, M.SendRec>
+  for accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for sid: Nat
+  for +strict: Bool
+  for href: {M.maybe_send_admissible(ms, recv, strict) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_recv_found(ms, accts, sends, nid, recv, sid, strict)) == M.Led{accts, sends, nid} : M.Ledger}
+
+def recv_refused_unchanged_found(ms, accts, sends, nid, recv, sid, strict, href):
+  match ms:
+    case None{}:
+      {==}
+    case Some{M.SRec{_, _, to, amt, conf, rcvd}}:
+      recv_refused_unchanged_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, sid, to, amt, rcvd, strict, href)
+
+law recv_refused_unchanged_ht:
+  for ht_ok: Bool
+  for accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for +sid: Nat
+  for +strict: Bool
+  for href: {Bool.and(ht_ok, M.maybe_send_admissible(M.sends_find(sends, sid), recv, strict)) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_recv_ht(ht_ok, accts, sends, nid, recv, sid, strict)) == M.Led{accts, sends, nid} : M.Ledger}
+
+def recv_refused_unchanged_ht(ht_ok, accts, sends, nid, recv, sid, strict, href):
+  match ht_ok:
+    case False{}:
+      {==}
+    case True{}:
+      recv_refused_unchanged_found(M.sends_find(sends, sid), accts, sends, nid, recv, sid, strict, href)
+
+law recv_refused_unchanged:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +h: Nat
+  for +strict: Bool
+  for href: {M.recv_admitted_spec(l, recv, sid, h, strict) == False{} : Bool}
+  {M.lsr_ledger(M.ledger_receive(l, recv, sid, h, strict)) == l : M.Ledger}
+
+def recv_refused_unchanged(l, recv, sid, h, strict, href):
+  match l:
+    case M.Led{+accts, sends, nid}:
+      recv_refused_unchanged_ht(M.recv_height_ok(h, M.accts_get_height(accts, recv)), accts, sends, nid, recv, sid, strict, href)
 
 def set_rcvd_true(s: M.SendRec) -> Maybe<&2, M.SendRec>:
   match s:
@@ -1224,12 +2189,6 @@ def receive_once_second(l, recv1, recv2, sid, fr, to, amt, strict1, strict2, hfi
               (recv_already_ledger_unchanged(l1, recv2, sid, fr, to, amt, strict2, h1),
                haddr2 => recv_already_exact(l1, recv2, sid, fr, to, amt, strict2, h2, haddr2))))
 
-def Laws.receive_once(l, recv1, recv2, sid, fr, to, amt, strict1, strict2):
-  ((hfind => haddr1 => recv_already_exact(l, recv1, sid, fr, to, amt, strict1, hfind, haddr1)),
-   (hfind => haddr1 => receive_once_second(l, recv1, recv2, sid, fr, to, amt, strict1, strict2, hfind, haddr1)))
-
-# --- Law 7: receive_only_by_the_addressee ---
-
 law recv_strict_mismatch:
   for l: M.Ledger
   for +recv: Nat
@@ -1237,52 +2196,22 @@ law recv_strict_mismatch:
   for +fr: Nat
   for +to: Nat
   for +amt: Nat
-  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  for +rcvd: Bool
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, True{}, rcvd}} : Maybe<&2, M.SendRec>}
   for hne: {Nat.is_eq(recv, to) == False{} : Bool}
   {M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), True{}) == M.LRes{M.LErrReceiverMismatch{}, l} : M.LStepRes}
 
-def recv_strict_mismatch(l, recv, sid, fr, to, amt, hfind, hne):
+def recv_strict_mismatch(l, recv, sid, fr, to, amt, rcvd, hfind, hne):
   match l:
     case M.Led{+accts, +sends, nid}:
       %sym_t(Nat.is_eq(1n+M.accts_get_height(accts, recv), 1n+M.accts_get_height(accts, recv)),
              Arith.nat_eq_refl(1n+M.accts_get_height(accts, recv))) :
         {M.ledger_recv_ht(_, accts, sends, nid, recv, sid, True{}) == M.LRes{M.LErrReceiverMismatch{}, M.Led{accts, sends, nid}} : M.LStepRes}
-      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, amt, True{}, False{}}}, hfind) :
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, amt, True{}, rcvd}}, hfind) :
         {M.ledger_recv_found(_, accts, sends, nid, recv, sid, True{}) == M.LRes{M.LErrReceiverMismatch{}, M.Led{accts, sends, nid}} : M.LStepRes}
       %sym_f(Nat.is_eq(recv, to), hne) :
-        {M.ledger_recv_addr(_, accts, sends, nid, recv, sid, amt, False{}) == M.LRes{M.LErrReceiverMismatch{}, M.Led{accts, sends, nid}} : M.LStepRes}
+        {M.ledger_recv_addr(_, accts, sends, nid, recv, sid, amt, rcvd) == M.LRes{M.LErrReceiverMismatch{}, M.Led{accts, sends, nid}} : M.LStepRes}
       {==}
-
-law recv_legacy_status_ok:
-  for l: M.Ledger
-  for +recv: Nat
-  for +sid: Nat
-  for +fr: Nat
-  for +to: Nat
-  for +amt: Nat
-  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, True{}, False{}}} : Maybe<&2, M.SendRec>}
-  {M.lsr_status(M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), False{})) == M.LOk{} : M.LedgerStatus}
-
-def recv_legacy_status_ok(l, recv, sid, fr, to, amt, hfind):
-  match l:
-    case M.Led{+accts, +sends, nid}:
-      cong(M.LStepRes, M.LedgerStatus,
-        M.ledger_receive(M.Led{accts, sends, nid}, recv, sid, 1n+M.accts_get_height(accts, recv), False{}),
-        M.LRes{M.LOk{}, M.Led{M.accts_credit_go(accts, recv, amt, True{}), M.sends_mark_received(sends, sid), nid}},
-        M.lsr_status,
-        recv_ok_rewrite(accts, sends, nid, recv, sid, fr, to, amt, False{}, hfind, {==}))
-
-def Laws.receive_only_by_the_addressee(l, recv, sid, fr, to, amt, hfind, hne):
-  dup_k(Maybe<&2, M.SendRec>, M.find_send(l, sid), Some{M.SRec{sid, fr, to, amt, True{}, False{}}},
-    {M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), True{}) == M.LRes{M.LErrReceiverMismatch{}, l} : M.LStepRes}
-    & {M.lsr_status(M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), False{})) == M.LOk{} : M.LedgerStatus}
-    & {M.ledger_total_value(M.lsr_ledger(M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), False{}))) == M.ledger_total_value(l) : Nat},
-    hfind)(hf1 => hf2 =>
-      (recv_strict_mismatch(l, recv, sid, fr, to, amt, hf1, hne),
-        (recv_legacy_status_ok(l, recv, sid, fr, to, amt, hf2),
-         recv_preserves_total(l, recv, sid, 1n+M.acct_height(l, recv), False{}))))
-
-# --- Law 8: mainnet_receiver_mismatch_height_gate ---
 
 law gate_non_mainnet:
   for +chain_id: Nat
@@ -1318,14 +2247,19 @@ def gate_mainnet_below(chain_id, frontier_h, gate_h, h1, hlt):
   ht = Arith.bool_and_intro(Nat.is_eq(chain_id, 1n), Nat.is_lt(frontier_h, gate_h), h1, hlt)
   cong(Bool, Bool, M.allow_receiver_mismatch(chain_id, frontier_h, gate_h), True{}, Bool.not, ht)
 
-def Laws.mainnet_receiver_mismatch_height_gate(chain_id, frontier_h, gate_h):
-  (hne => gate_non_mainnet(chain_id, frontier_h, gate_h, hne),
-    (hge => gate_at_or_above(chain_id, frontier_h, gate_h, hge),
-     h1 => hlt => gate_mainnet_below(chain_id, frontier_h, gate_h, h1, hlt)))
+law recv_unconfirmed_exact:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +rcvd: Bool
+  for +strict: Bool
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, False{}, rcvd}} : Maybe<&2, M.SendRec>}
+  {M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), strict) == M.LRes{M.LErrUnconfirmed{}, l} : M.LStepRes}
 
-# --- Law 9: receive_only_when_confirmed ---
-
-def Laws.receive_only_when_confirmed(l, recv, sid, fr, to, amt, rcvd, strict, hfind):
+def recv_unconfirmed_exact(l, recv, sid, fr, to, amt, rcvd, strict, hfind):
   match l:
     case M.Led{+accts, +sends, nid}:
       %sym_t(Nat.is_eq(1n+M.accts_get_height(accts, recv), 1n+M.accts_get_height(accts, recv)),
@@ -1335,9 +2269,15 @@ def Laws.receive_only_when_confirmed(l, recv, sid, fr, to, amt, rcvd, strict, hf
         {M.ledger_recv_found(_, accts, sends, nid, recv, sid, strict) == M.LRes{M.LErrUnconfirmed{}, M.Led{accts, sends, nid}} : M.LStepRes}
       {==}
 
-# --- Law 10: receive_missing_send_refused ---
+law recv_missing_exact:
+  for l: M.Ledger
+  for +recv: Nat
+  for +sid: Nat
+  for +strict: Bool
+  for hmiss: {M.find_send(l, sid) == None{} : Maybe<&2, M.SendRec>}
+  {M.ledger_receive(l, recv, sid, 1n+M.acct_height(l, recv), strict) == M.LRes{M.LErrFromMissing{}, l} : M.LStepRes}
 
-def Laws.receive_missing_send_refused(l, recv, sid, strict, hmiss):
+def recv_missing_exact(l, recv, sid, strict, hmiss):
   match l:
     case M.Led{+accts, +sends, nid}:
       %sym_t(Nat.is_eq(1n+M.accts_get_height(accts, recv), 1n+M.accts_get_height(accts, recv)),
@@ -1347,7 +2287,19 @@ def Laws.receive_missing_send_refused(l, recv, sid, strict, hmiss):
         {M.ledger_recv_found(_, accts, sends, nid, recv, sid, strict) == M.LRes{M.LErrFromMissing{}, M.Led{accts, sends, nid}} : M.LStepRes}
       {==}
 
-# --- Law 11: momentum_only_confirms ---
+def Laws.receive_admission_iff(l, recv, recv2, sid, h, chain_id, frontier_h, gate_h, strict, strict2, fr, to, amt, rcvd):
+  (recv_status_ok_iff(l, recv, sid, h, M.strict_addressee_enforced(chain_id, frontier_h, gate_h)),
+    ((href => recv_refused_unchanged(l, recv, sid, h, strict, href)),
+     ((hne => gate_non_mainnet(chain_id, frontier_h, gate_h, hne)),
+      ((hge => gate_at_or_above(chain_id, frontier_h, gate_h, hge)),
+       ((h1 => hlt => gate_mainnet_below(chain_id, frontier_h, gate_h, h1, hlt)),
+        ((hmiss => recv_missing_exact(l, recv, sid, strict, hmiss)),
+         ((hfind => recv_unconfirmed_exact(l, recv, sid, fr, to, amt, rcvd, strict, hfind)),
+          ((hfind => hne => recv_strict_mismatch(l, recv, sid, fr, to, amt, rcvd, hfind, hne)),
+           ((hfind => haddr => recv_already_exact(l, recv, sid, fr, to, amt, strict, hfind, haddr)),
+            (hfind => haddr => receive_once_second(l, recv, recv2, sid, fr, to, amt, strict, strict2, hfind, haddr)))))))))))
+
+# --- Law 6: momentum_only_confirms ---
 
 def set_conf_true(s: M.SendRec) -> Maybe<&2, M.SendRec>:
   match s:
@@ -1420,87 +2372,7 @@ def Laws.momentum_only_confirms(l, ids, a, sid, fr, to, amt, conf, rcvd):
          (confirm_preserves_total(M.Led{accts, sends, nid}, ids),
           hfind => sends_find_after_confirm(sends, sid, fr, to, amt, conf, rcvd, hfind))))
 
-# --- Law 12: receive_credits_addressee_and_advances_height ---
-
-law accts_credit_get_bal_same_step:
-  for hit: Bool
-  for +ea: Nat
-  for +eb: Nat
-  for +eh: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.Acct>
-  for +a: Nat
-  for hhit: {Nat.is_eq(ea, a) == hit : Bool}
-  for ih: {M.accts_get_bal(M.accts_credit_go(rest, a, amt, True{}), a) == Nat.add(M.accts_get_bal(rest, a), amt) : Nat}
-  {M.accts_get_bal(M.accts_credit_step(hit, ea, eb, eh, amt, True{}, rest, M.accts_credit_go(rest, a, amt, True{})), a) ==
-   Nat.add(M.pick_nat(hit, eb, M.accts_get_bal(rest, a)), amt) : Nat}
-
-def accts_credit_get_bal_same_step(hit, ea, eb, eh, amt, rest, a, hhit, ih):
-  match hit:
-    case True{}:
-      %sym_t(Nat.is_eq(ea, a), hhit) :
-        {M.pick_nat(_, Nat.add(eb, amt), M.accts_get_bal(rest, a)) == Nat.add(eb, amt) : Nat}
-      {==}
-    case False{}:
-      %sym_f(Nat.is_eq(ea, a), hhit) :
-        {M.pick_nat(_, eb, M.accts_get_bal(M.accts_credit_go(rest, a, amt, True{}), a)) ==
-         Nat.add(M.accts_get_bal(rest, a), amt) : Nat}
-      ih
-
-law accts_credit_get_bal_same:
-  for xs: List<&2, M.Acct>
-  for +a: Nat
-  for +amt: Nat
-  {M.accts_get_bal(M.accts_credit_go(xs, a, amt, True{}), a) == Nat.add(M.accts_get_bal(xs, a), amt) : Nat}
-
-def accts_credit_get_bal_same(xs, a, amt):
-  match xs:
-    case Nil{}:
-      %sym_t(Nat.is_eq(a, a), Arith.nat_eq_refl(a)) :
-        {M.pick_nat(_, amt, 0n) == amt : Nat}
-      {==}
-    case M.AcctRec{+ea, +eb, +eh} <> +rest:
-      accts_credit_get_bal_same_step(Nat.is_eq(ea, a), ea, eb, eh, amt, rest, a, {==}, accts_credit_get_bal_same(rest, a, amt))
-
-law accts_credit_get_height_same_step:
-  for hit: Bool
-  for +ea: Nat
-  for +eb: Nat
-  for +eh: Nat
-  for +amt: Nat
-  for +rest: List<&2, M.Acct>
-  for +a: Nat
-  for hhit: {Nat.is_eq(ea, a) == hit : Bool}
-  for ih: {M.accts_get_height(M.accts_credit_go(rest, a, amt, True{}), a) == 1n+M.accts_get_height(rest, a) : Nat}
-  {M.accts_get_height(M.accts_credit_step(hit, ea, eb, eh, amt, True{}, rest, M.accts_credit_go(rest, a, amt, True{})), a) ==
-   1n+M.pick_nat(hit, eh, M.accts_get_height(rest, a)) : Nat}
-
-def accts_credit_get_height_same_step(hit, ea, eb, eh, amt, rest, a, hhit, ih):
-  match hit:
-    case True{}:
-      %sym_t(Nat.is_eq(ea, a), hhit) :
-        {M.pick_nat(_, 1n+eh, M.accts_get_height(rest, a)) == 1n+eh : Nat}
-      {==}
-    case False{}:
-      %sym_f(Nat.is_eq(ea, a), hhit) :
-        {M.pick_nat(_, eh, M.accts_get_height(M.accts_credit_go(rest, a, amt, True{}), a)) ==
-         1n+M.accts_get_height(rest, a) : Nat}
-      ih
-
-law accts_credit_get_height_same:
-  for xs: List<&2, M.Acct>
-  for +a: Nat
-  for +amt: Nat
-  {M.accts_get_height(M.accts_credit_go(xs, a, amt, True{}), a) == 1n+M.accts_get_height(xs, a) : Nat}
-
-def accts_credit_get_height_same(xs, a, amt):
-  match xs:
-    case Nil{}:
-      %sym_t(Nat.is_eq(a, a), Arith.nat_eq_refl(a)) :
-        {M.pick_nat(_, 1n, 0n) == 1n : Nat}
-      {==}
-    case M.AcctRec{+ea, +eb, +eh} <> +rest:
-      accts_credit_get_height_same_step(Nat.is_eq(ea, a), ea, eb, eh, amt, rest, a, {==}, accts_credit_get_height_same(rest, a, amt))
+# --- Law 7: receive_credits_addressee_and_advances_height ---
 
 law accts_credit_get_other_step:
   for hit: Bool
@@ -1987,7 +2859,22 @@ def recovery_bsearch_some(sp, lo, hi, hle, hact):
     {M.recovery_bsearch_dispatch(_, sp, lo, hi) == Some{M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)} : Maybe<&2, Nat>}
   {==}
 
-def Laws.recovery_bsearch_finds_exact_earliest_active_height(sp, lo, hi, x, hle, hact):
+law recovery_bsearch_earliest_exact:
+  for +sp: M.SporkSchedule
+  for +lo: Nat
+  for +hi: Nat
+  for +x: Nat
+  for hle: {Nat.is_le(lo, hi) == True{} : Bool}
+  for hact: {M.spork_active_at(sp, hi) == True{} : Bool}
+  {M.recovery_height_bsearch(sp, lo, hi) == Some{M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)} : Maybe<&2, Nat>}
+  & {Nat.is_le(lo, M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)) == True{} : Bool}
+  & {Nat.is_le(M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi), hi) == True{} : Bool}
+  & {M.spork_active_at(sp, M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)) == True{} : Bool}
+  & ({Nat.is_le(lo, x) == True{} : Bool} ->
+     {Nat.is_lt(x, M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)) == True{} : Bool} ->
+     {M.spork_active_at(sp, x) == False{} : Bool})
+
+def recovery_bsearch_earliest_exact(sp, lo, hi, x, hle, hact):
   dup_k(Bool, Nat.is_le(lo, hi), True{},
     {M.recovery_height_bsearch(sp, lo, hi) == Some{M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)} : Maybe<&2, Nat>}
     & {Nat.is_le(lo, M.bsearch_go(Nat.sub(hi, lo), sp, lo, hi)) == True{} : Bool}
@@ -2023,7 +2910,6 @@ def Laws.recovery_bsearch_finds_exact_earliest_active_height(sp, lo, hi, x, hle,
               (recovery_bsearch_some(sp, lo, hi, hl1, ha1),
                 (p_lo, (p_hi, (p_act, p_min(x))))))))
 
-# Law 18: recovery_bsearch_none_when_inactive_or_empty_range
 law spork_inactive_h1:
   for sp: M.SporkSchedule
   {M.spork_active_at(sp, 1n) == False{} : Bool}
@@ -2061,10 +2947,12 @@ def recovery_bsearch_inactive(sp, lo, hi, hin):
     {M.recovery_bsearch_dispatch(_, sp, lo, hi) == None{} : Maybe<&2, Nat>}
   {==}
 
-def Laws.recovery_bsearch_none_when_inactive_or_empty_range(sp, lo, hi):
+# Law 12: recovery_bsearch_spec
+def Laws.recovery_bsearch_spec(sp, lo, hi, x):
   (spork_inactive_h1(sp),
-    (hlt => recovery_bsearch_empty(sp, lo, hi, hlt),
-     hin => recovery_bsearch_inactive(sp, lo, hi, hin)))
+    ((hlt => recovery_bsearch_empty(sp, lo, hi, hlt)),
+     ((hin => recovery_bsearch_inactive(sp, lo, hi, hin)),
+      (hle => hact => recovery_bsearch_earliest_exact(sp, lo, hi, x, hle, hact)))))
 
 # Law 19: token_burn_recovery_ma_accepts_only_earliest_for_pre_spork_embedded_burn
 law ma_valid_exact:
@@ -2405,6 +3293,193 @@ def recv_height_mono_ht(ht_ok, accts, sends, nid, recv, sid, strict, a):
     case True{}:
       recv_height_mono_found(M.sends_find(sends, sid), accts, sends, nid, recv, sid, strict, a)
 
+law accts_advance_refund_height_mono:
+  for +accts: List<&2, M.Acct>
+  for +recv: Nat
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.accts_get_height(M.accts_advance_refund_height(accts, recv), a)) == True{} : Bool}
+
+def accts_advance_refund_height_mono(accts, recv, a):
+  Arith.nat_le_trans(
+    M.accts_get_height(accts, a),
+    M.accts_get_height(M.accts_credit_go(accts, recv, 0n, True{}), a),
+    M.accts_get_height(M.accts_credit_go(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n, True{}), a),
+    accts_credit_height_mono(accts, recv, 0n, a),
+    accts_credit_height_mono(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n, a))
+
+law accts_advance_refund_height_same:
+  for +accts: List<&2, M.Acct>
+  for +recv: Nat
+  {M.accts_get_height(M.accts_advance_refund_height(accts, recv), recv) ==
+   2n+M.accts_get_height(accts, recv) : Nat}
+
+def accts_advance_refund_height_same(accts, recv):
+  e1 = accts_credit_get_height_same(accts, recv, 0n)
+  e2 = accts_credit_get_height_same(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n)
+  Equal.trans(Nat,
+    M.accts_get_height(M.accts_credit_go(M.accts_credit_go(accts, recv, 0n, True{}), recv, 0n, True{}), recv),
+    1n+M.accts_get_height(M.accts_credit_go(accts, recv, 0n, True{}), recv),
+    2n+M.accts_get_height(accts, recv),
+    e2,
+    cong(Nat, Nat,
+      M.accts_get_height(M.accts_credit_go(accts, recv, 0n, True{}), recv),
+      1n+M.accts_get_height(accts, recv),
+      x => 1n+x, e1))
+
+law emb_outcome_height_mono:
+  for out: M.EmbOutcome
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for fr: Nat
+  for sid: Nat
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_apply_outcome(out, accts, sends, nid, recv, fr, sid), a)) == True{} : Bool}
+
+def emb_outcome_height_mono(out, accts, sends, nid, recv, fr, sid, a):
+  match out:
+    case M.EmbDeposited{amt}:
+      accts_credit_height_mono(accts, recv, amt, a)
+    case M.EmbMethodOk{amt}:
+      accts_credit_height_mono(accts, recv, amt, a)
+    case M.EmbRefundUser{_}:
+      accts_advance_refund_height_mono(accts, recv, a)
+    case M.EmbRefundContract{_}:
+      accts_advance_refund_height_mono(accts, recv, a)
+    case M.EmbRollbackNoRefund{}:
+      accts_credit_height_mono(accts, recv, 0n, a)
+    case M.EmbStalled{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+
+law emb_apply_ht_height_mono:
+  for ht_ok: Bool
+  for out: M.EmbOutcome
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for fr: Nat
+  for sid: Nat
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_apply_ht(ht_ok, out, accts, sends, nid, recv, fr, sid), a)) == True{} : Bool}
+
+def emb_apply_ht_height_mono(ht_ok, out, accts, sends, nid, recv, fr, sid, a):
+  match ht_ok:
+    case False{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+    case True{}:
+      emb_outcome_height_mono(out, accts, sends, nid, recv, fr, sid, a)
+
+law emb_recv_height_mono_already:
+  for already: Bool
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for fr: Nat
+  for sid: Nat
+  for h: Nat
+  for amt: Nat
+  for rsp: Bool
+  for semb: Bool
+  for demp: Bool
+  for mok: Bool
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_recv_already(already, accts, sends, nid, recv, fr, sid, h, amt, rsp, semb, demp, mok), a)) == True{} : Bool}
+
+def emb_recv_height_mono_already(already, accts, sends, nid, recv, fr, sid, h, amt, rsp, semb, demp, mok, a):
+  match already:
+    case True{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+    case False{}:
+      +out = M.embedded_receive_outcome(rsp, semb, demp, mok, amt)
+      emb_apply_ht_height_mono(
+        M.emb_parent_height_ok(h, M.accts_get_height(accts, recv), M.emb_outcome_height_delta(out)),
+        out, accts, sends, nid, recv, fr, sid, a)
+
+law emb_recv_height_mono_addr:
+  for addr_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for fr: Nat
+  for sid: Nat
+  for h: Nat
+  for amt: Nat
+  for rcvd: Bool
+  for rsp: Bool
+  for semb: Bool
+  for demp: Bool
+  for mok: Bool
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_recv_addr(addr_ok, accts, sends, nid, recv, fr, sid, h, amt, rcvd, rsp, semb, demp, mok), a)) == True{} : Bool}
+
+def emb_recv_height_mono_addr(addr_ok, accts, sends, nid, recv, fr, sid, h, amt, rcvd, rsp, semb, demp, mok, a):
+  match addr_ok:
+    case False{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+    case True{}:
+      emb_recv_height_mono_already(rcvd, accts, sends, nid, recv, fr, sid, h, amt, rsp, semb, demp, mok, a)
+
+law emb_recv_height_mono_conf:
+  for conf_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for fr: Nat
+  for sid: Nat
+  for h: Nat
+  for to: Nat
+  for amt: Nat
+  for rcvd: Bool
+  for strict: Bool
+  for rsp: Bool
+  for semb: Bool
+  for demp: Bool
+  for mok: Bool
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_recv_conf(conf_ok, accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, rsp, semb, demp, mok), a)) == True{} : Bool}
+
+def emb_recv_height_mono_conf(conf_ok, accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, rsp, semb, demp, mok, a):
+  match conf_ok:
+    case False{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+    case True{}:
+      emb_recv_height_mono_addr(M.recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, fr, sid, h, amt, rcvd, rsp, semb, demp, mok, a)
+
+law emb_recv_height_mono_found:
+  for ms: Maybe<&2, M.SendRec>
+  for +accts: List<&2, M.Acct>
+  for sends: List<&2, M.SendRec>
+  for nid: Nat
+  for +recv: Nat
+  for sid: Nat
+  for h: Nat
+  for strict: Bool
+  for rsp: Bool
+  for semb: Bool
+  for demp: Bool
+  for mok: Bool
+  for +a: Nat
+  {Nat.is_le(M.accts_get_height(accts, a),
+     M.acct_height(M.ledger_emb_recv_found(ms, accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok), a)) == True{} : Bool}
+
+def emb_recv_height_mono_found(ms, accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok, a):
+  match ms:
+    case None{}:
+      Arith.nat_le_refl(M.accts_get_height(accts, a))
+    case Some{M.SRec{_, fr, to, amt, conf, rcvd}}:
+      emb_recv_height_mono_conf(M.recv_check_confirmed(conf), accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, rsp, semb, demp, mok, a)
+
 law step_height_mono:
   for step: M.LedgerStep
   for l: M.Ledger
@@ -2419,6 +3494,8 @@ def step_height_mono(step, l, a):
       Arith.nat_le_refl(M.accts_get_height(accts, a))
     case M.StepReceive{+recv, sid, h, strict} M.Led{+accts, sends, nid}:
       recv_height_mono_ht(M.recv_height_ok(h, M.accts_get_height(accts, recv)), accts, sends, nid, recv, sid, strict, a)
+    case M.StepEmbReceive{recv, +sid, h, strict, rsp, semb, demp, mok} M.Led{accts, +sends, nid}:
+      emb_recv_height_mono_found(M.sends_find(sends, sid), accts, sends, nid, recv, sid, h, strict, rsp, semb, demp, mok, a)
 
 law steps_height_mono:
   for steps: List<&2, M.LedgerStep>
@@ -2438,5 +3515,954 @@ def steps_height_mono(steps, l, a):
         step_height_mono(st, l, a),
         steps_height_mono(rest, M.apply_step(st, l), a))
 
-def Laws.ledger_end_to_end_story_and_multi_step_monotonicity(steps, l, a):
-  (steps_height_mono(steps, l, a), {==})
+law emb_deposit_height_admitted:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  {M.acct_height(M.ledger_emb_receive(l, to, sid, 1n+M.acct_height(l, to), True{}, True{}, True{}, True{}, False{}), to) ==
+   1n+M.acct_height(l, to) : Nat}
+
+def emb_deposit_height_admitted(l, sid, fr, to, amt, hfind):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, amt, True{}, False{}}}, hfind) :
+        {M.acct_height(
+           M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, 1n+M.accts_get_height(accts, to), True{}, True{}, True{}, True{}, False{}),
+           to) == 1n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.acct_height(
+           M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, 1n+M.accts_get_height(accts, to), amt, False{}, True{}, True{}, True{}, False{}),
+           to) == 1n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(1n+M.accts_get_height(accts, to), 1n+M.accts_get_height(accts, to)),
+             Arith.nat_eq_refl(1n+M.accts_get_height(accts, to))) :
+        {M.acct_height(
+           M.ledger_emb_apply_ht(_, M.EmbDeposited{amt}, accts, sends, nid, to, fr, sid),
+           to) == 1n+M.accts_get_height(accts, to) : Nat}
+      accts_credit_get_height_same(accts, to, amt)
+
+law emb_deposit_height_rejected:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +h: Nat
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, amt, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  for hne: {Nat.is_eq(h, 1n+M.acct_height(l, to)) == False{} : Bool}
+  {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, True{}, False{}) == l : M.Ledger}
+
+def emb_deposit_height_rejected(l, sid, fr, to, amt, h, hfind, hne):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, amt, True{}, False{}}}, hfind) :
+        {M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, h, True{}, True{}, True{}, True{}, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, h, amt, False{}, True{}, True{}, True{}, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_f(Nat.is_eq(h, 1n+M.accts_get_height(accts, to)), hne) :
+        {M.ledger_emb_apply_ht(_, M.EmbDeposited{amt}, accts, sends, nid, to, fr, sid) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      {==}
+
+law emb_user_refund_outcome_eq:
+  for rsp: Bool
+  for demp: Bool
+  for +ap: Nat
+  {M.embedded_receive_outcome(rsp, False{}, demp, False{}, 1n+ap) == M.EmbRefundUser{1n+ap} : M.EmbOutcome}
+
+def emb_user_refund_outcome_eq(rsp, demp, ap):
+  match rsp demp:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+law emb_user_refund_height_admitted:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +ap: Nat
+  for +rsp: Bool
+  for +demp: Bool
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, rsp, False{}, demp, False{}), to) ==
+   2n+M.acct_height(l, to) : Nat}
+
+def emb_user_refund_height_admitted(l, sid, fr, to, ap, rsp, demp, hfind):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}}, hfind) :
+        {M.acct_height(
+           M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, 2n+M.accts_get_height(accts, to), True{}, rsp, False{}, demp, False{}),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.acct_height(
+           M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, 2n+M.accts_get_height(accts, to), 1n+ap, False{}, rsp, False{}, demp, False{}),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      %Equal.sym(M.EmbOutcome, M.embedded_receive_outcome(rsp, False{}, demp, False{}, 1n+ap), M.EmbRefundUser{1n+ap},
+                 emb_user_refund_outcome_eq(rsp, demp, ap)) :
+        {M.acct_height(
+           M.ledger_emb_apply_ht(
+             M.emb_parent_height_ok(2n+M.accts_get_height(accts, to), M.accts_get_height(accts, to), M.emb_outcome_height_delta(_)),
+             _, accts, sends, nid, to, fr, sid),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(2n+M.accts_get_height(accts, to), 2n+M.accts_get_height(accts, to)),
+             Arith.nat_eq_refl(2n+M.accts_get_height(accts, to))) :
+        {M.acct_height(
+           M.ledger_emb_apply_ht(_, M.EmbRefundUser{1n+ap}, accts, sends, nid, to, fr, sid),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      accts_advance_refund_height_same(accts, to)
+
+law emb_user_refund_height_rejected:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +ap: Nat
+  for +h: Nat
+  for +rsp: Bool
+  for +demp: Bool
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  for hne: {Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool}
+  {M.ledger_emb_receive(l, to, sid, h, True{}, rsp, False{}, demp, False{}) == l : M.Ledger}
+
+def emb_user_refund_height_rejected(l, sid, fr, to, ap, h, rsp, demp, hfind, hne):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}}, hfind) :
+        {M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, h, True{}, rsp, False{}, demp, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, h, 1n+ap, False{}, rsp, False{}, demp, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %Equal.sym(M.EmbOutcome, M.embedded_receive_outcome(rsp, False{}, demp, False{}, 1n+ap), M.EmbRefundUser{1n+ap},
+                 emb_user_refund_outcome_eq(rsp, demp, ap)) :
+        {M.ledger_emb_apply_ht(
+           M.emb_parent_height_ok(h, M.accts_get_height(accts, to), M.emb_outcome_height_delta(_)),
+           _, accts, sends, nid, to, fr, sid) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_f(Nat.is_eq(h, 2n+M.accts_get_height(accts, to)), hne) :
+        {M.ledger_emb_apply_ht(_, M.EmbRefundUser{1n+ap}, accts, sends, nid, to, fr, sid) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      {==}
+
+law emb_contract_refund_height_admitted:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +ap: Nat
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, True{}, True{}, False{}, False{}), to) ==
+   2n+M.acct_height(l, to) : Nat}
+
+def emb_contract_refund_height_admitted(l, sid, fr, to, ap, hfind):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}}, hfind) :
+        {M.acct_height(
+           M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, 2n+M.accts_get_height(accts, to), True{}, True{}, True{}, False{}, False{}),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.acct_height(
+           M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, 2n+M.accts_get_height(accts, to), 1n+ap, False{}, True{}, True{}, False{}, False{}),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      %sym_t(Nat.is_eq(2n+M.accts_get_height(accts, to), 2n+M.accts_get_height(accts, to)),
+             Arith.nat_eq_refl(2n+M.accts_get_height(accts, to))) :
+        {M.acct_height(
+           M.ledger_emb_apply_ht(_, M.EmbRefundContract{1n+ap}, accts, sends, nid, to, fr, sid),
+           to) == 2n+M.accts_get_height(accts, to) : Nat}
+      accts_advance_refund_height_same(accts, to)
+
+law emb_contract_refund_height_rejected:
+  for +l: M.Ledger
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +ap: Nat
+  for +h: Nat
+  for hfind: {M.find_send(l, sid) == Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}} : Maybe<&2, M.SendRec>}
+  for hne: {Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool}
+  {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, False{}, False{}) == l : M.Ledger}
+
+def emb_contract_refund_height_rejected(l, sid, fr, to, ap, h, hfind, hne):
+  match l:
+    case M.Led{+accts, +sends, nid}:
+      %Equal.sym(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}}, hfind) :
+        {M.ledger_emb_recv_found(_, accts, sends, nid, to, sid, h, True{}, True{}, True{}, False{}, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_t(Nat.is_eq(to, to), Arith.nat_eq_refl(to)) :
+        {M.ledger_emb_recv_addr(_, accts, sends, nid, to, fr, sid, h, 1n+ap, False{}, True{}, True{}, False{}, False{}) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      %sym_f(Nat.is_eq(h, 2n+M.accts_get_height(accts, to)), hne) :
+        {M.ledger_emb_apply_ht(_, M.EmbRefundContract{1n+ap}, accts, sends, nid, to, fr, sid) ==
+         M.Led{accts, sends, nid} : M.Ledger}
+      {==}
+
+def Laws.account_heights_monotone(steps, l, a, sid, fr, to, amt, ap, h, rsp, demp):
+  (steps_height_mono(steps, l, a),
+    ((hfind =>
+       dup_k(Maybe<&2, M.SendRec>, M.find_send(l, sid), Some{M.SRec{sid, fr, to, amt, True{}, False{}}},
+         {M.acct_height(M.ledger_emb_receive(l, to, sid, 1n+M.acct_height(l, to), True{}, True{}, True{}, True{}, False{}), to) ==
+          1n+M.acct_height(l, to) : Nat}
+         & ({Nat.is_eq(h, 1n+M.acct_height(l, to)) == False{} : Bool} ->
+            {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, True{}, False{}) == l : M.Ledger}),
+         hfind)(hf1 => hf2 =>
+           (emb_deposit_height_admitted(l, sid, fr, to, amt, hf1),
+            (hne => emb_deposit_height_rejected(l, sid, fr, to, amt, h, hf2, hne))))),
+     (hfind =>
+       dup_k(Maybe<&2, M.SendRec>, M.find_send(l, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}},
+         {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, rsp, False{}, demp, False{}), to) ==
+          2n+M.acct_height(l, to) : Nat}
+         & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+            {M.ledger_emb_receive(l, to, sid, h, True{}, rsp, False{}, demp, False{}) == l : M.Ledger})
+         & {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, True{}, True{}, False{}, False{}), to) ==
+            2n+M.acct_height(l, to) : Nat}
+         & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+            {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, False{}, False{}) == l : M.Ledger}),
+         hfind)(hf12 => hf34 =>
+           dup_k(Maybe<&2, M.SendRec>, M.find_send(l, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}},
+             {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, rsp, False{}, demp, False{}), to) ==
+              2n+M.acct_height(l, to) : Nat}
+             & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+                {M.ledger_emb_receive(l, to, sid, h, True{}, rsp, False{}, demp, False{}) == l : M.Ledger})
+             & {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, True{}, True{}, False{}, False{}), to) ==
+                2n+M.acct_height(l, to) : Nat}
+             & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+                {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, False{}, False{}) == l : M.Ledger}),
+             hf12)(hf1 => hf2 =>
+               dup_k(Maybe<&2, M.SendRec>, M.find_send(l, sid), Some{M.SRec{sid, fr, to, 1n+ap, True{}, False{}}},
+                 {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, rsp, False{}, demp, False{}), to) ==
+                  2n+M.acct_height(l, to) : Nat}
+                 & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+                    {M.ledger_emb_receive(l, to, sid, h, True{}, rsp, False{}, demp, False{}) == l : M.Ledger})
+                 & {M.acct_height(M.ledger_emb_receive(l, to, sid, 2n+M.acct_height(l, to), True{}, True{}, True{}, False{}, False{}), to) ==
+                    2n+M.acct_height(l, to) : Nat}
+                 & ({Nat.is_eq(h, 2n+M.acct_height(l, to)) == False{} : Bool} ->
+                    {M.ledger_emb_receive(l, to, sid, h, True{}, True{}, True{}, False{}, False{}) == l : M.Ledger}),
+                 hf34)(hf3 => hf4 =>
+                   (emb_user_refund_height_admitted(l, sid, fr, to, ap, rsp, demp, hf1),
+                     ((hne => emb_user_refund_height_rejected(l, sid, fr, to, ap, h, rsp, demp, hf2, hne)),
+                      (emb_contract_refund_height_admitted(l, sid, fr, to, ap, hf3),
+                       (hne => emb_contract_refund_height_rejected(l, sid, fr, to, ap, h, hf4, hne)))))))))))
+
+# =============================================================================
+# Section 5: Hardening-Off Legacy Equivalence (Law 15)
+# =============================================================================
+
+law emb_off_eq_legacy_rollback:
+  for is_emb: Bool
+  for amt: Nat
+  {M.rollback_embedded(False{}, is_emb, amt) == M.legacy_v0010_rollback(is_emb, amt) : M.EmbOutcome}
+
+def emb_off_eq_legacy_rollback(is_emb, amt):
+  match is_emb amt:
+    case False{} 0n:
+      {==}
+    case False{} 1n+_:
+      {==}
+    case True{} 0n:
+      {==}
+    case True{} 1n+_:
+      {==}
+
+law emb_off_eq_legacy:
+  for is_emb: Bool
+  for data_empty: Bool
+  for method_ok: Bool
+  for amt: Nat
+  {M.embedded_receive_outcome(False{}, is_emb, data_empty, method_ok, amt) ==
+   M.legacy_v0010_emb_recv(is_emb, data_empty, method_ok, amt) : M.EmbOutcome}
+
+def emb_off_eq_legacy(is_emb, data_empty, method_ok, amt):
+  match data_empty method_ok:
+    case True{} _:
+      emb_off_eq_legacy_rollback(is_emb, amt)
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      emb_off_eq_legacy_rollback(is_emb, amt)
+
+law pow_pos_eq_legacy:
+  for +mod_w: Nat
+  for d: Nat
+  {M.h_pow_target_unsigned(mod_w, d) == M.legacy_v0010_pow_pos(mod_w, d) : Nat}
+
+def pow_pos_eq_legacy(mod_w, d):
+  match d:
+    case 0n:
+      {==}
+    case 1n+0n:
+      {==}
+    case 1n+1n+_:
+      {==}
+
+law pow_neg_eq_legacy:
+  for +mod_w: Nat
+  for m: Nat
+  {M.h_pow_legacy_neg(mod_w, m) == M.legacy_v0010_pow_neg(mod_w, m) : Nat}
+
+def pow_neg_eq_legacy(mod_w, m):
+  match m:
+    case 0n:
+      {==}
+    case 1n+0n:
+      {==}
+    case 1n+1n+_:
+      {==}
+
+law pow_target_branch_eq_legacy:
+  for is_low: Bool
+  for +mod_w: Nat
+  for +d: Nat
+  {M.h_pow_legacy_dispatch(is_low, mod_w, d) == M.legacy_v0010_pow_target_branch(is_low, mod_w, d) : Nat}
+
+def pow_target_branch_eq_legacy(is_low, mod_w, d):
+  match is_low:
+    case True{}:
+      pow_pos_eq_legacy(mod_w, d)
+    case False{}:
+      pow_neg_eq_legacy(mod_w, Nat.sub(mod_w, d))
+
+law pow_off_eq_legacy:
+  for +half_w: Nat
+  for d: Nat
+  for +v: Nat
+  {M.h_pow_check(False{}, half_w, d, v) == M.legacy_v0010_pow_check(half_w, d, v) : Bool}
+
+def pow_off_eq_legacy(half_w, d, v):
+  match d:
+    case 0n:
+      {==}
+    case 1n+ +dp:
+      cong(Nat, Bool,
+        M.h_pow_target_legacy(half_w, 1n+dp),
+        M.legacy_v0010_pow_target(half_w, 1n+dp),
+        t => Nat.is_le(t, v),
+        pow_target_branch_eq_legacy(Nat.is_lt(1n+dp, half_w), Nat.add(half_w, half_w), 1n+dp))
+
+law gated_off_eq_legacy:
+  for r: M.HardeningRule
+  {M.gated_step(False{}, r) == M.frozen_legacy_v0010_step(r) : M.RuleOutcome}
+
+def gated_off_eq_legacy(r):
+  match r:
+    case M.RuleEmbeddedRefund{is_emb, data_empty, method_ok, amt}:
+      cong(M.EmbOutcome, M.RuleOutcome,
+        M.embedded_receive_outcome(False{}, is_emb, data_empty, method_ok, amt),
+        M.legacy_v0010_emb_recv(is_emb, data_empty, method_ok, amt),
+        o => M.ROEmb{o},
+        emb_off_eq_legacy(is_emb, data_empty, method_ok, amt))
+    case M.RulePowTarget{half_w, d, v}:
+      cong(Bool, M.RuleOutcome,
+        M.h_pow_check(False{}, half_w, d, v),
+        M.legacy_v0010_pow_check(half_w, d, v),
+        b => M.ROBool{b},
+        pow_off_eq_legacy(half_w, d, v))
+    case M.RuleRecency{_, _, _}:
+      {==}
+    case M.RuleHtlcSendLen{_}:
+      {==}
+    case M.RuleStakeCancelRepeat{_}:
+      {==}
+    case M.RuleEpochTerms{_, _}:
+      {==}
+    case M.RuleBridgeRedeemPair{_, _, _}:
+      {==}
+
+def Laws.hardening_off_equals_legacy_step(r, ap, k, now, settled, live, redeemable):
+  (gated_off_eq_legacy(r),
+    ({==},
+     ({==},
+      ({==},
+       ({==},
+        ({==},
+         ((hne => hne),
+          ({==},
+           ({==},
+            ({==},
+             ({==},
+              {==})))))))))))
+
+# =============================================================================
+# Section 6: Composed Verifier Soundness (Law 16)
+# =============================================================================
+
+law verify_send_accept_bal:
+  for bal_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +l_next: M.Ledger
+  for hbal: {M.send_balance_ok(M.accts_get_bal(accts, signer), amt) == bal_ok : Bool}
+  for hacc: {M.verify_dispatch_ledger(M.ledger_send_bal(bal_ok, accts, sends, nid, signer, to, amt)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_send_accept_bal(bal_ok, accts, sends, nid, signer, to, amt, l_next, hbal, hacc):
+  match bal_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      +l1 = {M.Led{M.accts_debit_go(accts, signer, M.send_debit_amount(amt), True{}), M.SRec{nid, signer, to, amt, M.send_initial_confirmed(), False{}} <> sends, 1n+nid} : M.Ledger}
+      e_l = Equal.sym(M.Ledger, l1, l_next, vaccept_inj(l1, l_next, hacc))
+      dup_k(M.Ledger, l_next, l1,
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        e_l)(e1 => e2 =>
+          (Equal.trans(Nat, M.acct_height(l_next, signer), M.acct_height(l1, signer), 1n+M.accts_get_height(accts, signer),
+             cong(M.Ledger, Nat, l_next, l1, x => M.acct_height(x, signer), e1),
+             accts_debit_get_height(accts, signer, amt)),
+           Equal.trans(Nat, M.ledger_total_value(l_next), M.ledger_total_value(l1),
+             Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)),
+             cong(M.Ledger, Nat, l_next, l1, M.ledger_total_value, e2),
+             send_preserves_total_bal(True{}, accts, sends, nid, signer, to, amt, hbal))))
+
+law verify_send_accept_ht:
+  for ht_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +l_next: M.Ledger
+  for hacc: {M.verify_dispatch_ledger(M.ledger_send_ht(ht_ok, accts, sends, nid, signer, to, amt)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_send_accept_ht(ht_ok, accts, sends, nid, signer, to, amt, l_next, hacc):
+  match ht_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      verify_send_accept_bal(M.send_balance_ok(M.accts_get_bal(accts, signer), amt), accts, sends, nid, signer, to, amt, l_next, {==}, hacc)
+
+law verify_recv_accept_already:
+  for already: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +l_next: M.Ledger
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, already}} : Maybe<&2, M.SendRec>}
+  for hacc: {M.verify_dispatch_ledger(M.ledger_recv_already(already, accts, sends, nid, signer, sid, amt)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_recv_accept_already(already, accts, sends, nid, signer, sid, fr, to, amt, conf, l_next, hfind, hacc):
+  match already:
+    case True{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case False{}:
+      +l1 = {M.Led{M.accts_credit_go(accts, signer, amt, True{}), M.sends_mark_received(sends, sid), nid} : M.Ledger}
+      e_l = Equal.sym(M.Ledger, l1, l_next, vaccept_inj(l1, l_next, hacc))
+      dup_k(M.Ledger, l_next, l1,
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        e_l)(e1 => e2 =>
+          (Equal.trans(Nat, M.acct_height(l_next, signer), M.acct_height(l1, signer), 1n+M.accts_get_height(accts, signer),
+             cong(M.Ledger, Nat, l_next, l1, x => M.acct_height(x, signer), e1),
+             accts_credit_get_height_same(accts, signer, amt)),
+           Equal.trans(Nat, M.ledger_total_value(l_next), M.ledger_total_value(l1),
+             Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)),
+             cong(M.Ledger, Nat, l_next, l1, M.ledger_total_value, e2),
+             recv_preserves_total_already(False{}, accts, sends, nid, signer, sid, fr, to, amt, conf, hfind))))
+
+law verify_recv_accept_addr:
+  for addr_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for +l_next: M.Ledger
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  for hacc: {M.verify_dispatch_ledger(M.ledger_recv_addr(addr_ok, accts, sends, nid, signer, sid, amt, rcvd)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_recv_accept_addr(addr_ok, accts, sends, nid, signer, sid, fr, to, amt, conf, rcvd, l_next, hfind, hacc):
+  match addr_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      verify_recv_accept_already(rcvd, accts, sends, nid, signer, sid, fr, to, amt, conf, l_next, hfind, hacc)
+
+law verify_recv_accept_conf:
+  for conf_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +sid: Nat
+  for +fr: Nat
+  for +to: Nat
+  for +amt: Nat
+  for +conf: Bool
+  for +rcvd: Bool
+  for +strict: Bool
+  for +l_next: M.Ledger
+  for hfind: {M.sends_find(sends, sid) == Some{M.SRec{sid, fr, to, amt, conf, rcvd}} : Maybe<&2, M.SendRec>}
+  for hacc: {M.verify_dispatch_ledger(M.ledger_recv_conf(conf_ok, accts, sends, nid, signer, sid, to, amt, rcvd, strict)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_recv_accept_conf(conf_ok, accts, sends, nid, signer, sid, fr, to, amt, conf, rcvd, strict, l_next, hfind, hacc):
+  match conf_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      verify_recv_accept_addr(M.recv_addressee_ok(strict, signer, to), accts, sends, nid, signer, sid, fr, to, amt, conf, rcvd, l_next, hfind, hacc)
+
+law verify_recv_accept_found:
+  for ms: Maybe<&2, M.SendRec>
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +sid: Nat
+  for +strict: Bool
+  for +l_next: M.Ledger
+  for hms: {M.sends_find(sends, sid) == ms : Maybe<&2, M.SendRec>}
+  for hacc: {M.verify_dispatch_ledger(M.ledger_recv_found(ms, accts, sends, nid, signer, sid, strict)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_recv_accept_found(ms, accts, sends, nid, signer, sid, strict, l_next, hms, hacc):
+  match ms:
+    case None{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case Some{M.SRec{+fid, +fr, +to, +amt, +conf, +rcvd}}:
+      dup_k(Maybe<&2, M.SendRec>, M.sends_find(sends, sid), Some{M.SRec{fid, fr, to, amt, conf, rcvd}},
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}, hms)(hm1 => hm2 =>
+          e_id = sends_find_id_eq(sends, sid, fid, fr, to, amt, conf, rcvd, hm1)
+          hf_sid = Equal.trans(Maybe<&2, M.SendRec>, M.sends_find(sends, sid),
+            Some{M.SRec{fid, fr, to, amt, conf, rcvd}}, Some{M.SRec{sid, fr, to, amt, conf, rcvd}},
+            hm2, cong(Nat, Maybe<&2, M.SendRec>, fid, sid, x => Some{M.SRec{x, fr, to, amt, conf, rcvd}}, e_id))
+          verify_recv_accept_conf(M.recv_check_confirmed(conf), accts, sends, nid, signer, sid, fr, to, amt, conf, rcvd, strict, l_next, hf_sid, hacc))
+
+law verify_recv_accept_ht:
+  for ht_ok: Bool
+  for +accts: List<&2, M.Acct>
+  for +sends: List<&2, M.SendRec>
+  for +nid: Nat
+  for +signer: Nat
+  for +sid: Nat
+  for +strict: Bool
+  for +l_next: M.Ledger
+  for hacc: {M.verify_dispatch_ledger(M.ledger_recv_ht(ht_ok, accts, sends, nid, signer, sid, strict)) ==
+             M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+  & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat}
+
+def verify_recv_accept_ht(ht_ok, accts, sends, nid, signer, sid, strict, l_next, hacc):
+  match ht_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, signer) == 1n+M.accts_get_height(accts, signer) : Nat}
+        & {M.ledger_total_value(l_next) == Nat.add(M.sum_balances(accts), M.sum_unreceived(sends)) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      verify_recv_accept_found(M.sends_find(sends, sid), accts, sends, nid, signer, sid, strict, l_next, {==}, hacc)
+
+law verify_ledger_accept_inv:
+  for l: M.Ledger
+  for +blk: M.VerifierBlock
+  for +l_next: M.Ledger
+  for hacc: {M.verify_dispatch_ledger(M.verify_ledger_step(l, blk)) == M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+  & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat}
+
+def verify_ledger_accept_inv(l, blk, l_next, hacc):
+  match l blk:
+    case M.Led{+accts, sends, nid} M.VSend{+signer, to, amt, h, _, _, _}:
+      verify_send_accept_ht(M.send_height_ok(h, M.accts_get_height(accts, signer)), accts, sends, nid, signer, to, amt, l_next, hacc)
+    case M.Led{+accts, sends, nid} M.VRecv{+signer, sid, h, strict, _, _, _}:
+      verify_recv_accept_ht(M.recv_height_ok(h, M.accts_get_height(accts, signer)), accts, sends, nid, signer, sid, strict, l_next, hacc)
+
+law verify_pow_implies:
+  for pow_req: Bool
+  for +pow_target: Nat
+  for +pow_val: Nat
+  for hw: {M.verify_pow_ok(pow_req, pow_target, pow_val) == True{} : Bool}
+  for hreq: {pow_req == True{} : Bool}
+  {Nat.is_le(pow_target, pow_val) == True{} : Bool}
+
+def verify_pow_implies(pow_req, pow_target, pow_val, hw, hreq):
+  match pow_req:
+    case False{}:
+      Arith.absurd({Nat.is_le(pow_target, pow_val) == True{} : Bool}, Arith.bool_false_ne_true(hreq))
+    case True{}:
+      hw
+
+law verify_recency_implies:
+  for dp_on: Bool
+  for is_emb: Bool
+  for +canon_ok: Bool
+  for +ma_recent: Bool
+  for hr: {M.verify_recency_ok(dp_on, is_emb, canon_ok, ma_recent) == True{} : Bool}
+  for hdp: {dp_on == True{} : Bool}
+  for huser: {is_emb == False{} : Bool}
+  {ma_recent == True{} : Bool}
+
+def verify_recency_implies(dp_on, is_emb, canon_ok, ma_recent, hr, hdp, huser):
+  match dp_on is_emb:
+    case False{} _:
+      Arith.absurd({ma_recent == True{} : Bool}, Arith.bool_false_ne_true(hdp))
+    case True{} True{}:
+      Arith.absurd({ma_recent == True{} : Bool}, Arith.bool_true_ne_false(huser))
+    case True{} False{}:
+      Arith.bool_and_elim_r(canon_ok, ma_recent, hr)
+
+law verify_checks_accept:
+  for checks_ok: Bool
+  for +l: M.Ledger
+  for +blk: M.VerifierBlock
+  for +plasma_cap: Nat
+  for +pow_req: Bool
+  for +pow_target: Nat
+  for +dp_on: Bool
+  for +canon_ok: Bool
+  for +ma_recent: Bool
+  for +l_next: M.Ledger
+  for hchk: {Bool.and(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+               Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+                 Bool.and(M.verify_canon_ok(canon_ok),
+                   M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent)))) == checks_ok : Bool}
+  for hacc: {M.verify_dispatch_checks(checks_ok, l, blk) == M.VAccept{l_next} : M.VerifyRes}
+  {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+  & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+  & ({pow_req == True{} : Bool} ->
+     {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+  & {canon_ok == True{} : Bool}
+  & ({dp_on == True{} : Bool} ->
+     {M.vblk_is_emb(blk) == False{} : Bool} ->
+     {ma_recent == True{} : Bool})
+  & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat}
+
+def verify_checks_accept(checks_ok, l, blk, plasma_cap, pow_req, pow_target, dp_on, canon_ok, ma_recent, l_next, hchk, hacc):
+  match checks_ok:
+    case False{}:
+      Arith.absurd(
+        {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+        & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+        & ({pow_req == True{} : Bool} -> {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+        & {canon_ok == True{} : Bool}
+        & ({dp_on == True{} : Bool} -> {M.vblk_is_emb(blk) == False{} : Bool} -> {ma_recent == True{} : Bool})
+        & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+        vreject_ne_vaccept(l_next, hacc))
+    case True{}:
+      and_k(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+        Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+          Bool.and(M.verify_canon_ok(canon_ok),
+            M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent))),
+        {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+        & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+        & ({pow_req == True{} : Bool} -> {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+        & {canon_ok == True{} : Bool}
+        & ({dp_on == True{} : Bool} -> {M.vblk_is_emb(blk) == False{} : Bool} -> {ma_recent == True{} : Bool})
+        & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+        hchk)(hp => hwcr =>
+          and_k(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+            Bool.and(M.verify_canon_ok(canon_ok),
+              M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent)),
+            {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+            & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+            & ({pow_req == True{} : Bool} -> {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+            & {canon_ok == True{} : Bool}
+            & ({dp_on == True{} : Bool} -> {M.vblk_is_emb(blk) == False{} : Bool} -> {ma_recent == True{} : Bool})
+            & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+            hwcr)(hw => hcr =>
+              and_k(M.verify_canon_ok(canon_ok),
+                M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent),
+                {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+                & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+                & ({pow_req == True{} : Bool} -> {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+                & {canon_ok == True{} : Bool}
+                & ({dp_on == True{} : Bool} -> {M.vblk_is_emb(blk) == False{} : Bool} -> {ma_recent == True{} : Bool})
+                & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+                hcr)(hc => hr =>
+                  pair_elim(
+                    {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat},
+                    {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+                    {M.acct_height(l_next, M.vblk_signer(blk)) == 1n+M.acct_height(l, M.vblk_signer(blk)) : Nat}
+                    & {Nat.is_le(M.vblk_plasma(blk), plasma_cap) == True{} : Bool}
+                    & ({pow_req == True{} : Bool} -> {Nat.is_le(pow_target, M.vblk_pow_val(blk)) == True{} : Bool})
+                    & {canon_ok == True{} : Bool}
+                    & ({dp_on == True{} : Bool} -> {M.vblk_is_emb(blk) == False{} : Bool} -> {ma_recent == True{} : Bool})
+                    & {M.ledger_total_value(l_next) == M.ledger_total_value(l) : Nat},
+                    verify_ledger_accept_inv(l, blk, l_next, hacc),
+                    h_ht => h_tot =>
+                      (h_ht,
+                        (hp,
+                         ((hreq => verify_pow_implies(pow_req, pow_target, M.vblk_pow_val(blk), hw, hreq)),
+                          (hc,
+                           ((hdp => huser => verify_recency_implies(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent, hr, hdp, huser)),
+                            h_tot)))))))))
+
+law verify_non_canon_rejects:
+  for l: M.Ledger
+  for +blk: M.VerifierBlock
+  for +plasma_cap: Nat
+  for +pow_req: Bool
+  for +pow_target: Nat
+  for +dp_on: Bool
+  for +ma_recent: Bool
+  {M.verify_block(l, blk, plasma_cap, pow_req, pow_target, dp_on, False{}, ma_recent) == M.VReject{} : M.VerifyRes}
+
+def verify_non_canon_rejects(l, blk, plasma_cap, pow_req, pow_target, dp_on, ma_recent):
+  e1 = bool_and_false_r(
+    M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+    Bool.and(M.verify_canon_ok(False{}), M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), False{}, ma_recent)),
+    {==})
+  e2 = bool_and_false_r(
+    M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+    Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+      Bool.and(M.verify_canon_ok(False{}), M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), False{}, ma_recent))),
+    e1)
+  %sym_f(
+    Bool.and(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+      Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+        Bool.and(M.verify_canon_ok(False{}), M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), False{}, ma_recent)))),
+    e2) :
+    {M.verify_dispatch_checks(_, l, blk) == M.VReject{} : M.VerifyRes}
+  {==}
+
+law verify_emb_recency_exempt_dp:
+  for dp_on: Bool
+  for l: M.Ledger
+  for +blk: M.VerifierBlock
+  for +plasma_cap: Nat
+  for +pow_req: Bool
+  for +pow_target: Nat
+  for hemb: {M.vblk_is_emb(blk) == True{} : Bool}
+  {M.verify_block(l, blk, plasma_cap, pow_req, pow_target, dp_on, True{}, False{}) ==
+   M.verify_block(l, blk, plasma_cap, pow_req, pow_target, dp_on, True{}, True{}) : M.VerifyRes}
+
+def verify_emb_recency_exempt_dp(dp_on, l, blk, plasma_cap, pow_req, pow_target, hemb):
+  match dp_on:
+    case False{}:
+      {==}
+    case True{}:
+      %sym_t(M.vblk_is_emb(blk), hemb) :
+        {M.verify_dispatch_checks(
+           Bool.and(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+             Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+               Bool.and(M.verify_canon_ok(True{}), M.verify_recency_ok(True{}, _, True{}, False{})))),
+           l, blk) ==
+         M.verify_dispatch_checks(
+           Bool.and(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+             Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+               Bool.and(M.verify_canon_ok(True{}), M.verify_recency_ok(True{}, _, True{}, True{})))),
+           l, blk) : M.VerifyRes}
+      {==}
+
+def Laws.verify_accept_implies_invariants(l, blk, plasma_cap, pow_req, pow_target, dp_on, canon_ok, ma_recent, l_next):
+  ((hacc =>
+     verify_checks_accept(
+       Bool.and(M.verify_plasma_ok(M.vblk_plasma(blk), plasma_cap),
+         Bool.and(M.verify_pow_ok(pow_req, pow_target, M.vblk_pow_val(blk)),
+           Bool.and(M.verify_canon_ok(canon_ok),
+             M.verify_recency_ok(dp_on, M.vblk_is_emb(blk), canon_ok, ma_recent)))),
+       l, blk, plasma_cap, pow_req, pow_target, dp_on, canon_ok, ma_recent, l_next, {==}, hacc)),
+   (verify_non_canon_rejects(l, blk, plasma_cap, pow_req, pow_target, dp_on, ma_recent),
+    ({==},
+     (hemb => verify_emb_recency_exempt_dp(dp_on, l, blk, plasma_cap, pow_req, pow_target, hemb)))))
+
+# =============================================================================
+# Section 7: Token.Burn() Supply Underflow Guard (Law 17, PR #359)
+# =============================================================================
+
+law token_burn_refuse_total:
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +is_mintable: Bool
+  for +burn_amt: Nat
+  for hlt: {Nat.is_lt(total_supply, burn_amt) == True{} : Bool}
+  {M.token_burn(total_supply, max_supply, is_mintable, burn_amt) ==
+   M.TBRes{M.TBErrUnderflow{}, total_supply, max_supply} : M.TokenBurnRes}
+
+def token_burn_refuse_total(total_supply, max_supply, is_mintable, burn_amt, hlt):
+  hf = Arith.nat_le_false_of_lt(total_supply, burn_amt, hlt)
+  %sym_f(Nat.is_le(burn_amt, total_supply), hf) :
+    {M.token_burn_total_step(_, total_supply, max_supply, is_mintable, burn_amt) ==
+     M.TBRes{M.TBErrUnderflow{}, total_supply, max_supply} : M.TokenBurnRes}
+  {==}
+
+law token_burn_refuse_max_step:
+  for tot_ok: Bool
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for hlt: {Nat.is_lt(max_supply, burn_amt) == True{} : Bool}
+  {M.token_burn_total_step(tot_ok, total_supply, max_supply, False{}, burn_amt) ==
+   M.TBRes{M.TBErrUnderflow{}, total_supply, max_supply} : M.TokenBurnRes}
+
+def token_burn_refuse_max_step(tot_ok, total_supply, max_supply, burn_amt, hlt):
+  match tot_ok:
+    case False{}:
+      {==}
+    case True{}:
+      hf = Arith.nat_le_false_of_lt(max_supply, burn_amt, hlt)
+      %sym_f(Nat.is_le(burn_amt, max_supply), hf) :
+        {M.token_burn_max_step(_, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt) ==
+         M.TBRes{M.TBErrUnderflow{}, total_supply, max_supply} : M.TokenBurnRes}
+      {==}
+
+law token_burn_refuse_max:
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for hlt: {Nat.is_lt(max_supply, burn_amt) == True{} : Bool}
+  {M.token_burn(total_supply, max_supply, False{}, burn_amt) ==
+   M.TBRes{M.TBErrUnderflow{}, total_supply, max_supply} : M.TokenBurnRes}
+
+def token_burn_refuse_max(total_supply, max_supply, burn_amt, hlt):
+  token_burn_refuse_max_step(M.token_burn_total_ok(total_supply, burn_amt), total_supply, max_supply, burn_amt, hlt)
+
+law token_burn_conserve_max_step:
+  for max_ok: Bool
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for htot: {Nat.is_le(burn_amt, total_supply) == True{} : Bool}
+  for hmax: {Nat.is_le(burn_amt, max_supply) == max_ok : Bool}
+  for hok: {M.tb_status(M.token_burn_max_step(max_ok, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+  {Nat.add(M.tb_total_supply(M.token_burn_max_step(max_ok, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt)), burn_amt) == total_supply : Nat}
+  & ({False{} == False{} : Bool} ->
+     {Nat.add(M.tb_max_supply(M.token_burn_max_step(max_ok, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt)), burn_amt) == max_supply : Nat})
+  & ({False{} == True{} : Bool} ->
+     {M.tb_max_supply(M.token_burn_max_step(max_ok, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt)) == max_supply : Nat})
+
+def token_burn_conserve_max_step(max_ok, total_supply, max_supply, burn_amt, htot, hmax, hok):
+  match max_ok:
+    case False{}:
+      Arith.absurd(
+        {Nat.add(total_supply, burn_amt) == total_supply : Nat}
+        & ({False{} == False{} : Bool} -> {Nat.add(max_supply, burn_amt) == max_supply : Nat})
+        & ({False{} == True{} : Bool} -> {max_supply == max_supply : Nat}),
+        tberr_ne_tbok(hok))
+    case True{}:
+      e_tot = Equal.trans(Nat, Nat.add(Nat.sub(total_supply, burn_amt), burn_amt), Nat.add(burn_amt, Nat.sub(total_supply, burn_amt)), total_supply,
+        Arith.add_comm(Nat.sub(total_supply, burn_amt), burn_amt),
+        Arith.nat_le_add_sub(total_supply, burn_amt, htot))
+      e_max = Equal.trans(Nat, Nat.add(Nat.sub(max_supply, burn_amt), burn_amt), Nat.add(burn_amt, Nat.sub(max_supply, burn_amt)), max_supply,
+        Arith.add_comm(Nat.sub(max_supply, burn_amt), burn_amt),
+        Arith.nat_le_add_sub(max_supply, burn_amt, hmax))
+      (e_tot,
+        ((_ => e_max),
+         (hft => Arith.absurd({Nat.sub(max_supply, burn_amt) == max_supply : Nat}, Arith.bool_false_ne_true(hft)))))
+
+law token_burn_conserve_step:
+  for tot_ok: Bool
+  for is_mintable: Bool
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for htot: {Nat.is_le(burn_amt, total_supply) == tot_ok : Bool}
+  for hok: {M.tb_status(M.token_burn_total_step(tot_ok, total_supply, max_supply, is_mintable, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+  {Nat.add(M.tb_total_supply(M.token_burn_total_step(tot_ok, total_supply, max_supply, is_mintable, burn_amt)), burn_amt) == total_supply : Nat}
+  & ({is_mintable == False{} : Bool} ->
+     {Nat.add(M.tb_max_supply(M.token_burn_total_step(tot_ok, total_supply, max_supply, is_mintable, burn_amt)), burn_amt) == max_supply : Nat})
+  & ({is_mintable == True{} : Bool} ->
+     {M.tb_max_supply(M.token_burn_total_step(tot_ok, total_supply, max_supply, is_mintable, burn_amt)) == max_supply : Nat})
+
+def token_burn_conserve_step(tot_ok, is_mintable, total_supply, max_supply, burn_amt, htot, hok):
+  match tot_ok is_mintable:
+    case False{} _:
+      Arith.absurd(
+        {Nat.add(total_supply, burn_amt) == total_supply : Nat}
+        & ({is_mintable == False{} : Bool} -> {Nat.add(max_supply, burn_amt) == max_supply : Nat})
+        & ({is_mintable == True{} : Bool} -> {max_supply == max_supply : Nat}),
+        tberr_ne_tbok(hok))
+    case True{} True{}:
+      e_tot = Equal.trans(Nat, Nat.add(Nat.sub(total_supply, burn_amt), burn_amt), Nat.add(burn_amt, Nat.sub(total_supply, burn_amt)), total_supply,
+        Arith.add_comm(Nat.sub(total_supply, burn_amt), burn_amt),
+        Arith.nat_le_add_sub(total_supply, burn_amt, htot))
+      (e_tot,
+        ((htf => Arith.absurd({Nat.add(max_supply, burn_amt) == max_supply : Nat}, Arith.bool_true_ne_false(htf))),
+         (_ => {==})))
+    case True{} False{}:
+      token_burn_conserve_max_step(M.token_burn_max_ok(max_supply, burn_amt), total_supply, max_supply, burn_amt, htot, {==}, hok)
+
+law token_burn_ok_mintable:
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for hle: {Nat.is_le(burn_amt, total_supply) == True{} : Bool}
+  {M.tb_status(M.token_burn(total_supply, max_supply, True{}, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+
+def token_burn_ok_mintable(total_supply, max_supply, burn_amt, hle):
+  %sym_t(Nat.is_le(burn_amt, total_supply), hle) :
+    {M.tb_status(M.token_burn_total_step(_, total_supply, max_supply, True{}, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+  {==}
+
+law token_burn_ok_nonmintable:
+  for +total_supply: Nat
+  for +max_supply: Nat
+  for +burn_amt: Nat
+  for htot: {Nat.is_le(burn_amt, total_supply) == True{} : Bool}
+  for hmax: {Nat.is_le(burn_amt, max_supply) == True{} : Bool}
+  {M.tb_status(M.token_burn(total_supply, max_supply, False{}, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+
+def token_burn_ok_nonmintable(total_supply, max_supply, burn_amt, htot, hmax):
+  %sym_t(Nat.is_le(burn_amt, total_supply), htot) :
+    {M.tb_status(M.token_burn_total_step(_, total_supply, max_supply, False{}, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+  %sym_t(Nat.is_le(burn_amt, max_supply), hmax) :
+    {M.tb_status(M.token_burn_max_step(_, total_supply, Nat.sub(total_supply, burn_amt), max_supply, burn_amt)) == M.TBOk{} : M.TokenBurnStatus}
+  {==}
+
+def Laws.token_burn_no_underflow(total_supply, max_supply, is_mintable, burn_amt):
+  ((hlt => token_burn_refuse_total(total_supply, max_supply, is_mintable, burn_amt, hlt)),
+   ((hlt => token_burn_refuse_max(total_supply, max_supply, burn_amt, hlt)),
+    ((hok => token_burn_conserve_step(M.token_burn_total_ok(total_supply, burn_amt), is_mintable, total_supply, max_supply, burn_amt, {==}, hok)),
+     ((hle => token_burn_ok_mintable(total_supply, max_supply, burn_amt, hle)),
+      (htot => hmax => token_burn_ok_nonmintable(total_supply, max_supply, burn_amt, htot, hmax))))))

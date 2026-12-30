@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // HandlerFunc handles one JSON-RPC 2.0 method call.
@@ -75,6 +78,7 @@ type Dispatcher struct {
 	mu           sync.RWMutex
 	handlers     map[string]HandlerFunc
 	modules      map[string]string
+	logger       common.Logger // optional; reports recovered handler panics
 	maxBatch     int
 	maxRespBytes int
 }
@@ -94,6 +98,21 @@ func NewDispatcher(maxBatchCalls, maxBatchRespBytes int) *Dispatcher {
 		maxBatch:     maxBatchCalls,
 		maxRespBytes: maxBatchRespBytes,
 	}
+}
+
+// SetLogger sets the logger that reports recovered handler panics. A nil
+// logger, the default, reports nothing.
+func (d *Dispatcher) SetLogger(logger common.Logger) {
+	d.mu.Lock()
+	d.logger = logger
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) panicLogger() common.Logger {
+	d.mu.RLock()
+	logger := d.logger
+	d.mu.RUnlock()
+	return logger
 }
 
 // RegisterModule records a namespace in rpc.modules (version "1.0").
@@ -210,9 +229,85 @@ func extractFirstJSONValue(trimmed []byte, maxDepth int) ([]byte, error) {
 	return nil, jsonx.ErrInvalidJSON
 }
 
+// callRunner produces the outcome of one well-formed call to the registered
+// method named method. HandlePayload runs the handler; rejectPayload
+// substitutes a fixed error without running anything.
+type callRunner func(ctx context.Context, method string, fn HandlerFunc, params json.RawMessage) (any, error)
+
+// errHandlerCrashed is the outcome of a call whose handler panicked. It is a
+// plain error, so toRPCError reports it with the default code -32000, as
+// upstream go-zenon does (rpc/server/service.go callback.call, json.go
+// errorMessage).
+var errHandlerCrashed = errors.New("method handler crashed")
+
+// invokeHandler runs the handler of one call and recovers a panic in it for
+// that call alone, as upstream go-zenon's callback.call does: the panic is
+// logged with the method name and stack, and the call fails with
+// errHandlerCrashed. Every other call of the same batch still runs and keeps
+// its own reply, over HTTP and WS alike. If ctx is already done (e.g. an HTTP
+// body arrived after RequestTimeout), the handler is not invoked (LUP-65).
+func (d *Dispatcher) invokeHandler(ctx context.Context, method string, fn HandlerFunc, params json.RawMessage) (result any, err error) {
+	if ctx != nil {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logRecoveredPanic(d.panicLogger(), "RPC method crashed", r, "method", method)
+			result, err = nil, errHandlerCrashed
+		}
+	}()
+	return fn(ctx, params)
+}
+
+// maxPanicLogStackBytes and maxPanicLogValueBytes bound what one recovered
+// panic adds to the log: its stack (64 KiB, as upstream) and its value.
+const (
+	maxPanicLogStackBytes = 64 << 10
+	maxPanicLogValueBytes = 4 << 10
+)
+
+// logRecoveredPanic logs the recovered panic value r at error level with the
+// stack of the calling goroutine. Call it from the deferred function that
+// recovered r, so the panicking frames are still on the stack. A nil logger
+// logs nothing, and a panic while logging is swallowed: reporting a crash
+// must not cause another.
+func logRecoveredPanic(logger common.Logger, msg string, r any, keyvals ...any) {
+	if logger == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	stack := make([]byte, maxPanicLogStackBytes)
+	stack = stack[:runtime.Stack(stack, false)]
+	logger.Error(msg, append(keyvals,
+		"panic", truncateForEcho(fmt.Sprint(r), maxPanicLogValueBytes),
+		"stack", string(stack))...)
+}
+
 // HandlePayload parses and executes a single or batch JSON-RPC 2.0 payload.
 // Returns (responseJSON, hasResponse). Notifications return (nil, false).
 func (d *Dispatcher) HandlePayload(ctx context.Context, raw []byte) ([]byte, bool) {
+	return d.handlePayload(ctx, raw, d.invokeHandler)
+}
+
+// rejectPayload returns the reply HandlePayload would give for raw if every
+// call that would run a handler failed with code/msg instead, without running
+// any handler. It applies the same envelope classification and batch limits:
+// notifications and incoming response envelopes stay silent, an "id":null call
+// is answered with id null, malformed requests and empty or over-limit batches
+// get the usual -32600/-32601 errors, and a batch reply honours maxRespBytes
+// (-32003 on the tail).
+func (d *Dispatcher) rejectPayload(raw []byte, code int, msg string) ([]byte, bool) {
+	rejection := &RPCError{Code: code, Message: msg}
+	return d.handlePayload(context.Background(), raw, func(context.Context, string, HandlerFunc, json.RawMessage) (any, error) {
+		return nil, rejection
+	})
+}
+
+func (d *Dispatcher) handlePayload(ctx context.Context, raw []byte, run callRunner) ([]byte, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return MarshalErrorResponse(nil, ErrCodeParseError, "empty request body"), true
@@ -226,7 +321,7 @@ func (d *Dispatcher) HandlePayload(ctx context.Context, raw []byte) ([]byte, boo
 
 	switch firstVal[0] {
 	case '{':
-		resp, hasResp := d.executeOneRaw(ctx, firstVal)
+		resp, hasResp := d.executeOneRaw(ctx, firstVal, run)
 		if !hasResp {
 			return nil, false
 		}
@@ -237,14 +332,14 @@ func (d *Dispatcher) HandlePayload(ctx context.Context, raw []byte) ([]byte, boo
 		return out, true
 
 	case '[':
-		return d.executeBatchRaw(ctx, firstVal)
+		return d.executeBatchRaw(ctx, firstVal, run)
 
 	default:
 		return MarshalErrorResponse(nil, ErrCodeInvalidRequest, "invalid request: expected JSON object or array"), true
 	}
 }
 
-func (d *Dispatcher) executeOneRaw(ctx context.Context, raw json.RawMessage) (RPCResponse, bool) {
+func (d *Dispatcher) executeOneRaw(ctx context.Context, raw json.RawMessage, run callRunner) (RPCResponse, bool) {
 	var req struct {
 		ID     json.RawMessage `json:"id,omitempty"`
 		Method json.RawMessage `json:"method,omitempty"`
@@ -317,14 +412,16 @@ func (d *Dispatcher) executeOneRaw(ctx context.Context, raw json.RawMessage) (RP
 		if isNotification {
 			return RPCResponse{}, false
 		}
+		// LUP-199: bound the echoed client-supplied method name; every real
+		// method name fits maxEchoBytes and is echoed unchanged.
 		return RPCResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Error:   &RPCError{Code: ErrCodeMethodNotFound, Message: fmt.Sprintf("the method %s does not exist/is not available", method)},
+			Error:   &RPCError{Code: ErrCodeMethodNotFound, Message: fmt.Sprintf("the method %s does not exist/is not available", truncateForEcho(method, maxEchoBytes))},
 		}, true
 	}
 
-	result, err := fn(ctx, req.Params)
+	result, err := run(ctx, method, fn, req.Params)
 	if isNotification {
 		return RPCResponse{}, false
 	}
@@ -342,17 +439,113 @@ func (d *Dispatcher) executeOneRaw(ctx context.Context, raw json.RawMessage) (RP
 	}, true
 }
 
-func (d *Dispatcher) executeBatchRaw(ctx context.Context, raw []byte) ([]byte, bool) {
-	var rawItems []json.RawMessage
-	if err := json.Unmarshal(raw, &rawItems); err != nil {
-		return MarshalErrorResponse(nil, ErrCodeParseError, fmt.Sprintf("parse batch: %s", sanitizeJSONErr(err))), true
+// errNegativeElementLimit rejects a negative scanJSONArray limit, which would
+// otherwise never match the element count and silently disable the bound.
+var errNegativeElementLimit = errors.New("negative JSON array element limit")
+
+// scanJSONArray returns the elements of the JSON array raw and stops at
+// element limit+1, so an oversized array costs O(limit) allocations however
+// many elements follow (LUP-197, #60). It reports over=true, with no elements,
+// when raw holds more than limit elements. Otherwise elems holds every element
+// in order, empty for "[]". Data after the closing ']' is an error, and so is
+// a negative limit.
+//
+// Each element is a subslice of raw, never a copy, so an element's size costs
+// scan time but no allocation, wherever it sits in the array. Elements carry
+// no surrounding whitespace, exactly as json.Unmarshal into
+// []json.RawMessage returns them. The scan uses the same jsonx grammar as
+// extractFirstJSONValue, so it accepts exactly the arrays that check accepted.
+//
+// The scan never reads past element limit+1, so it cannot report a syntax
+// error that comes later. A caller that wants a parse error (-32700) to take
+// precedence over the count check (-32600) must validate raw first, as
+// HandlePayload and marshalWSOverloadError do via extractFirstJSONValue.
+func scanJSONArray(raw []byte, limit int) (elems []json.RawMessage, over bool, err error) {
+	if limit < 0 {
+		return nil, false, errNegativeElementLimit
 	}
-	// Spec/08 §3.1: batch call count must be in [1..1,000] (-32600 otherwise).
-	if len(rawItems) == 0 {
-		return MarshalErrorResponse(nil, ErrCodeInvalidRequest, "empty batch request"), true
+	c, err := jsonx.NewCursor(raw, jsonx.MaxDescendantDepth)
+	if err != nil {
+		return nil, false, err
 	}
-	if len(rawItems) > d.maxBatch {
-		return MarshalErrorResponse(nil, ErrCodeInvalidRequest, fmt.Sprintf("batch exceeds maximum of %d calls", d.maxBatch)), true
+	if err := c.BeginArray(); err != nil {
+		return nil, false, err
+	}
+	for {
+		more, err := c.MoreArray()
+		if err != nil {
+			return nil, false, err
+		}
+		if !more {
+			break
+		}
+		// Counted before the next element is scanned (as upstream go-zenon's
+		// parseMessage does), so nothing past element limit is touched.
+		if len(elems) == limit {
+			return nil, true, nil
+		}
+		elem, err := c.ReadRawValue()
+		if err != nil {
+			return nil, false, err
+		}
+		elems = append(elems, trimRightJSONSpace(elem))
+	}
+	if err := c.Finish(); err != nil {
+		return nil, false, err
+	}
+	return elems, false, nil
+}
+
+// trimRightJSONSpace drops the RFC 8259 whitespace jsonx.Cursor.ReadRawValue
+// leaves after a value. No JSON value ends in whitespace, so this removes
+// only the separator before the next ',' or ']'.
+func trimRightJSONSpace(b []byte) []byte {
+	for len(b) > 0 {
+		switch b[len(b)-1] {
+		case ' ', '\t', '\r', '\n':
+			b = b[:len(b)-1]
+		default:
+			return b
+		}
+	}
+	return b
+}
+
+// splitBatch applies the spec/08 §3.1 batch admission rule to raw, a batch
+// extractFirstJSONValue has already isolated and validated. It returns the
+// batch's elements, or, when the batch is rejected as a whole, the single
+// null-id error response HandlePayload sends for it: -32600 for an empty
+// batch or one with more than d.maxBatch elements. The WS overload reply uses
+// it too, so a batch-size error never depends on whether a call slot was free.
+func (d *Dispatcher) splitBatch(raw []byte) (items []json.RawMessage, errResp []byte) {
+	items, over, err := scanJSONArray(raw, d.maxBatch)
+	switch {
+	case err != nil:
+		// Unreachable after extractFirstJSONValue; kept as a defensive -32700.
+		return nil, MarshalErrorResponse(nil, ErrCodeParseError, fmt.Sprintf("parse batch: %s", sanitizeJSONErr(err)))
+	case over:
+		return nil, MarshalErrorResponse(nil, ErrCodeInvalidRequest, fmt.Sprintf("batch exceeds maximum of %d calls", d.maxBatch))
+	case len(items) == 0:
+		return nil, MarshalErrorResponse(nil, ErrCodeInvalidRequest, "empty batch request")
+	}
+	return items, nil
+}
+
+// deadlineExceededRunner answers remaining calls in a batch with
+// context.DeadlineExceeded without invoking their handlers once the batch's
+// per-request deadline has expired (LUP-65).
+func deadlineExceededRunner(context.Context, string, HandlerFunc, json.RawMessage) (any, error) {
+	return nil, context.DeadlineExceeded
+}
+
+func (d *Dispatcher) executeBatchRaw(ctx context.Context, raw []byte, run callRunner) ([]byte, bool) {
+	// Spec/08 §3.1: batch call count must be in [1..maxBatch] (-32600 otherwise).
+	// raw has already passed extractFirstJSONValue, so a malformed batch was
+	// answered with -32700 before this point and the bounded scan below cannot
+	// reorder that precedence.
+	rawItems, errResp := d.splitBatch(raw)
+	if errResp != nil {
+		return errResp, true
 	}
 
 	var buf bytes.Buffer
@@ -363,7 +556,13 @@ func (d *Dispatcher) executeBatchRaw(ctx context.Context, raw []byte) ([]byte, b
 
 	for _, item := range rawItems {
 		if ctx != nil && ctx.Err() != nil {
-			break
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				break // client disconnected or server shutting down
+			}
+			// Per-request deadline expired while the client is still connected:
+			// stop executing handlers, but answer every remaining call ID so
+			// batch clients never hang waiting for missing IDs (LUP-65).
+			run = deadlineExceededRunner
 		}
 		itemTrimmed := bytes.TrimSpace(item)
 		if len(itemTrimmed) == 0 || itemTrimmed[0] != '{' {
@@ -412,7 +611,7 @@ func (d *Dispatcher) executeBatchRaw(ctx context.Context, raw []byte) ([]byte, b
 			continue
 		}
 
-		resp, hasResp := d.executeOneRaw(ctx, itemTrimmed)
+		resp, hasResp := d.executeOneRaw(ctx, itemTrimmed, run)
 		if !hasResp {
 			continue
 		}

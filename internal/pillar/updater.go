@@ -8,18 +8,18 @@ import (
 	"math"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 // DefaultMaxAutoReceivesPerPass caps the number of embedded ContractReceive
@@ -56,7 +56,7 @@ type AutoReceiverConfig struct {
 	AccountPool  *chain.AccountPool
 	Supervisor   *supervisor.Supervisor
 	EpochStats   engine.EpochStatsProvider
-	StoreLoader  verifier.MomentumStoreLoader
+	StoreLoader  verifier.MomentumStoreLoader // optional; defaults to MomentumPool.GetMomentumStoreAt (#74)
 	// OnGenerated is optionally called outside all internal locks whenever a new
 	// ContractReceive block is inserted into AccountPool.
 	OnGenerated func(block *nom.AccountBlock)
@@ -96,7 +96,7 @@ func NewAutoReceiver(cfg AutoReceiverConfig) (*AutoReceiver, error) {
 		ap:          cfg.AccountPool,
 		sup:         cfg.Supervisor,
 		epochStats:  cfg.EpochStats,
-		storeLoader: cfg.StoreLoader,
+		storeLoader: historicalStoreLoader(cfg.MomentumPool, cfg.StoreLoader),
 		onGenerated: cfg.OnGenerated,
 	}, nil
 }
@@ -115,6 +115,12 @@ func (ar *AutoReceiver) NextContractIndex() int {
 // cursor to the next contract, until either ctx is cancelled, maxPerPass blocks
 // have been generated, or a complete sweep of all 12 contracts produces zero
 // new receives.
+//
+// If an admission cannot settle because of a momentum reorg window (fence wait
+// budget or ctx exhausted: chain.ErrAccountPoolReorgInProgress) or admissions
+// are halted after an unrecoverable reorg (chain.ErrAccountPoolAdmissionHalted),
+// the pass stops and returns the receives generated so far together with that
+// error instead of treating the contract as merely empty (LUP-196).
 func (ar *AutoReceiver) GenerateRoundRobin(ctx context.Context, maxPerPass int) ([]*nom.AccountBlock, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -139,8 +145,13 @@ func (ar *AutoReceiver) GenerateRoundRobin(ctx context.Context, maxPerPass int) 
 		ar.mu.Unlock()
 
 		contractAddr := contracts[idx]
-		blk, inserted, err := ar.generateNextForContract(contractAddr)
+		blk, inserted, err := ar.generateNextForContract(ctx, contractAddr)
 		if err != nil {
+			if errors.Is(err, chain.ErrAccountPoolReorgInProgress) || errors.Is(err, chain.ErrAccountPoolAdmissionHalted) {
+				// The fence, not the contract, blocked this admission: report
+				// the partial pass and the (retryable or terminal) verdict.
+				return generated, err
+			}
 			// Skip stalled/failing contract for this visit and continue fair rotation.
 			consecutiveEmpty++
 			continue
@@ -160,41 +171,58 @@ func (ar *AutoReceiver) GenerateRoundRobin(ctx context.Context, maxPerPass int) 
 	return generated, nil
 }
 
-func (ar *AutoReceiver) generateNextForContract(contractAddr types.Address) (*nom.AccountBlock, bool, error) {
+// generateNextForContract generates and admits the next FIFO ContractReceive
+// for contractAddr inside AccountPool.AdmitAccountBlockTransaction, so the
+// receive is never generated from transient momentum-reorg state nor reported
+// generated and then discarded by a failed reorg restore (LUP-196).
+func (ar *AutoReceiver) generateNextForContract(ctx context.Context, contractAddr types.Address) (*nom.AccountBlock, bool, error) {
+	var generated *nom.AccountBlock
+	err := ar.ap.AdmitAccountBlockTransaction(ctx, func(admit chain.AdmitFunc) error {
+		blk, err := ar.generateNextForContractFenced(contractAddr, admit)
+		generated = blk
+		return err
+	})
+	if err != nil || generated == nil {
+		return nil, false, err
+	}
+	return generated, true, nil
+}
+
+func (ar *AutoReceiver) generateNextForContractFenced(contractAddr types.Address, admit chain.AdmitFunc) (*nom.AccountBlock, error) {
 	frontierStore, releaseFrontier := ar.mp.GetFrontierMomentumStore()
 	if frontierStore == nil {
-		return nil, false, chain.ErrMomentumPoolClosed
+		return nil, chain.ErrMomentumPoolClosed
 	}
 	defer releaseFrontier()
 
-	frontierMom, err := frontierStore.Frontier()
+	frontierMom, err := frontierStore.FrontierHeader()
 	if err != nil || frontierMom == nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	acctStore, releaseAS := ar.ap.GetFrontierAccountStore(contractAddr)
 	if acctStore == nil {
 		releaseAS()
-		return nil, false, nil
+		return nil, nil
 	}
 	defer releaseAS()
 
 	cursor, err := acctStore.SequencerCursor()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	frontHdr, err := frontierStore.GetAccountMailbox(contractAddr).SequencerFront(cursor)
 	if err != nil || frontHdr == nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	acctFrontier, err := acctStore.Identifier()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	committedFrontier, err := frontierStore.GetAccountStore(contractAddr).Identifier()
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 
 	var tx *chain.AccountBlockTransaction
@@ -222,19 +250,19 @@ func (ar *AutoReceiver) generateNextForContract(contractAddr types.Address) (*no
 		tx, fatalErr = ar.generateChainedSafe(vmCtx, frontHdr.Hash)
 	}
 	if fatalErr != nil || tx == nil || tx.Block == nil {
-		return nil, false, fatalErr
+		return nil, fatalErr
 	}
 
 	isDP := frontierMom.Height > 1 && frontierStore.IsSporkActive(types.Hash(ar.sup.Params().Config().DynamicPlasmaSporkID))
 	pF, pW := pow.ActivePrices(frontierMom.Version, frontierMom.NextFusionPrice, frontierMom.NextWorkPrice)
 
-	if err := ar.ap.AddAccountBlockTransaction(tx, isDP, pF, pW); err != nil {
+	if err := admit(tx, isDP, pF, pW); err != nil {
 		if errors.Is(err, chain.ErrBlockAlreadyInPool) {
-			return nil, false, nil
+			return nil, nil
 		}
-		return nil, false, err
+		return nil, err
 	}
-	return tx.Block, true, nil
+	return tx.Block, nil
 }
 
 func (ar *AutoReceiver) generateChainedSafe(
@@ -308,7 +336,7 @@ type ContractUpdaterConfig struct {
 	Supervisor   *supervisor.Supervisor
 	CoinbaseKey  *wallet.KeyPair
 	Params       *common.ProtocolParams
-	StoreLoader  verifier.MomentumStoreLoader
+	StoreLoader  verifier.MomentumStoreLoader // optional; defaults to MomentumPool.GetMomentumStoreAt (#74)
 	// OnGenerated is optionally called outside all locks when an Update() send
 	// block is inserted into or replaces an underpriced block in AccountPool.
 	OnGenerated func(block *nom.AccountBlock)
@@ -333,6 +361,10 @@ type ContractUpdater struct {
 	params      *common.ProtocolParams
 	storeLoader verifier.MomentumStoreLoader
 	onGenerated func(block *nom.AccountBlock)
+
+	// afterPlanSnapshot is a test seam invoked right after Run pins its
+	// planning frontier snapshot (nil in production).
+	afterPlanSnapshot func()
 }
 
 // NewContractUpdater constructs a ContractUpdater.
@@ -359,7 +391,7 @@ func NewContractUpdater(cfg ContractUpdaterConfig) (*ContractUpdater, error) {
 		sup:         cfg.Supervisor,
 		coinbase:    cfg.CoinbaseKey,
 		params:      params,
-		storeLoader: cfg.StoreLoader,
+		storeLoader: historicalStoreLoader(cfg.MomentumPool, cfg.StoreLoader),
 		onGenerated: cfg.OnGenerated,
 	}, nil
 }
@@ -367,6 +399,17 @@ func NewContractUpdater(cfg ContractUpdaterConfig) (*ContractUpdater, error) {
 // Run checks for underpriced uncommitted coinbase Update() blocks (replacing the
 // lowest-height underpriced one when DynamicPlasmaSpork is active) and then
 // schedules due Update() calls in exact UpdatableContracts order.
+//
+// The whole run is fenced by one AccountPool AdmissionTicket taken BEFORE the
+// frontier snapshot it plans against: if a momentum reorg window opens during
+// the run, every later insert is refused and Run returns
+// chain.ErrAccountPoolReorgInProgress, so no Update() block built from
+// transient reorg state is admitted, and none reported as scheduled is
+// silently discarded by a failed reorg restore (LUP-196). The ticket is also
+// re-validated before Run reports completion, so a run whose planning reads
+// overlapped a window never reports a (possibly wrong) completed or no-op
+// result: it returns the blocks admitted so far plus the retryable error, and
+// the next run retries.
 func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -375,13 +418,22 @@ func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 		return nil, err
 	}
 
+	// Holds no locks or views while (briefly) waiting out an open reorg window.
+	ticket, err := cu.ap.AwaitAdmissionTicket(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	frontierStore, releaseFrontier := cu.mp.GetFrontierMomentumStore()
 	if frontierStore == nil {
 		return nil, chain.ErrMomentumPoolClosed
 	}
 	defer releaseFrontier()
+	if cu.afterPlanSnapshot != nil {
+		cu.afterPlanSnapshot()
+	}
 
-	frontierMom, err := frontierStore.Frontier()
+	frontierMom, err := frontierStore.FrontierHeader()
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +490,7 @@ func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 			}
 
 			replaced, err := cu.buildAndSubmitUpdate(
+				ticket,
 				frontierStore,
 				frontierMom,
 				blk.ToAddress,
@@ -511,6 +564,7 @@ func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 		}
 
 		created, err := cu.buildAndSubmitUpdate(
+			ticket,
 			frontierStore,
 			frontierMom,
 			target,
@@ -521,6 +575,11 @@ func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 			pW,
 		)
 		if err != nil {
+			if errors.Is(err, chain.ErrAccountPoolReorgInProgress) || errors.Is(err, chain.ErrAccountPoolAdmissionHalted) {
+				// The planning snapshot is stale (retry next run) or
+				// admissions are halted: stop now.
+				return res, err
+			}
 			continue
 		}
 
@@ -532,6 +591,11 @@ func (cu *ContractUpdater) Run(ctx context.Context) (*UpdateRunResult, error) {
 		}
 	}
 
+	// Every skip/no-op verdict above was reached from reads taken under
+	// ticket: only report the run as complete if no reorg window overlapped it.
+	if err := cu.ap.ValidateAdmissionTicket(ticket); err != nil {
+		return res, err
+	}
 	return res, nil
 }
 
@@ -610,7 +674,15 @@ func (cu *ContractUpdater) contractNeedsUpdate(
 		minGap = abi_common.UpdateMinMomentumHeightDiff
 	}
 
-	lastUpdateHeight, err := readContractLastUpdateHeight(frontierStore, target)
+	var lastUpdateHeight uint64
+	var err error
+	if cu.ap != nil {
+		as, releaseAS := cu.ap.GetFrontierAccountStore(target)
+		lastUpdateHeight, err = readAccountLastUpdateHeight(as)
+		releaseAS()
+	} else {
+		lastUpdateHeight, err = readContractLastUpdateHeight(frontierStore, target)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -621,6 +693,7 @@ func (cu *ContractUpdater) contractNeedsUpdate(
 }
 
 func (cu *ContractUpdater) buildAndSubmitUpdate(
+	ticket chain.AdmissionTicket,
 	frontierStore *chain.MomentumStore,
 	frontierMom *nom.Momentum,
 	target types.Address,
@@ -644,7 +717,7 @@ func (cu *ContractUpdater) buildAndSubmitUpdate(
 		MomentumAcknowledged: frontierMom.Identifier(),
 		Address:              cu.coinbase.Address,
 		ToAddress:            target,
-		TokenStandard:        types.ZnnTokenStandard,
+		TokenStandard:        types.ZeroTokenStandard,
 		Amount:               common.ZeroUint256(),
 		Data:                 abi_common.PackUpdate(),
 		FusedPlasma:          fusedPlasma,
@@ -674,7 +747,7 @@ func (cu *ContractUpdater) buildAndSubmitUpdate(
 		return nil, err
 	}
 
-	if err := cu.ap.AddAccountBlockTransaction(tx, isDP, pF, pW); err != nil {
+	if err := cu.ap.AddAccountBlockTransactionWithTicket(ticket, tx, isDP, pF, pW); err != nil {
 		return nil, err
 	}
 	return tx.Block, nil
@@ -695,8 +768,15 @@ func readBeneficiaryFusedQsr(ms *chain.MomentumStore, beneficiary types.Address)
 }
 
 func readContractLastUpdateHeight(ms *chain.MomentumStore, contract types.Address) (uint64, error) {
+	return readAccountLastUpdateHeight(ms.GetAccountStore(contract))
+}
+
+func readAccountLastUpdateHeight(as *chain.AccountStore) (uint64, error) {
+	if as == nil {
+		return 0, nil
+	}
 	k := abi_common.LastUpdateKey()
-	raw, ok, err := ms.GetAccountStore(contract).GetStorage(k[:])
+	raw, ok, err := as.GetStorage(k[:])
 	if err != nil || !ok || len(raw) == 0 {
 		return 0, err
 	}

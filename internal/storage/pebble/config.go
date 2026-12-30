@@ -53,6 +53,7 @@ type Config struct {
 	BloomBitsPerKey             int
 	DisableWAL                  bool
 	ReadOnly                    bool
+	ErrorIfNotExists            bool
 	Logger                      cpebble.Logger
 }
 
@@ -154,6 +155,7 @@ func buildPebbleOptions(cfg Config, memFS bool) (*cpebble.Options, func(), error
 		MaxOpenFiles:                cfg.MaxOpenFiles,
 		DisableWAL:                  cfg.DisableWAL,
 		ReadOnly:                    cfg.ReadOnly,
+		ErrorIfNotExists:            cfg.ErrorIfNotExists,
 		Logger:                      logger,
 	}
 	fileCacheShards := runtime.GOMAXPROCS(0)

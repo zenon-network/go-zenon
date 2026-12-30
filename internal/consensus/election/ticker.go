@@ -5,7 +5,7 @@ import (
 	"math"
 	"math/bits"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // Alphanet consensus cadence defaults (spec/04 §2.1).
@@ -59,13 +59,17 @@ func NewTickerFromParams(params *common.ProtocolParams) Ticker {
 	if cfg.GenesisTimestampSec > 0 {
 		genesisTs = uint64(cfg.GenesisTimestampSec)
 	}
+	epochDur := cfg.EpochDurationSec
+	if epochDur == 0 {
+		epochDur = DefaultEpochDurationSec
+	}
 	return Ticker{
 		GenesisTs:     genesisTs,
 		TickDuration:  cfg.ElectionTickSec,
 		BlockTime:     cfg.BlockTimeSec,
 		NodeCount:     int(cfg.NodeCount),
 		RandCount:     int(cfg.RandCount),
-		EpochDuration: cfg.EpochDurationSec,
+		EpochDuration: epochDur,
 	}
 }
 
@@ -170,4 +174,77 @@ func (t Ticker) EpochToTicks(epoch uint64) (startTick, endTick uint64) {
 	startTick = satMul64(epoch, tpe)
 	endTick = satMul64(satAdd64(epoch, 1), tpe)
 	return startTick, endTick
+}
+
+func (t Ticker) epochDuration() uint64 {
+	if t.EpochDuration == 0 {
+		return DefaultEpochDurationSec
+	}
+	return t.EpochDuration
+}
+
+// ToEpochClamped converts Unix timestamp tsUnix into its 0-indexed epoch,
+// clamping pre-genesis timestamps (tsUnix <= GenesisTs) to 0. If EpochDuration
+// is 0, DefaultEpochDurationSec (86,400) is used.
+func (t Ticker) ToEpochClamped(tsUnix uint64) uint64 {
+	if tsUnix <= t.GenesisTs {
+		return 0
+	}
+	return (tsUnix - t.GenesisTs) / t.epochDuration()
+}
+
+// EpochStart returns the inclusive start timestamp T0 + epoch*EpochDuration,
+// saturating at math.MaxUint64 on uint64 overflow.
+func (t Ticker) EpochStart(epoch uint64) uint64 {
+	return satAdd64(t.GenesisTs, satMul64(epoch, t.epochDuration()))
+}
+
+// EpochEnd returns the exclusive end timestamp T0 + (epoch+1)*EpochDuration,
+// saturating at math.MaxUint64 on uint64 overflow.
+func (t Ticker) EpochEnd(epoch uint64) uint64 {
+	return satAdd64(t.GenesisTs, satMul64(satAdd64(epoch, 1), t.epochDuration()))
+}
+
+// EpochBounds returns the half-open Unix timestamp interval [start, end) for
+// epoch, saturating at math.MaxUint64 on uint64 overflow.
+func (t Ticker) EpochBounds(epoch uint64) (start, end uint64) {
+	return t.EpochStart(epoch), t.EpochEnd(epoch)
+}
+
+func clampUint64ToInt64(v uint64) int64 {
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
+}
+
+// EpochBoundsInt64 returns the half-open Unix timestamp interval [start, end)
+// for epoch as int64, clamping saturated values above math.MaxInt64 to
+// math.MaxInt64 rather than wrapping negative.
+func (t Ticker) EpochBoundsInt64(epoch uint64) (start, end int64) {
+	s, e := t.EpochBounds(epoch)
+	return clampUint64ToInt64(s), clampUint64ToInt64(e)
+}
+
+// IsEpochDue reports whether nowUnix >= GenesisTs + (epoch+1)*EpochDuration + graceSec
+// using exact overflow-free uint64 arithmetic (returning false if the threshold
+// exceeds math.MaxUint64).
+func (t Ticker) IsEpochDue(epoch, graceSec, nowUnix uint64) bool {
+	next, c0 := bits.Add64(epoch, 1, 0)
+	if c0 != 0 {
+		return false
+	}
+	hi, prod := bits.Mul64(next, t.epochDuration())
+	if hi != 0 {
+		return false
+	}
+	end, c1 := bits.Add64(t.GenesisTs, prod, 0)
+	if c1 != 0 {
+		return false
+	}
+	cutoff, c2 := bits.Add64(end, graceSec, 0)
+	if c2 != 0 {
+		return false
+	}
+	return nowUnix >= cutoff
 }

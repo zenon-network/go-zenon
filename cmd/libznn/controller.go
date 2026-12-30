@@ -6,12 +6,11 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/node"
 )
 
 // StoppedBanner is printed verbatim to stdout when StopNode finishes teardown
@@ -27,11 +26,6 @@ type Controller struct {
 	watchTG *common.TaskGroup
 	stdout  io.Writer
 	stderr  io.Writer
-}
-
-var defaultController = &Controller{
-	stdout: os.Stdout,
-	stderr: os.Stderr,
 }
 
 func newController(stdout, stderr io.Writer) *Controller {
@@ -215,10 +209,5 @@ func (c *Controller) activeNode() *node.Node {
 	defer c.mu.Unlock()
 	return c.active
 }
-
-// Go-level wrappers around defaultController used by both C exports and tests.
-func runNodeDefault() int              { return defaultController.RunDefault() }
-func runNodeWithConfig(raw string) int { return defaultController.RunWithConfigJSON(raw) }
-func stopNode()                        { defaultController.Stop() }
 
 func main() {}

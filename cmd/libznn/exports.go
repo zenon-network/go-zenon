@@ -2,12 +2,19 @@ package main
 
 import "C"
 
+import "os"
+
+var defaultController = &Controller{
+	stdout: os.Stdout,
+	stderr: os.Stderr,
+}
+
 // RunNode starts a Zenon full node using the platform default configuration
 // without blocking the host process (spec/08 §4.2).
 //
 //export RunNode
 func RunNode() {
-	_ = runNodeDefault()
+	_ = defaultController.RunDefault()
 }
 
 // RunNodeWithConfig starts a Zenon full node configured with configJSON
@@ -20,7 +27,7 @@ func RunNodeWithConfig(configJSON *C.char) C.int {
 	if configJSON == nil {
 		return 1
 	}
-	return C.int(runNodeWithConfig(C.GoString(configJSON)))
+	return C.int(defaultController.RunWithConfigJSON(C.GoString(configJSON)))
 }
 
 // StopNode stops the active Zenon full node if running, blocking until full
@@ -29,5 +36,5 @@ func RunNodeWithConfig(configJSON *C.char) C.int {
 //
 //export StopNode
 func StopNode() {
-	stopNode()
+	defaultController.Stop()
 }

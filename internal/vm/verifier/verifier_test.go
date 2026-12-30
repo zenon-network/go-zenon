@@ -7,14 +7,14 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type testKeypair struct {
@@ -971,8 +971,8 @@ func TestAccountBlockTransactionAndContractReceiveRulesGate(t *testing.T) {
 		t.Fatalf("descendant bad version: got %v, want DescendantVerifyError(ErrABVersionInvalid)", err)
 	}
 
-	// Regression #121-1: non-contiguous descendant heights/prevHashes MUST fail BOTH
-	// VerifyAccountBlock AND VerifyAccountBlockTransaction!
+	// Pre-gate / standalone VerifyAccountBlock matches go-zenon (skips embedded previous()),
+	// while post-ContractReceiveRulesHeight VerifyAccountBlockTransaction rejects!
 	crGapDesc := cr.Copy()
 	crGapDesc.DescendantBlocks[1].Height = 999
 	crGapDesc.DescendantBlocks[1].PreviousHash = types.Hash{0xde, 0xad}
@@ -980,26 +980,28 @@ func TestAccountBlockTransactionAndContractReceiveRulesGate(t *testing.T) {
 	crGapDesc.Height = 1000
 	crGapDesc.PreviousHash = types.Hash{0xbe, 0xef}
 	crGapDesc.Hash = crGapDesc.ComputeHash()
-	if err := VerifyAccountBlockInMomentum(h.ctx(), crGapDesc); !errors.Is(err, vmerr.ErrABDescendantVerify) || !errors.Is(err, vmerr.ErrABPreviousMissing) {
-		t.Fatalf("non-contiguous descendants VerifyAccountBlock: got %v, want DescendantVerifyError(ErrABPreviousMissing)", err)
+	if err := VerifyAccountBlockInMomentum(h.ctx(), crGapDesc); err != nil {
+		t.Fatalf("non-contiguous descendants VerifyAccountBlock (go-zenon parity): got %v, want nil", err)
+	}
+	if err := VerifyAccountBlockTransactionInMomentum(h.ctx(), &chain.AccountBlockTransaction{Block: crGapDesc}, vmerr.ContractReceiveRulesHeight-1); err != nil {
+		t.Fatalf("non-contiguous descendants pre-gate VerifyAccountBlockTransaction: got %v, want nil", err)
 	}
 	if err := VerifyAccountBlockTransactionInMomentum(h.ctx(), &chain.AccountBlockTransaction{Block: crGapDesc}, vmerr.ContractReceiveRulesHeight); !errors.Is(err, vmerr.ErrABDescendantVerify) || !errors.Is(err, vmerr.ErrABPreviousMissing) {
 		t.Fatalf("non-contiguous descendants VerifyAccountBlockTransaction: got %v, want DescendantVerifyError(ErrABPreviousMissing)", err)
 	}
 
-	// Regression #121-1: contiguous d0->d1, but parent PreviousHash does not link to d1 -> ErrABPreviousMissing!
+	// Contiguous d0->d1, but parent PreviousHash does not link to d1 -> post-gate ErrABPreviousMissing!
 	crBrokenParentLink := cr.Copy()
 	crBrokenParentLink.PreviousHash = types.Hash{0xfa, 0xce}
 	crBrokenParentLink.Hash = crBrokenParentLink.ComputeHash()
-	if err := VerifyAccountBlockInMomentum(h.ctx(), crBrokenParentLink); !errors.Is(err, vmerr.ErrABPreviousMissing) {
-		t.Fatalf("broken parent->lastDesc link VerifyAccountBlock: got %v, want ErrABPreviousMissing", err)
+	if err := VerifyAccountBlockInMomentum(h.ctx(), crBrokenParentLink); err != nil {
+		t.Fatalf("broken parent->lastDesc link VerifyAccountBlock (go-zenon parity): got %v, want nil", err)
 	}
 	if err := VerifyAccountBlockTransactionInMomentum(h.ctx(), &chain.AccountBlockTransaction{Block: crBrokenParentLink}, vmerr.ContractReceiveRulesHeight); !errors.Is(err, vmerr.ErrABPreviousMissing) {
 		t.Fatalf("broken parent->lastDesc link VerifyAccountBlockTransaction: got %v, want ErrABPreviousMissing", err)
 	}
 
-	// Regression #121-1: parent spoofing block.Previous() == frontier (Height=1, Prev=0)
-	// while carrying attached descendants MUST be rejected (anchored strictly at d0.Previous())!
+	// Parent spoofing block.Previous() == frontier (Height=1, Prev=0) while carrying attached descendants:
 	crSpoofFrontier := cr.Copy()
 	crSpoofFrontier.Height = 1
 	crSpoofFrontier.PreviousHash = types.ZeroHash
@@ -1031,8 +1033,8 @@ func TestAccountBlockTransactionAndContractReceiveRulesGate(t *testing.T) {
 	crSpoofLinkedD0.PreviousHash = types.ZeroHash
 	crSpoofLinkedD0.DescendantBlocks = []*nom.AccountBlock{d0.Copy()}
 	crSpoofLinkedD0.Hash = crSpoofLinkedD0.ComputeHash()
-	if err := VerifyAccountBlockInMomentum(h.ctx(), crSpoofLinkedD0); !errors.Is(err, vmerr.ErrABPreviousMissing) {
-		t.Fatalf("parent-frontier spoof with linked d0 VerifyAccountBlock: got %v, want ErrABPreviousMissing", err)
+	if err := VerifyAccountBlockInMomentum(h.ctx(), crSpoofLinkedD0); err != nil {
+		t.Fatalf("parent-frontier spoof with linked d0 VerifyAccountBlock (go-zenon parity): got %v, want nil", err)
 	}
 	if err := VerifyAccountBlockTransactionInMomentum(h.ctx(), &chain.AccountBlockTransaction{Block: crSpoofLinkedD0}, vmerr.ContractReceiveRulesHeight); !errors.Is(err, vmerr.ErrABPreviousMissing) {
 		t.Fatalf("parent-frontier spoof with linked d0 VerifyAccountBlockTransaction: got %v, want ErrABPreviousMissing", err)
@@ -1128,6 +1130,7 @@ func TestPreverifiedBlockParityAndPrecedence(t *testing.T) {
 		HashOK:       true,
 		SigOK:        true,
 		PoWOK:        true,
+		hashSnap:     newAccountBlockHashSnapshot(tampered),
 		pubKeySnap:   append([]byte(nil), tampered.PublicKey...),
 		sigSnap:      append([]byte(nil), tampered.Signature...),
 		addrSnap:     tampered.Address,

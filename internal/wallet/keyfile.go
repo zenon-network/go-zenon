@@ -10,11 +10,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"golang.org/x/crypto/argon2"
+
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -111,6 +113,18 @@ func (ks *KeyStore) Encrypt(password string) (*KeyFile, error) {
 	return ks.EncryptAt(password, time.Now().Unix())
 }
 
+// deriveFileKey runs Argon2id and immediately releases its 64 MiB work area
+// back to the runtime/OS: golang.org/x/crypto/argon2 does not clear its
+// working buffers, and the final 1024-byte block alone yields the AES key via
+// a single unkeyed BLAKE2b-256 hash. FreeOSMemory forces GC and scavenges
+// unused spans (releasing pages rather than overwriting physical RAM in place),
+// closing the post-Zeroize heap-dump exposure window.
+func deriveFileKey(password, salt []byte) []byte {
+	key := argon2.IDKey(password, salt, Argon2Time, Argon2Memory, Argon2Threads, Argon2KeyLen)
+	debug.FreeOSMemory()
+	return key
+}
+
 // EncryptAt encrypts ks's raw entropy into a KeyFile with an explicit Unix timestamp.
 func (ks *KeyStore) EncryptAt(password string, timestamp int64) (*KeyFile, error) {
 	if ks == nil {
@@ -138,7 +152,7 @@ func (ks *KeyStore) EncryptAt(password string, timestamp int64) (*KeyFile, error
 
 	pwBytes := []byte(password)
 	defer clear(pwBytes)
-	key := crypto.Argon2idKey(pwBytes, salt, Argon2Time, Argon2Memory, Argon2Threads, Argon2KeyLen)
+	key := deriveFileKey(pwBytes, salt)
 	clear(pwBytes)
 	defer clear(key)
 
@@ -203,14 +217,7 @@ func (kf *KeyFile) Decrypt(password string) (*KeyStore, error) {
 
 	pwBytes := []byte(password)
 	defer clear(pwBytes)
-	key := crypto.Argon2idKey(
-		pwBytes,
-		kf.Crypto.Argon2Params.Salt,
-		Argon2Time,
-		Argon2Memory,
-		Argon2Threads,
-		Argon2KeyLen,
-	)
+	key := deriveFileKey(pwBytes, kf.Crypto.Argon2Params.Salt)
 	clear(pwBytes)
 	defer clear(key)
 
@@ -233,7 +240,7 @@ func (kf *KeyFile) Decrypt(password string) (*KeyStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	if ks.BaseAddress != kf.BaseAddress {
+	if kf.BaseAddress != types.ZeroAddress && ks.BaseAddress != kf.BaseAddress {
 		ks.Zeroize()
 		return nil, ErrKeyFileAddressMismatch
 	}

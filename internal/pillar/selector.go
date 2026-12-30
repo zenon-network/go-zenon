@@ -12,20 +12,23 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
+	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 // ContentSelector canonical budget and wire overhead constants (spec/08 §2.3, spec/09 §3.8).
@@ -114,14 +117,15 @@ func ComputeBudgets(isDP bool, vars pow.PlasmaVariables, params *common.Protocol
 	}
 
 	if vars.MaxBasePlasmaInMomentum == 0 {
-		vars = pow.DefaultPlasmaVariables()
+		vars = pow.DefaultPlasmaVariablesFromParams(params)
 	}
+	maxContractBlocks := vars.MaxBasePlasmaInMomentum / ContractBlockBasePlasma
 	return Budgets{
 		MaxWireBytes:      maxWire,
 		MaxProtoBytes:     maxProto,
 		MaxUserPlasma:     vars.MaxBasePlasmaInMomentum,
-		MaxContractBlocks: vars.MaxBasePlasmaInMomentum / ContractBlockBasePlasma,
-		MaxAccountBlocks:  vars.MaxBasePlasmaInMomentum / UserBlockBasePlasma,
+		MaxContractBlocks: maxContractBlocks,
+		MaxAccountBlocks:  vars.MaxBasePlasmaInMomentum/UserBlockBasePlasma + maxContractBlocks,
 	}
 }
 
@@ -187,7 +191,7 @@ type ContentSelectorConfig struct {
 	AccountPool  *chain.AccountPool
 	MomentumVM   *supervisor.MomentumVM
 	Params       *common.ProtocolParams
-	StoreLoader  verifier.MomentumStoreLoader
+	StoreLoader  verifier.MomentumStoreLoader // optional; defaults to MomentumPool.GetMomentumStoreAt when MomentumPool is set (#74)
 	SealVerifier engine.SealVerifier
 }
 
@@ -219,7 +223,7 @@ func NewContentSelector(cfg ContentSelectorConfig) *ContentSelector {
 		ap:           cfg.AccountPool,
 		mvm:          cfg.MomentumVM,
 		params:       params,
-		storeLoader:  cfg.StoreLoader,
+		storeLoader:  historicalStoreLoader(cfg.MomentumPool, cfg.StoreLoader),
 		sealVerifier: cfg.SealVerifier,
 	}
 }
@@ -390,9 +394,7 @@ func SelectCandidates(ctx context.Context, req SelectionRequest) *SelectionResul
 			}
 
 			// All checks passed: commit the entire atomic batch together.
-			for _, b := range batch {
-				res.Selected = append(res.Selected, b)
-			}
+			res.Selected = append(res.Selected, batch...)
 			res.UsedWireBytes += batchWire
 			res.UsedProtoBytes += batchProto
 			res.UsedContractBlocks += uint64(len(batch))
@@ -656,17 +658,32 @@ func evaluateContractBatch(
 		if blk == nil || blk.Address != addr || blk.Height == 0 {
 			return startPrev, 0, 0, SkipContiguity
 		}
-		// Check nested DescendantBlocks contiguity (live AccountPool representation).
 		if len(blk.DescendantBlocks) > 0 {
 			if blk.BlockType != nom.BlockTypeContractReceive {
 				return startPrev, 0, 0, SkipContiguity
 			}
-			for _, desc := range blk.DescendantBlocks {
-				if desc == nil || desc.Address != addr || desc.Height == 0 ||
-					desc.BlockType != nom.BlockTypeContractSend || desc.Previous() != curPrev {
+			if len(batch) == 1 {
+				// Direct 1-element [ContractReceive] batch with nested DescendantBlocks.
+				for _, desc := range blk.DescendantBlocks {
+					if desc == nil || desc.Address != addr || desc.Height == 0 ||
+						desc.BlockType != nom.BlockTypeContractSend || desc.Previous() != curPrev {
+						return startPrev, 0, 0, SkipContiguity
+					}
+					curPrev = desc.Identifier()
+				}
+			} else {
+				// Expanded [d_0, ..., d_{k-1}, recv] batch: verify prefix matches DescendantBlocks.
+				if len(batch)-1 != len(blk.DescendantBlocks) {
 					return startPrev, 0, 0, SkipContiguity
 				}
-				curPrev = desc.Identifier()
+				for j, desc := range blk.DescendantBlocks {
+					if desc == nil || batch[j] == nil ||
+						desc.Address != addr || desc.Height == 0 ||
+						desc.BlockType != nom.BlockTypeContractSend ||
+						batch[j].Identifier() != desc.Identifier() {
+						return startPrev, 0, 0, SkipContiguity
+					}
+				}
 			}
 		}
 		if blk.Previous() != curPrev {
@@ -697,6 +714,9 @@ func evaluateContractBatch(
 
 	if validateBlock != nil {
 		for _, blk := range batch {
+			if blk.BlockType == nom.BlockTypeContractSend {
+				continue
+			}
 			if err := validateBlock(blk); err != nil {
 				return startPrev, 0, 0, SkipValidation
 			}
@@ -760,7 +780,7 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	}
 	defer releaseParent()
 
-	parentMom, err := parentStore.Frontier()
+	parentMom, err := parentStore.FrontierHeader()
 	if err != nil {
 		return nil, err
 	}
@@ -777,9 +797,9 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	}
 	cfg := params.Config()
 	isDP := parentMom.Height > 1 && parentStore.IsSporkActive(types.Hash(cfg.DynamicPlasmaSporkID))
-	vars := pow.DefaultPlasmaVariables()
+	vars := pow.DefaultPlasmaVariablesFromParams(params)
 	if isDP {
-		vars, err = loadPlasmaVariables(parentStore)
+		vars, err = loadPlasmaVariables(parentStore, params)
 		if err != nil {
 			return nil, err
 		}
@@ -798,7 +818,7 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	var userQueues []CandidateQueue
 
 	for _, addr := range uncommittedAddrs {
-		blocks := cs.ap.GetUncommittedAccountBlocksByAddress(addr)
+		blocks := cs.ap.GetUncommittedAccountBlocksExpanded(addr)
 		if len(blocks) == 0 {
 			continue
 		}
@@ -822,10 +842,40 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	contractReceiveRules := vmerr.ContractReceiveRulesActiveWithParams(params, nextHeight)
 	sup := cs.mvm.Supervisor()
 
-	vctx := verifier.NewStoreContext(parentStore, cs.mp, cs.ap, params)
+	// Pre-verify up to eagerCap highest-priority candidate account blocks in
+	// parallel so SelectCandidates and MomentumVM.ApplyMomentum share the same
+	// pointer-bound Ed25519/SHA3/PoW verdicts even when AccountPool holds a deep
+	// backlog (> eagerCap). Any candidate outside the eager prefix falls back
+	// transparently to lazy verification without cloning the full preverified map.
+	preBlocks := buildCandidatePreverifiedBlocks(ctx, contractQueues, userQueues, budgets.MaxAccountBlocks, isDP, pF, pW, contractReceiveRules)
+	preMom := &verifier.PreverifiedMomentum{Blocks: preBlocks}
+
+	lazyVctx := verifier.NewStoreContext(parentStore, cs.mp, cs.ap, params)
 	if cs.storeLoader != nil {
-		vctx = vctx.WithMomentumStoreLoader(cs.storeLoader)
+		lazyVctx = lazyVctx.WithMomentumStoreLoader(cs.storeLoader)
 	}
+	vctx := lazyVctx.WithPreverifiedMomentum(preMom)
+
+	// Incremental per-account overlays for user blocks so multi-block user
+	// accounts validate in O(k) during SelectCandidates instead of replaying
+	// 0..k-1 AccountPool patches per block (O(k^2)) under L1 AcquireInsert().
+	lazyUserBaseVctx := verifier.NewStoreContext(parentStore, nil, nil, params)
+	if cs.storeLoader != nil {
+		lazyUserBaseVctx = lazyUserBaseVctx.WithMomentumStoreLoader(cs.storeLoader)
+	}
+	userBaseVctx := lazyUserBaseVctx.WithPreverifiedMomentum(preMom)
+	userRemaining := make(map[types.Address]int, len(userQueues))
+	for _, uq := range userQueues {
+		if len(uq.Blocks) > 1 {
+			userRemaining[uq.Address] = len(uq.Blocks)
+		}
+	}
+	var perAccountOverlays map[types.Address]*storage.FlatOverlay
+	defer func() {
+		for _, ov := range perAccountOverlays {
+			storage.ReleaseOverlay(ov)
+		}
+	}()
 
 	resolveBase := func(blk *nom.AccountBlock) (uint64, error) {
 		if types.IsEmbeddedAddress(blk.Address) {
@@ -846,6 +896,7 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	}
 
 	validateBlock := func(blk *nom.AccountBlock) error {
+		added := ensurePreverifiedBlock(preBlocks, blk, contractReceiveRules)
 		applyOpts := supervisor.ApplyOptions{
 			StrictPoW:            false,
 			ContractReceiveRules: contractReceiveRules,
@@ -853,8 +904,51 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 			StoreLoader:          cs.storeLoader,
 			MomentumStore:        parentStore,
 		}
-		_, err := sup.ApplyBlock(vctx, blk, applyOpts)
-		return err
+		if types.IsEmbeddedAddress(blk.Address) {
+			blockVctx := vctx
+			if len(added) > 0 {
+				blockVctx = lazyVctx.WithPreverified(added...)
+			}
+			_, err := sup.ApplyBlock(blockVctx, blk, applyOpts)
+			return err
+		}
+
+		baseCtx := userBaseVctx
+		if len(added) > 0 {
+			baseCtx = lazyUserBaseVctx.WithPreverified(added...)
+		}
+		blockVctx := baseCtx
+		if acctOv, exists := perAccountOverlays[blk.Address]; exists {
+			blockVctx = baseCtx.WithMomentumStore(parentStore.WithAccountOverlay(blk.Address, acctOv))
+		}
+		tx, err := sup.ApplyBlock(blockVctx, blk, applyOpts)
+		if err != nil {
+			return err
+		}
+		if rem := userRemaining[blk.Address] - 1; rem > 0 {
+			userRemaining[blk.Address] = rem
+			if perAccountOverlays == nil {
+				perAccountOverlays = make(map[types.Address]*storage.FlatOverlay)
+			}
+			acctOv, exists := perAccountOverlays[blk.Address]
+			if !exists {
+				acctOv = storage.AcquireOverlay(parentStore.GetAccountStore(blk.Address).KVReader(), nil, nil)
+				perAccountOverlays[blk.Address] = acctOv
+			}
+			if tx.Changes != nil {
+				for _, e := range tx.Changes.Entries() {
+					if e.Deleted {
+						acctOv.Delete(e.Key)
+					} else {
+						acctOv.Put(e.Key, e.Value)
+					}
+				}
+			}
+			if err := chain.NewAccountStoreOverlay(blk.Address, acctOv).SetFrontier(tx.Block); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	sel := SelectCandidates(ctx, SelectionRequest{
@@ -920,6 +1014,7 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	tx, err := cs.mvm.ApplyMomentum(parentStore, detailed, supervisor.ApplyMomentumOptions{
 		NowUnix:          nowUnix,
 		StoreLoader:      cs.storeLoader,
+		Preverified:      preMom,
 		BuildChangesHash: true,
 	})
 	if err != nil {
@@ -952,14 +1047,14 @@ func (cs *ContentSelector) SelectAndBuildMomentum(ctx context.Context, req Build
 	}, nil
 }
 
-func loadPlasmaVariables(ms *chain.MomentumStore) (pow.PlasmaVariables, error) {
+func loadPlasmaVariables(ms *chain.MomentumStore, params *common.ProtocolParams) (pow.PlasmaVariables, error) {
 	k := plasma.PlasmaVariablesKey()
 	raw, ok, err := ms.GetAccountStore(types.PlasmaContract).GetStorage(k[:])
 	if err != nil {
 		return pow.PlasmaVariables{}, err
 	}
 	if !ok || len(raw) == 0 {
-		return pow.DefaultPlasmaVariables(), nil
+		return pow.DefaultPlasmaVariablesFromParams(params), nil
 	}
 	return pow.DecodeABI(raw)
 }
@@ -969,4 +1064,276 @@ func sporkMaskAtHeight(ms *chain.MomentumStore, height uint64, params *common.Pr
 		return 0, nil
 	}
 	return ms.SporkMaskAtHeight(height, params)
+}
+
+const (
+	minParallelPreverifyBlocks = 64
+	maxEagerPreverifyBlocks    = 4096
+)
+
+func collectPreverifyRootTargets(seen map[*nom.AccountBlock]struct{}, root *nom.AccountBlock, contractRules bool, maxRemaining int) (rootTargets []*nom.AccountBlock, fits bool) {
+	if root == nil || maxRemaining <= 0 {
+		return nil, root == nil
+	}
+	localSeen := make(map[*nom.AccountBlock]struct{}, 1+len(root.DescendantBlocks))
+	stack := []*nom.AccountBlock{root}
+	for len(stack) > 0 {
+		blk := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if blk == nil {
+			continue
+		}
+		if _, ok := seen[blk]; ok {
+			continue
+		}
+		if _, ok := localSeen[blk]; ok {
+			continue
+		}
+		localSeen[blk] = struct{}{}
+		if blk.BlockType != nom.BlockTypeContractSend || contractRules {
+			if len(rootTargets) >= maxRemaining {
+				return nil, false
+			}
+			rootTargets = append(rootTargets, blk)
+		}
+		for _, desc := range blk.DescendantBlocks {
+			if desc != nil {
+				stack = append(stack, desc)
+			}
+		}
+	}
+	for blk := range localSeen {
+		seen[blk] = struct{}{}
+	}
+	return rootTargets, true
+}
+
+func ensurePreverifiedBlock(preBlocks map[*nom.AccountBlock]*verifier.PreverifiedBlock, root *nom.AccountBlock, contractRules bool) []*verifier.PreverifiedBlock {
+	if root == nil {
+		return nil
+	}
+	var added []*verifier.PreverifiedBlock
+	stack := []*nom.AccountBlock{root}
+	for len(stack) > 0 {
+		blk := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if blk == nil {
+			continue
+		}
+		if _, ok := preBlocks[blk]; ok {
+			continue
+		}
+		if blk.BlockType != nom.BlockTypeContractSend || contractRules {
+			pv := verifier.PreverifyAccountBlock(blk)
+			preBlocks[blk] = pv
+			added = append(added, pv)
+		}
+		for _, desc := range blk.DescendantBlocks {
+			if desc != nil {
+				stack = append(stack, desc)
+			}
+		}
+	}
+	return added
+}
+
+func estimatePreverifyBasePlasma(blk *nom.AccountBlock) uint64 {
+	if blk == nil {
+		return pow.AccountBlockBasePlasma
+	}
+	if blk.BasePlasma > 0 {
+		return blk.BasePlasma
+	}
+	if blk.IsReceiveBlock() {
+		return pow.AccountBlockBasePlasma
+	}
+	if types.IsEmbeddedAddress(blk.ToAddress) {
+		return pow.EmbeddedSimplePlasma
+	}
+	if len(blk.Data) > 0 && len(blk.Data) <= pow.MaxDataLength {
+		return pow.AccountBlockBasePlasma + uint64(len(blk.Data))*pow.ABByteDataPlasma
+	}
+	return pow.AccountBlockBasePlasma
+}
+
+func buildCandidatePreverifiedBlocks(
+	ctx context.Context,
+	contractQueues []CandidateQueue,
+	userQueues []CandidateQueue,
+	maxAccountBlocks uint64,
+	isDP bool,
+	pF, pW uint64,
+	contractRules bool,
+) map[*nom.AccountBlock]*verifier.PreverifiedBlock {
+	totalQueued := 0
+	for _, q := range contractQueues {
+		totalQueued += len(q.Blocks)
+	}
+	for _, q := range userQueues {
+		totalQueued += len(q.Blocks)
+	}
+
+	eagerCap := maxEagerPreverifyBlocks
+	if maxAccountBlocks > 0 && maxAccountBlocks < uint64(maxEagerPreverifyBlocks/2) {
+		eagerCap = int(maxAccountBlocks) * 2
+	}
+	initCap := totalQueued
+	if initCap > eagerCap {
+		initCap = eagerCap
+	}
+	preBlocks := make(map[*nom.AccountBlock]*verifier.PreverifiedBlock, initCap)
+
+	workers := runtime.GOMAXPROCS(0)
+	if workers <= 1 || totalQueued < minParallelPreverifyBlocks || eagerCap < minParallelPreverifyBlocks {
+		return preBlocks
+	}
+
+	seen := make(map[*nom.AccountBlock]struct{}, initCap)
+	targets := make([]*nom.AccountBlock, 0, initCap)
+
+	// 1. Phase-1 embedded contract queues in deterministic address order (never
+	// exceeding eagerCap across root + descendant blocks).
+	if len(contractQueues) > 0 {
+		sortedContracts := make([]CandidateQueue, len(contractQueues))
+		copy(sortedContracts, contractQueues)
+		slices.SortFunc(sortedContracts, func(a, b CandidateQueue) int {
+			return a.Address.Cmp(b.Address)
+		})
+		contractDone := false
+		for _, q := range sortedContracts {
+			if contractDone {
+				break
+			}
+			for _, blk := range q.Blocks {
+				rem := eagerCap - len(targets)
+				if rem <= 0 {
+					contractDone = true
+					break
+				}
+				rootTargets, fits := collectPreverifyRootTargets(seen, blk, contractRules, rem)
+				if !fits {
+					contractDone = true
+					break
+				}
+				targets = append(targets, rootTargets...)
+			}
+		}
+	}
+
+	// 2. Phase-2 user queues: when all queued user blocks fit within eagerCap,
+	// collect directly; when AccountPool holds a deep backlog (> eagerCap),
+	// prioritize the top-priced head-first candidates using the exact same
+	// max-heap comparator as SelectCandidates so parallel pre-verification stays
+	// active under sustained high-TPS backlogs instead of falling back to serial.
+	remainingCap := eagerCap - len(targets)
+	if remainingCap > 0 && len(userQueues) > 0 {
+		userQueued := 0
+		for _, q := range userQueues {
+			userQueued += len(q.Blocks)
+		}
+		if userQueued <= remainingCap {
+			userDone := false
+			for _, q := range userQueues {
+				if userDone {
+					break
+				}
+				for _, blk := range q.Blocks {
+					rem := eagerCap - len(targets)
+					if rem <= 0 {
+						userDone = true
+						break
+					}
+					rootTargets, fits := collectPreverifyRootTargets(seen, blk, contractRules, rem)
+					if !fits {
+						userDone = true
+						break
+					}
+					targets = append(targets, rootTargets...)
+				}
+			}
+		} else {
+			pq := &userPriorityHeap{
+				items: make([]userHeapItem, 0, len(userQueues)),
+				isDP:  isDP,
+				pF:    pF,
+				pW:    pW,
+			}
+			for gIdx, q := range userQueues {
+				if len(q.Blocks) == 0 || q.Blocks[0] == nil {
+					continue
+				}
+				heap.Push(pq, userHeapItem{
+					block:      q.Blocks[0],
+					basePlasma: estimatePreverifyBasePlasma(q.Blocks[0]),
+					groupIdx:   gIdx,
+					blockIdx:   0,
+				})
+			}
+			for pq.Len() > 0 && len(targets) < eagerCap {
+				item := heap.Pop(pq).(userHeapItem)
+				rem := eagerCap - len(targets)
+				rootTargets, fits := collectPreverifyRootTargets(seen, item.block, contractRules, rem)
+				if !fits {
+					break
+				}
+				targets = append(targets, rootTargets...)
+				nextIdx := item.blockIdx + 1
+				q := userQueues[item.groupIdx]
+				if nextIdx < len(q.Blocks) && q.Blocks[nextIdx] != nil {
+					heap.Push(pq, userHeapItem{
+						block:      q.Blocks[nextIdx],
+						basePlasma: estimatePreverifyBasePlasma(q.Blocks[nextIdx]),
+						groupIdx:   item.groupIdx,
+						blockIdx:   nextIdx,
+					})
+				}
+			}
+		}
+	}
+
+	if len(targets) < minParallelPreverifyBlocks {
+		return preBlocks
+	}
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+
+	verdicts := make([]*verifier.PreverifiedBlock, len(targets))
+	tg, err := common.NewBoundedTaskGroup(ctx, workers)
+	if err != nil {
+		return preBlocks
+	}
+	chunkSize := (len(targets) + workers - 1) / workers
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		start := w * chunkSize
+		if start >= len(targets) {
+			break
+		}
+		end := start + chunkSize
+		if end > len(targets) {
+			end = len(targets)
+		}
+		wg.Add(1)
+		if !tg.Go(func(wctx context.Context) {
+			defer wg.Done()
+			for i := start; i < end; i++ {
+				if wctx.Err() != nil {
+					return
+				}
+				verdicts[i] = verifier.PreverifyAccountBlock(targets[i])
+			}
+		}) {
+			wg.Done()
+		}
+	}
+	wg.Wait()
+	tg.Stop()
+
+	for i, pv := range verdicts {
+		if pv != nil {
+			preBlocks[targets[i]] = pv
+		}
+	}
+	return preBlocks
 }

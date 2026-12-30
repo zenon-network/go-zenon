@@ -105,8 +105,8 @@ done
    - **Regression Test:** `TestNodeNomStoreCrashDurabilityUnderSIGKILL` in `internal/node/crash_durability_test.go` commits 3 small momentums (~3 KiB), kills the child subprocess with `SIGKILL` without calling `Stop()`, reopens the DB, and verifies zero lost momentums and exact `ChainCache` alignment.
 
 2. **Live-Tip RPC Parity Fixes (`internal/rpc/`):**
-   - `embedded.swap.getAssets` (`internal/rpc/api_embedded_ext.go`): now applies `swap.ApplyDecay(curEpoch, ...)` matching `getAssetsByKeyIdHash` and `go-zenon`.
-   - `embedded.accelerator.getAll` & `getProjectById` (`internal/rpc/api_embedded_ext.go`): returns `phases` as `[]rpcPhaseWithVotes` (`{"phase": ..., "votes": ...}`) and sorts `getAll` by `LastUpdateTimestamp` DESC with `ID` ASC tie-breaker.
+   - `embedded.swap.getAssets` (`internal/rpc/api_swap.go`): now applies `swap.ApplyDecay(curEpoch, ...)` matching `getAssetsByKeyIdHash` and `go-zenon`.
+   - `embedded.accelerator.getAll` & `getProjectById` (`internal/rpc/api_accelerator.go`): returns `phases` as `[]rpcPhaseWithVotes` (`{"phase": ..., "votes": ...}`) and sorts `getAll` by `LastUpdateTimestamp` DESC with `ID` ASC tie-breaker.
    - `ledger.getAccountInfoByAddress` (`internal/rpc/api_ledger.go`): omits `types.ZeroTokenStandard` from `balanceInfoMap` while retaining real zero-balance ZTS entries.
    - **Regression Test:** `TestLiveTipRPCParityFixes` in `internal/rpc/phase7_regression_test.go`.
 
@@ -114,9 +114,11 @@ done
 
 ## 5. Verification Summary
 
-- **2-Way Mixed Cluster (`3 go-zenon + 3 go-zenon-v1`, fixed `znnd-v1`):**
+- **2-Way Mixed Cluster (`3 go-zenon + 3 go-zenon-v1`, baseline `main`):**
   - All **10/10 phases PASS**, **`0` findings**, **`0` panics**, **`0` chain splits** across **335 verified momentums** (`ref=166, v1=168`), `360/360` ABI fuzz rounds, `72/72` RPC probes (`0` err-class diffs), `20/20` double-spend races, `+0.2 MiB` `accountPool` RSS delta, rogue libp2p quarantine confirmed, both bidirectional 3v3 reorgs (`8A` & `8B`) converged onto the exact expected winner, cold cross-sync `1..335` bit-for-bit identical in both directions, and unknown-spork halt + S-4c restart verified at `h=342/343`.
+- **2-Way Mixed Cluster (`3 go-zenon + 3 go-zenon-v1`, post-55-PR `dev` `1c6e3d8` / `v0.1.0-rc1`):**
+  - All **10/10 phases PASS (`3,327.2s`, exit code `0`)**, **`0` findings**, **`0` panics**, **`0` chain splits** across **282 verified momentums** (`ref=139, v1=142`), `360/360` ABI fuzz rounds (`338` rejected / `22` accepted), `72/72` RPC probes (`0` err-class diffs), `20/20` double-spend races, `+0.3 MiB` `accountPool` RSS delta, Dynamic Plasma congestion burst (`46/72`, `1000 → 1100`), rogue libp2p wire quarantine, `SIGKILL`/halt/quorum recovery, both bidirectional 3v3 competing-fork reorgs (`8A` & `8B`), cold cross-impl genesis sync (`1..282` bit-for-bit in both directions), and unknown-spork halt + S-4c restart verified at `h=289/290`. Followed a full live Alphanet genesis-to-tip sync (`1 → 14,783,400` in ~61m 15s, ~4,020 mom/s, `0` diffs) and `12/12` native Go fuzz targets (`20.60M` execs, `0` crashes). See [`docs/V0_1_0_RC1_VERIFICATION.md`](V0_1_0_RC1_VERIFICATION.md).
 - **3-Way Heterogeneous Cluster (`2 go-zenon + 2 go-zenon-v1 + 2 zenon-rs`, fixed `znnd-v1`, unbroken 10/10 run):**
   - **10/10 phases PASS (`3,087.9s`, exit code `0`)**, **`0` findings**, **`0` panics**, **`0` chain splits** across **252 verified momentums** (`ref=85, v1=84, rs=82`): all 3 independent implementations peered over DevP2P, switched live to libp2p, enforced all 8 sporks, brute-forced all 12 contracts + WebSocket, passed `28/28` verifier rules, `120/120` ABI fuzz rounds (`+240/240` on prior 3-way run), `72/72` RPC probes (`0` diffs), `+0.3 MiB` `accountPool` RSS delta, `8/8` (`+15/15`) double-spend races, `46/72` Dynamic Plasma congestion burst (`1000 → 1100`), rogue libp2p wire quarantine, `SIGKILL` / full-halt / quorum recovery, both bidirectional 3v3 competing-fork reorgs (`8A` & `8B`), cold cross-impl genesis sync (`1..252` bit-for-bit in both directions), and unknown-spork halt + S-4c post-halt restart check at `h=259/260`.
-- **Native Go Fuzzing (`test/fuzz`):** `12/12` targets, `52.67M+` execs, `0` crashes.
-- **Bend 2.0.40 Formal Verification (`test/bend`):** `go test -tags bendrules -count=1 ./test/bend/...` **PASS** (11/11 suites, 580 scenarios, 10,793 steps, 0 diffs).
+- **Native Go Fuzzing (`test/fuzz`):** `12/12` targets, `52.67M+` execs (baseline) + `20.60M` execs (`dev` / `v0.1.0-rc1`), `0` crashes.
+- **Bend 2.0.40 Formal Verification (`test/bend`):** `go test -tags bendrules -count=1 ./test/bend/...` **PASS** (11/11 suites, 582 scenarios, 10,834 steps, 0 diffs; `bend.yml` CI green on `v0.1.0-rc1`).

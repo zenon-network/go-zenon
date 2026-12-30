@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 24 Phase 1 laws in test/bend/storage_overlay/LAWS.bend.
+# Constructive proofs for all 14 Phase 1 laws in test/bend/storage_overlay/LAWS.bend.
 # Zero @unsafe, zero ?TODO, strict left-to-right structural termination.
 
 # =============================================================================
@@ -284,8 +284,160 @@ law nat_eq_false_of_le_succ:
 def nat_eq_false_of_le_succ(ho, h, hle):
   nat_eq_false_of_gt(1n+h, ho, Arith.nat_le_trans_lt(ho, h, 1n+h, hle, Arith.nat_lt_succ_self(h)))
 
+law nat_lt_implies_succ_le:
+  for a: Nat
+  for b: Nat
+  for hlt: {Nat.is_lt(a, b) == True{} : Bool}
+  {Nat.is_le(1n+a, b) == True{} : Bool}
+
+def nat_lt_implies_succ_le(a, b, hlt):
+  match a b:
+    case 0n 0n:
+      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(hlt))
+    case 0n 1n+bp:
+      Arith.nat_le_zero(bp)
+    case 1n+ap 0n:
+      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(hlt))
+    case 1n+ap 1n+bp:
+      nat_lt_implies_succ_le(ap, bp, hlt)
+
 # =============================================================================
-# Section 1: FlatOverlay Single-Pass Lookup & Tombstones (Laws 1-4)
+# Section 0b: Core KVStore Lookup/Put/Remove Lemmas
+# =============================================================================
+
+law store_get_cons_eq:
+  for +k: Nat
+  for v: Nat
+  for s: List<&2, M.KVEntry>
+  {M.store_get(M.KV{k, v} <> s, k) == Some{v} : Maybe<&2, Nat>}
+
+def store_get_cons_eq(k, v, s):
+  %sym_t(Nat.is_eq(k, k), Arith.nat_eq_refl(k)) : {M.pick_maybe_nat(_, v, M.store_get(s, k)) == Some{v} : Maybe<&2, Nat>}
+  {==}
+
+law store_get_cons_neq:
+  for +k1: Nat
+  for +k2: Nat
+  for v: Nat
+  for s: List<&2, M.KVEntry>
+  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
+  {M.store_get(M.KV{k1, v} <> s, k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
+
+def store_get_cons_neq(k1, k2, v, s, hne):
+  %sym_f(Nat.is_eq(k1, k2), hne) : {M.pick_maybe_nat(_, v, M.store_get(s, k2)) == M.store_get(s, k2) : Maybe<&2, Nat>}
+  {==}
+
+law store_get_remove_eq_step:
+  for hit: Bool
+  for +ek: Nat
+  for ev: Nat
+  for +k: Nat
+  for rest: List<&2, M.KVEntry>
+  for hhit: {Nat.is_eq(ek, k) == hit : Bool}
+  for ih: {M.store_get(M.store_remove(rest, k), k) == None{} : Maybe<&2, Nat>}
+  {M.store_get(M.store_remove_keep(hit, M.KV{ek, ev}, M.store_remove(rest, k)), k) == None{} : Maybe<&2, Nat>}
+
+def store_get_remove_eq_step(hit, ek, ev, k, rest, hhit, ih):
+  match hit:
+    case True{}:
+      ih
+    case False{}:
+      Equal.trans(Maybe<&2, Nat>,
+        M.store_get(M.KV{ek, ev} <> M.store_remove(rest, k), k),
+        M.store_get(M.store_remove(rest, k), k),
+        None{},
+        store_get_cons_neq(ek, k, ev, M.store_remove(rest, k), hhit),
+        ih)
+
+law store_get_remove_eq:
+  for s: List<&2, M.KVEntry>
+  for +k: Nat
+  {M.store_get(M.store_remove(s, k), k) == None{} : Maybe<&2, Nat>}
+
+def store_get_remove_eq(s, k):
+  match s:
+    case Nil{}:
+      {==}
+    case M.KV{+ek, ev} <> +rest:
+      store_get_remove_eq_step(Nat.is_eq(ek, k), ek, ev, k, rest, {==}, store_get_remove_eq(rest, k))
+
+law store_get_remove_neq_step:
+  for hit: Bool
+  for +ek: Nat
+  for ev: Nat
+  for +k1: Nat
+  for +k2: Nat
+  for rest: List<&2, M.KVEntry>
+  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
+  for hhit: {Nat.is_eq(ek, k1) == hit : Bool}
+  for ih: {M.store_get(M.store_remove(rest, k1), k2) == M.store_get(rest, k2) : Maybe<&2, Nat>}
+  {M.store_get(M.store_remove_keep(hit, M.KV{ek, ev}, M.store_remove(rest, k1)), k2) ==
+   M.store_get(M.KV{ek, ev} <> rest, k2) : Maybe<&2, Nat>}
+
+def store_get_remove_neq_step(hit, ek, ev, k1, k2, rest, hne, hhit, ih):
+  match hit:
+    case True{}:
+      ek_eq = Arith.nat_eq_to_equal(ek, k1, hhit)
+      ek_ne_k2 = Equal.trans(Bool, Nat.is_eq(ek, k2), Nat.is_eq(k1, k2), False{},
+        cong(Nat, Bool, ek, k1, x => Nat.is_eq(x, k2), ek_eq), hne)
+      Equal.trans(Maybe<&2, Nat>,
+        M.store_get(M.store_remove(rest, k1), k2),
+        M.store_get(rest, k2),
+        M.store_get(M.KV{ek, ev} <> rest, k2),
+        ih,
+        Equal.sym(Maybe<&2, Nat>, M.store_get(M.KV{ek, ev} <> rest, k2), M.store_get(rest, k2),
+          store_get_cons_neq(ek, k2, ev, rest, ek_ne_k2)))
+    case False{}:
+      cong(Maybe<&2, Nat>, Maybe<&2, Nat>,
+        M.store_get(M.store_remove(rest, k1), k2), M.store_get(rest, k2),
+        fb => M.pick_maybe_nat(Nat.is_eq(ek, k2), ev, fb), ih)
+
+law store_get_remove_neq:
+  for s: List<&2, M.KVEntry>
+  for +k1: Nat
+  for +k2: Nat
+  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
+  {M.store_get(M.store_remove(s, k1), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
+
+def store_get_remove_neq(s, k1, k2, hne):
+  match s:
+    case Nil{}:
+      {==}
+    case M.KV{+ek, +ev} <> +rest:
+      dup_k(Bool, Nat.is_eq(k1, k2), False{},
+        {M.store_get(M.store_remove(M.KV{ek, ev} <> rest, k1), k2) == M.store_get(M.KV{ek, ev} <> rest, k2) : Maybe<&2, Nat>}, hne)(h1 => h2 =>
+          store_get_remove_neq_step(Nat.is_eq(ek, k1), ek, ev, k1, k2, rest, h1, {==},
+            store_get_remove_neq(rest, k1, k2, h2)))
+
+law store_get_put_eq:
+  for s: List<&2, M.KVEntry>
+  for +k: Nat
+  for v: Nat
+  {M.store_get(M.store_put(s, k, v), k) == Some{v} : Maybe<&2, Nat>}
+
+def store_get_put_eq(s, k, v):
+  store_get_cons_eq(k, v, M.store_remove(s, k))
+
+law store_get_put_neq:
+  for +s: List<&2, M.KVEntry>
+  for +k1: Nat
+  for +k2: Nat
+  for +v: Nat
+  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
+  {M.store_get(M.store_put(s, k1, v), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
+
+def store_get_put_neq(s, k1, k2, v, hne):
+  dup_k(Bool, Nat.is_eq(k1, k2), False{},
+    {M.store_get(M.store_put(s, k1, v), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}, hne)(h1 => h2 =>
+      Equal.trans(Maybe<&2, Nat>,
+        M.store_get(M.KV{k1, v} <> M.store_remove(s, k1), k2),
+        M.store_get(M.store_remove(s, k1), k2),
+        M.store_get(s, k2),
+        store_get_cons_neq(k1, k2, v, M.store_remove(s, k1), h1),
+        store_get_remove_neq(s, k1, k2, h2)))
+
+# =============================================================================
+# Section 1: FlatOverlay Reference Map Refinement (Law 1)
 # =============================================================================
 
 law ov_lookup_cons_eq:
@@ -310,51 +462,189 @@ def ov_lookup_cons_neq(k1, k2, ov, es, hne):
   %sym_f(Nat.is_eq(k1, k2), hne) : {M.pick_maybe_ov(_, ov, M.ov_lookup(es, k2)) == M.ov_lookup(es, k2) : Maybe<&2, M.OvVal>}
   {==}
 
-def Laws.overlay_get_put_same_key(st, k, v):
-  match st:
-    case M.Ov{base, hot, entries, _, _}:
-      e = ov_lookup_cons_eq(k, M.OvPut{v}, entries)
-      cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, k), Some{M.OvPut{v}},
-        mo => M.overlay_get_dispatch(mo, hot, base, k), e)
-
-def Laws.overlay_get_put_other_key(st, k1, k2, v, hne):
-  match st:
-    case M.Ov{base, hot, entries, _, _}:
-      e = ov_lookup_cons_neq(k1, k2, M.OvPut{v}, entries, hne)
-      cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.OE{k1, M.OvPut{v}} <> entries, k2), M.ov_lookup(entries, k2),
-        mo => M.overlay_get_dispatch(mo, hot, base, k2), e)
-
-def Laws.overlay_delete_hides_base(st, k):
-  match st:
-    case M.Ov{base, hot, entries, _, _}:
-      e = ov_lookup_cons_eq(k, M.OvDel{}, entries)
-      cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, k), Some{M.OvDel{}},
-        mo => M.overlay_get_dispatch(mo, hot, base, k), e)
-
-law overlay_del_other_key:
-  for +st: M.Overlay
+law overlay_fallback_eq_ref_init_step:
+  for hit: Bool
+  for +ev: Nat
+  for +rest: List<&2, M.KVEntry>
+  for +base: List<&2, M.KVEntry>
   for +k: Nat
-  for +other: Nat
-  for hne: {Nat.is_eq(k, other) == False{} : Bool}
-  {M.overlay_get(M.overlay_delete(st, k), other) == M.overlay_get(st, other) : Maybe<&2, Nat>}
+  for ih: {M.overlay_fallback_get(rest, base, k) == M.store_get(List.append(&2, M.KVEntry, rest, base), k) : Maybe<&2, Nat>}
+  {M.overlay_fallback_hot(M.pick_maybe_nat(hit, ev, M.store_get(rest, k)), base, k) ==
+   M.pick_maybe_nat(hit, ev, M.store_get(List.append(&2, M.KVEntry, rest, base), k)) : Maybe<&2, Nat>}
 
-def overlay_del_other_key(st, k, other, hne):
-  match st:
-    case M.Ov{base, hot, entries, _, _}:
-      e = ov_lookup_cons_neq(k, other, M.OvDel{}, entries, hne)
-      cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, other), M.ov_lookup(entries, other),
-        mo => M.overlay_get_dispatch(mo, hot, base, other), e)
+def overlay_fallback_eq_ref_init_step(hit, ev, rest, base, k, ih):
+  match hit:
+    case True{}:
+      {==}
+    case False{}:
+      ih
 
-def Laws.overlay_put_after_delete_restores(st, k, v, other):
-  (Laws.overlay_get_put_same_key(M.overlay_delete(st, k), k, v),
-   hne => overlay_del_other_key(st, k, other, hne))
+law overlay_fallback_eq_ref_init:
+  for hot: List<&2, M.KVEntry>
+  for +base: List<&2, M.KVEntry>
+  for +k: Nat
+  {M.overlay_fallback_get(hot, base, k) == M.ref_get(M.ref_init(base, hot), k) : Maybe<&2, Nat>}
+
+def overlay_fallback_eq_ref_init(hot, base, k):
+  match hot:
+    case Nil{}:
+      {==}
+    case M.KV{+ek, +ev} <> +rest:
+      overlay_fallback_eq_ref_init_step(Nat.is_eq(ek, k), ev, rest, base, k,
+        overlay_fallback_eq_ref_init(rest, base, k))
+
+law overlay_put_step_ref_go:
+  for eqb: Bool
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +entries: List<&2, M.OvEntry>
+  for +ref: List<&2, M.KVEntry>
+  for +k: Nat
+  for +v: Nat
+  for +q: Nat
+  for heq: {Nat.is_eq(k, q) == eqb : Bool}
+  for h: {M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q) == M.store_get(ref, q) : Maybe<&2, Nat>}
+  {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, q), hot, base, q) ==
+   M.store_get(M.store_put(ref, k, v), q) : Maybe<&2, Nat>}
+
+def overlay_put_step_ref_go(eqb, base, hot, entries, ref, k, v, q, heq, h):
+  match eqb:
+    case True{}:
+      kq = Arith.nat_eq_to_equal(k, q, heq)
+      %kq : {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, _), hot, base, _) ==
+             M.store_get(M.store_put(ref, k, v), _) : Maybe<&2, Nat>}
+      Equal.trans(Maybe<&2, Nat>,
+        M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, k), hot, base, k),
+        Some{v},
+        M.store_get(M.store_put(ref, k, v), k),
+        cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
+          M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, k), Some{M.OvPut{v}},
+          mo => M.overlay_get_dispatch(mo, hot, base, k),
+          ov_lookup_cons_eq(k, M.OvPut{v}, entries)),
+        Equal.sym(Maybe<&2, Nat>, M.store_get(M.store_put(ref, k, v), k), Some{v},
+          store_get_put_eq(ref, k, v)))
+    case False{}:
+      dup_k(Bool, Nat.is_eq(k, q), False{},
+        {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, q), hot, base, q) ==
+         M.store_get(M.store_put(ref, k, v), q) : Maybe<&2, Nat>}, heq)(h1 => h2 =>
+          Equal.trans(Maybe<&2, Nat>,
+            M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, q), hot, base, q),
+            M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q),
+            M.store_get(M.store_put(ref, k, v), q),
+            cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
+              M.ov_lookup(M.OE{k, M.OvPut{v}} <> entries, q), M.ov_lookup(entries, q),
+              mo => M.overlay_get_dispatch(mo, hot, base, q),
+              ov_lookup_cons_neq(k, q, M.OvPut{v}, entries, h1)),
+            Equal.trans(Maybe<&2, Nat>,
+              M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q),
+              M.store_get(ref, q),
+              M.store_get(M.store_put(ref, k, v), q),
+              h,
+              Equal.sym(Maybe<&2, Nat>, M.store_get(M.store_put(ref, k, v), q), M.store_get(ref, q),
+                store_get_put_neq(ref, k, q, v, h2)))))
+
+law overlay_del_step_ref_go:
+  for eqb: Bool
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +entries: List<&2, M.OvEntry>
+  for +ref: List<&2, M.KVEntry>
+  for +k: Nat
+  for +q: Nat
+  for heq: {Nat.is_eq(k, q) == eqb : Bool}
+  for h: {M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q) == M.store_get(ref, q) : Maybe<&2, Nat>}
+  {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, q), hot, base, q) ==
+   M.store_get(M.store_delete(ref, k), q) : Maybe<&2, Nat>}
+
+def overlay_del_step_ref_go(eqb, base, hot, entries, ref, k, q, heq, h):
+  match eqb:
+    case True{}:
+      kq = Arith.nat_eq_to_equal(k, q, heq)
+      %kq : {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, _), hot, base, _) ==
+             M.store_get(M.store_delete(ref, k), _) : Maybe<&2, Nat>}
+      Equal.trans(Maybe<&2, Nat>,
+        M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, k), hot, base, k),
+        None{},
+        M.store_get(M.store_delete(ref, k), k),
+        cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
+          M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, k), Some{M.OvDel{}},
+          mo => M.overlay_get_dispatch(mo, hot, base, k),
+          ov_lookup_cons_eq(k, M.OvDel{}, entries)),
+        Equal.sym(Maybe<&2, Nat>, M.store_get(M.store_delete(ref, k), k), None{},
+          store_get_remove_eq(ref, k)))
+    case False{}:
+      dup_k(Bool, Nat.is_eq(k, q), False{},
+        {M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, q), hot, base, q) ==
+         M.store_get(M.store_delete(ref, k), q) : Maybe<&2, Nat>}, heq)(h1 => h2 =>
+          Equal.trans(Maybe<&2, Nat>,
+            M.overlay_get_dispatch(M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, q), hot, base, q),
+            M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q),
+            M.store_get(M.store_delete(ref, k), q),
+            cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
+              M.ov_lookup(M.OE{k, M.OvDel{}} <> entries, q), M.ov_lookup(entries, q),
+              mo => M.overlay_get_dispatch(mo, hot, base, q),
+              ov_lookup_cons_neq(k, q, M.OvDel{}, entries, h1)),
+            Equal.trans(Maybe<&2, Nat>,
+              M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q),
+              M.store_get(ref, q),
+              M.store_get(M.store_delete(ref, k), q),
+              h,
+              Equal.sym(Maybe<&2, Nat>, M.store_get(M.store_delete(ref, k), q), M.store_get(ref, q),
+                store_get_remove_neq(ref, k, q, h2)))))
+
+law apply_ops_ref_inv:
+  for ops: List<&2, M.OvOp>
+  for +st: M.Overlay
+  for +ref: List<&2, M.KVEntry>
+  for +q: Nat
+  for h: {M.overlay_get(st, q) == M.ref_get(ref, q) : Maybe<&2, Nat>}
+  {M.overlay_get(M.apply_overlay_ops(ops, st), q) == M.ref_get(M.apply_ref_ops(ops, ref), q) : Maybe<&2, Nat>}
+
+def apply_ops_ref_inv(ops, st, ref, q, h):
+  match ops st:
+    case Nil{} _:
+      h
+    case M.OpPut{+k, +v} <> rest M.Ov{+base, +hot, +entries, undo, cps}:
+      apply_ops_ref_inv(rest,
+        M.Ov{base, hot, M.OE{k, M.OvPut{v}} <> entries, M.Undo{k, M.ov_lookup(entries, k)} <> undo, M.bump_checkpoint(cps)},
+        M.store_put(ref, k, v), q,
+        overlay_put_step_ref_go(Nat.is_eq(k, q), base, hot, entries, ref, k, v, q, {==}, h))
+    case M.OpDel{+k} <> rest M.Ov{+base, +hot, +entries, undo, cps}:
+      apply_ops_ref_inv(rest,
+        M.Ov{base, hot, M.OE{k, M.OvDel{}} <> entries, M.Undo{k, M.ov_lookup(entries, k)} <> undo, M.bump_checkpoint(cps)},
+        M.store_delete(ref, k), q,
+        overlay_del_step_ref_go(Nat.is_eq(k, q), base, hot, entries, ref, k, q, {==}, h))
+
+law del_nonexistent_both:
+  for +base: List<&2, M.KVEntry>
+  for +k: Nat
+  for hnone: {M.store_get(base, k) == None{} : Maybe<&2, Nat>}
+  {M.store_get(M.apply_patch([M.PDel{k}], base), k) == None{} : Maybe<&2, Nat>}
+  & {M.store_get(M.apply_patch(M.compute_rollback([M.PDel{k}], base), M.apply_patch([M.PDel{k}], base)), k) == None{} : Maybe<&2, Nat>}
+
+def del_nonexistent_both(base, k, hnone):
+  p1 = store_get_remove_eq(base, k)
+  erb = cong(Maybe<&2, Nat>, List<&2, M.PatchEntry>,
+    M.store_get(base, k), None{},
+    mv => List.append(&2, M.PatchEntry, M.rb_for_del(k, mv), Nil{}), hnone)
+  p2 = Equal.trans(Maybe<&2, Nat>,
+    M.store_get(M.apply_patch(M.compute_rollback([M.PDel{k}], base), M.apply_patch([M.PDel{k}], base)), k),
+    M.store_get(M.apply_patch(Nil{}, M.store_remove(base, k)), k),
+    None{},
+    cong(List<&2, M.PatchEntry>, Maybe<&2, Nat>,
+      M.compute_rollback([M.PDel{k}], base), Nil{},
+      rb => M.store_get(M.apply_patch(rb, M.store_remove(base, k)), k), erb),
+    store_get_remove_eq(base, k))
+  (p1, p2)
+
+def Laws.overlay_refines_reference_map(base, hot, ops, k, other):
+  (apply_ops_ref_inv(ops, M.empty_overlay(base, hot), M.ref_init(base, hot), k,
+     overlay_fallback_eq_ref_init(hot, base, k)),
+   (hnone => del_nonexistent_both(base, k, hnone),
+    hne => store_get_remove_neq(base, k, other, hne)))
 
 # =============================================================================
-# Section 2: FlatOverlay Undo Log & Checkpoints (Laws 5-8)
+# Section 2: FlatOverlay Arbitrary Transaction Refinement (Law 2)
 # =============================================================================
 
 law ov_lookup_remove_eq_step:
@@ -573,161 +863,338 @@ def rewind_undo_ext_pt(n, e1, e2, u, q, h):
       rewind_undo_ext_pt(np, M.ov_restore(e1, k, prev), M.ov_restore(e2, k, prev), urest, q,
         ov_restore_ext_pt_go(Nat.is_eq(k, q), e1, e2, k, prev, q, {==}, h))
 
-law reset_ops_get_inv:
-  for ops: List<&2, M.OvOp>
-  for +b: List<&2, M.KVEntry>
-  for +h: List<&2, M.KVEntry>
-  for +e: List<&2, M.OvEntry>
-  for +u: List<&2, M.UndoEntry>
-  for +d: Nat
-  for cps: List<&2, Nat>
-  for +q: Nat
-  {M.overlay_get(M.overlay_reset(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, d <> cps})), q) ==
-   M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(M.rewind_undo(d, e, u)), q), h, b, q) : Maybe<&2, Nat>}
+law rewind_undo_u_irrel:
+  for n: Nat
+  for e1: List<&2, M.OvEntry>
+  for e2: List<&2, M.OvEntry>
+  for u: List<&2, M.UndoEntry>
+  {M.rw_undo(M.rewind_undo(n, e1, u)) == M.rw_undo(M.rewind_undo(n, e2, u)) : List<&2, M.UndoEntry>}
 
-def reset_ops_get_inv(ops, b, h, e, u, d, cps, q):
-  match ops:
-    case Nil{}:
+def rewind_undo_u_irrel(n, e1, e2, u):
+  match n u:
+    case 0n _:
       {==}
-    case M.OpPut{+ko, +vo} <> rest:
-      ih = reset_ops_get_inv(rest, b, h,
-        M.OE{ko, M.OvPut{vo}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        1n+d, cps, q)
-      step = cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.rw_entries(M.rewind_undo(d, M.ov_restore(M.OE{ko, M.OvPut{vo}} <> e, ko, M.ov_lookup(e, ko)), u)), q),
-        M.ov_lookup(M.rw_entries(M.rewind_undo(d, e, u)), q),
-        mo => M.overlay_get_dispatch(mo, h, b, q),
-        rewind_undo_ext_pt(d, M.ov_restore(M.OE{ko, M.OvPut{vo}} <> e, ko, M.ov_lookup(e, ko)), e, u, q,
-          ov_lookup_restore_after_cons(e, ko, M.OvPut{vo}, q)))
-      Equal.trans(Maybe<&2, Nat>,
-        M.overlay_get(M.overlay_reset(M.apply_overlay_ops(rest,
-          M.Ov{b, h, M.OE{ko, M.OvPut{vo}} <> e, M.Undo{ko, M.ov_lookup(e, ko)} <> u, (1n+d) <> cps})), q),
-        M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(M.rewind_undo(d, M.ov_restore(M.OE{ko, M.OvPut{vo}} <> e, ko, M.ov_lookup(e, ko)), u)), q), h, b, q),
-        M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(M.rewind_undo(d, e, u)), q), h, b, q),
-        ih, step)
-    case M.OpDel{+ko} <> rest:
-      ih = reset_ops_get_inv(rest, b, h,
-        M.OE{ko, M.OvDel{}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        1n+d, cps, q)
-      step = cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
-        M.ov_lookup(M.rw_entries(M.rewind_undo(d, M.ov_restore(M.OE{ko, M.OvDel{}} <> e, ko, M.ov_lookup(e, ko)), u)), q),
-        M.ov_lookup(M.rw_entries(M.rewind_undo(d, e, u)), q),
-        mo => M.overlay_get_dispatch(mo, h, b, q),
-        rewind_undo_ext_pt(d, M.ov_restore(M.OE{ko, M.OvDel{}} <> e, ko, M.ov_lookup(e, ko)), e, u, q,
-          ov_lookup_restore_after_cons(e, ko, M.OvDel{}, q)))
-      Equal.trans(Maybe<&2, Nat>,
-        M.overlay_get(M.overlay_reset(M.apply_overlay_ops(rest,
-          M.Ov{b, h, M.OE{ko, M.OvDel{}} <> e, M.Undo{ko, M.ov_lookup(e, ko)} <> u, (1n+d) <> cps})), q),
-        M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(M.rewind_undo(d, M.ov_restore(M.OE{ko, M.OvDel{}} <> e, ko, M.ov_lookup(e, ko)), u)), q), h, b, q),
-        M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(M.rewind_undo(d, e, u)), q), h, b, q),
-        ih, step)
+    case 1n+_ Nil{}:
+      {==}
+    case 1n+np M.Undo{+k, +prev} <> urest:
+      rewind_undo_u_irrel(np, M.ov_restore(e1, k, prev), M.ov_restore(e2, k, prev), urest)
 
-def Laws.save_reset_restores_exact_state(st, ops, k):
+law rewind_undo_nil_u:
+  for b: Nat
+  for e: List<&2, M.OvEntry>
+  {M.rewind_undo(b, e, Nil{}) == M.RW{e, Nil{}} : M.RewindRes}
+
+def rewind_undo_nil_u(b, e):
+  match b:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+law rewind_undo_add:
+  for a: Nat
+  for b: Nat
+  for e: List<&2, M.OvEntry>
+  for u: List<&2, M.UndoEntry>
+  {M.rewind_undo(Nat.add(a, b), e, u) ==
+   M.rewind_undo(b, M.rw_entries(M.rewind_undo(a, e, u)), M.rw_undo(M.rewind_undo(a, e, u))) : M.RewindRes}
+
+def rewind_undo_add(a, b, e, u):
+  match a u:
+    case 0n _:
+      {==}
+    case 1n+_ Nil{}:
+      Equal.sym(M.RewindRes, M.rewind_undo(b, e, Nil{}), M.RW{e, Nil{}}, rewind_undo_nil_u(b, e))
+    case 1n+ap M.Undo{k, prev} <> urest:
+      rewind_undo_add(ap, b, M.ov_restore(e, k, prev), urest)
+
+def tx_stack_ok(
+  cps: List<&2, Nat>,
+  stk: List<&2, List<&2, M.KVEntry>>,
+  +base: List<&2, M.KVEntry>,
+  +hot: List<&2, M.KVEntry>,
+  entries: List<&2, M.OvEntry>,
+  undo: List<&2, M.UndoEntry>,
+  +q: Nat
+) -> Type:
+  match cps stk:
+    case Nil{} Nil{}:
+      Unit
+    case d <> crest snap <> srest:
+      +rw = M.rewind_undo(d, entries, undo)
+      {M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw), q), hot, base, q) == M.store_get(snap, q) : Maybe<&2, Nat>}
+      & tx_stack_ok(crest, srest, base, hot, M.rw_entries(rw), M.rw_undo(rw), q)
+    case _ _:
+      Empty
+
+def tx_rel(st: M.Overlay, r: M.RefTx, +q: Nat) -> Type:
+  match st r:
+    case M.Ov{+base, +hot, +entries, undo, cps} M.RTx{+cur, stk}:
+      {M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q) == M.store_get(cur, q) : Maybe<&2, Nat>}
+      & tx_stack_ok(cps, stk, base, hot, entries, undo, q)
+
+law tx_stack_ok_u_rw:
+  for +cps: List<&2, Nat>
+  for +stk: List<&2, List<&2, M.KVEntry>>
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +e: List<&2, M.OvEntry>
+  for -u1: List<&2, M.UndoEntry>
+  for -u2: List<&2, M.UndoEntry>
+  for +q: Nat
+  for hu: {u1 == u2 : List<&2, M.UndoEntry>}
+  for h: tx_stack_ok(cps, stk, base, hot, e, u1, q)
+  tx_stack_ok(cps, stk, base, hot, e, u2, q)
+
+def tx_stack_ok_u_rw(cps, stk, base, hot, e, u1, u2, q, hu, h):
+  %hu : tx_stack_ok(cps, stk, base, hot, e, _, q)
+  h
+
+law tx_stack_head_rw_eq:
+  for -rw1: M.RewindRes
+  for -rw2: M.RewindRes
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +snap: List<&2, M.KVEntry>
+  for +ctail: List<&2, Nat>
+  for +stail: List<&2, List<&2, M.KVEntry>>
+  for +q: Nat
+  for erw: {rw1 == rw2 : M.RewindRes}
+  for h: ({M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw2), q), hot, base, q) == M.store_get(snap, q) : Maybe<&2, Nat>}
+          & tx_stack_ok(ctail, stail, base, hot, M.rw_entries(rw2), M.rw_undo(rw2), q))
+  ({M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw1), q), hot, base, q) == M.store_get(snap, q) : Maybe<&2, Nat>}
+   & tx_stack_ok(ctail, stail, base, hot, M.rw_entries(rw1), M.rw_undo(rw1), q))
+
+def tx_stack_head_rw_eq(rw1, rw2, base, hot, snap, ctail, stail, q, erw, h):
+  %Equal.sym(M.RewindRes, rw1, rw2, erw) : ({M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(_), q), hot, base, q) == M.store_get(snap, q) : Maybe<&2, Nat>}
+                                            & tx_stack_ok(ctail, stail, base, hot, M.rw_entries(_), M.rw_undo(_), q))
+  h
+
+law tx_stack_ok_ext:
+  for cps: List<&2, Nat>
+  for stk: List<&2, List<&2, M.KVEntry>>
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +e1: List<&2, M.OvEntry>
+  for +e2: List<&2, M.OvEntry>
+  for +u: List<&2, M.UndoEntry>
+  for +q: Nat
+  for he: {M.ov_lookup(e1, q) == M.ov_lookup(e2, q) : Maybe<&2, M.OvVal>}
+  for hstk: tx_stack_ok(cps, stk, base, hot, e1, u, q)
+  tx_stack_ok(cps, stk, base, hot, e2, u, q)
+
+def tx_stack_ok_ext(cps, stk, base, hot, e1, e2, u, q, he, hstk):
+  match cps stk:
+    case Nil{} Nil{}:
+      Unit{}
+    case +d <> +crest +snap <> +srest:
+      (hhead, htail) = hstk
+      +rw1 = M.rewind_undo(d, e1, u)
+      +rw2 = M.rewind_undo(d, e2, u)
+      he_next = rewind_undo_ext_pt(d, e1, e2, u, q, he)
+      hu_eq = rewind_undo_u_irrel(d, e1, e2, u)
+      dup_k(Maybe<&2, M.OvVal>, M.ov_lookup(M.rw_entries(rw1), q), M.ov_lookup(M.rw_entries(rw2), q),
+        {M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw2), q), hot, base, q) == M.store_get(snap, q) : Maybe<&2, Nat>}
+        & tx_stack_ok(crest, srest, base, hot, M.rw_entries(rw2), M.rw_undo(rw2), q),
+        he_next)(hn1 => hn2 =>
+          p_head = Equal.trans(Maybe<&2, Nat>,
+            M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw2), q), hot, base, q),
+            M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw1), q), hot, base, q),
+            M.store_get(snap, q),
+            Equal.sym(Maybe<&2, Nat>,
+              M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw1), q), hot, base, q),
+              M.overlay_get_dispatch(M.ov_lookup(M.rw_entries(rw2), q), hot, base, q),
+              cong(Maybe<&2, M.OvVal>, Maybe<&2, Nat>,
+                M.ov_lookup(M.rw_entries(rw1), q), M.ov_lookup(M.rw_entries(rw2), q),
+                mo => M.overlay_get_dispatch(mo, hot, base, q), hn1)),
+            hhead)
+          p_tail1 = tx_stack_ok_ext(crest, srest, base, hot, M.rw_entries(rw1), M.rw_entries(rw2), M.rw_undo(rw1), q, hn2, htail)
+          p_tail = tx_stack_ok_u_rw(crest, srest, base, hot, M.rw_entries(rw2), M.rw_undo(rw1), M.rw_undo(rw2), q, hu_eq, p_tail1)
+          (p_head, p_tail))
+    case Nil{} _ <> _:
+      hstk
+    case _ <> _ Nil{}:
+      hstk
+
+law tx_stack_ok_bump:
+  for cps: List<&2, Nat>
+  for stk: List<&2, List<&2, M.KVEntry>>
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +entries: List<&2, M.OvEntry>
+  for +undo: List<&2, M.UndoEntry>
+  for +k: Nat
+  for +ov: M.OvVal
+  for +q: Nat
+  for hstk: tx_stack_ok(cps, stk, base, hot, entries, undo, q)
+  tx_stack_ok(M.bump_checkpoint(cps), stk, base, hot,
+    M.OE{k, ov} <> entries, M.Undo{k, M.ov_lookup(entries, k)} <> undo, q)
+
+def tx_stack_ok_bump(cps, stk, base, hot, entries, undo, k, ov, q, hstk):
+  match cps stk:
+    case Nil{} Nil{}:
+      Unit{}
+    case +d <> +crest +snap <> +srest:
+      +e_res = M.ov_restore(M.OE{k, ov} <> entries, k, M.ov_lookup(entries, k))
+      he = Equal.sym(Maybe<&2, M.OvVal>, M.ov_lookup(e_res, q), M.ov_lookup(entries, q),
+        ov_lookup_restore_after_cons(entries, k, ov, q))
+      tx_stack_ok_ext(d <> crest, snap <> srest, base, hot, entries, e_res, undo, q, he, hstk)
+    case Nil{} _ <> _:
+      hstk
+    case _ <> _ Nil{}:
+      hstk
+
+law tx_reset_inv:
+  for cps: List<&2, Nat>
+  for stk: List<&2, List<&2, M.KVEntry>>
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +entries: List<&2, M.OvEntry>
+  for +undo: List<&2, M.UndoEntry>
+  for +cur: List<&2, M.KVEntry>
+  for +q: Nat
+  for hrel: tx_rel(M.Ov{base, hot, entries, undo, cps}, M.RTx{cur, stk}, q)
+  tx_rel(M.overlay_reset(M.Ov{base, hot, entries, undo, cps}), M.ref_tx_step(M.RTx{cur, stk}, M.TxReset{}), q)
+
+def tx_reset_inv(cps, stk, base, hot, entries, undo, cur, q, hrel):
+  match cps stk:
+    case Nil{} Nil{}:
+      hrel
+    case d <> crest snap <> srest:
+      (_, hstk) = hrel
+      hstk
+    case Nil{} snap <> srest:
+      (_, hempty) = hrel
+      Arith.absurd(tx_rel(M.Ov{base, hot, entries, undo, Nil{}}, M.RTx{snap, srest}, q), hempty)
+    case d <> crest Nil{}:
+      (_, hempty) = hrel
+      Arith.absurd(tx_rel(M.overlay_reset(M.Ov{base, hot, entries, undo, d <> crest}), M.RTx{cur, Nil{}}, q), hempty)
+
+law tx_done_inv:
+  for cps: List<&2, Nat>
+  for stk: List<&2, List<&2, M.KVEntry>>
+  for +base: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +entries: List<&2, M.OvEntry>
+  for +undo: List<&2, M.UndoEntry>
+  for +cur: List<&2, M.KVEntry>
+  for +q: Nat
+  for hrel: tx_rel(M.Ov{base, hot, entries, undo, cps}, M.RTx{cur, stk}, q)
+  tx_rel(M.overlay_done(M.Ov{base, hot, entries, undo, cps}), M.ref_tx_step(M.RTx{cur, stk}, M.TxDone{}), q)
+
+def tx_done_inv(cps, stk, base, hot, entries, undo, cur, q, hrel):
+  match cps stk:
+    case Nil{} Nil{}:
+      hrel
+    case +d <> Nil{} _ <> Nil{}:
+      (hcur, _) = hrel
+      (hcur, Unit{})
+    case +d <> +outer <> +ctail _ <> +snap2 <> +stail:
+      (hcur, hstk) = hrel
+      (_, hstk1) = hstk
+      +rw0 = M.rewind_undo(d, entries, undo)
+      +rw_m = M.rewind_undo(Nat.add(d, outer), entries, undo)
+      +rw1 = M.rewind_undo(outer, M.rw_entries(rw0), M.rw_undo(rw0))
+      erw = rewind_undo_add(d, outer, entries, undo)
+      (hcur, tx_stack_head_rw_eq(rw_m, rw1, base, hot, snap2, ctail, stail, q, erw, hstk1))
+    case d <> Nil{} _ <> snap2 <> stail:
+      (_, hstk) = hrel
+      (_, hempty) = hstk
+      Arith.absurd(tx_rel(M.overlay_done(M.Ov{base, hot, entries, undo, d <> Nil{}}), M.RTx{cur, snap2 <> stail}, q), hempty)
+    case d <> outer <> ctail _ <> Nil{}:
+      (_, hstk) = hrel
+      (_, hempty) = hstk
+      Arith.absurd(tx_rel(M.overlay_done(M.Ov{base, hot, entries, undo, d <> outer <> ctail}), M.RTx{cur, Nil{}}, q), hempty)
+    case Nil{} _ <> srest:
+      (_, hempty) = hrel
+      Arith.absurd(tx_rel(M.Ov{base, hot, entries, undo, Nil{}}, M.RTx{cur, srest}, q), hempty)
+    case d <> crest Nil{}:
+      (_, hempty) = hrel
+      Arith.absurd(tx_rel(M.overlay_done(M.Ov{base, hot, entries, undo, d <> crest}), M.RTx{cur, Nil{}}, q), hempty)
+
+law tx_step_inv:
+  for op: M.TxOp
+  for +st: M.Overlay
+  for +r: M.RefTx
+  for +q: Nat
+  for hrel: tx_rel(st, r, q)
+  tx_rel(M.overlay_tx_step(st, op), M.ref_tx_step(r, op), q)
+
+def tx_step_inv(op, st, r, q, hrel):
+  match op st r:
+    case M.TxPut{+k, +v} M.Ov{+base, +hot, +entries, +undo, +cps} M.RTx{+cur, +stk}:
+      (hcur, hstk) = hrel
+      (overlay_put_step_ref_go(Nat.is_eq(k, q), base, hot, entries, cur, k, v, q, {==}, hcur),
+       tx_stack_ok_bump(cps, stk, base, hot, entries, undo, k, M.OvPut{v}, q, hstk))
+    case M.TxDel{+k} M.Ov{+base, +hot, +entries, +undo, +cps} M.RTx{+cur, +stk}:
+      (hcur, hstk) = hrel
+      (overlay_del_step_ref_go(Nat.is_eq(k, q), base, hot, entries, cur, k, q, {==}, hcur),
+       tx_stack_ok_bump(cps, stk, base, hot, entries, undo, k, M.OvDel{}, q, hstk))
+    case M.TxSave{} M.Ov{+base, +hot, +entries, +undo, +cps} M.RTx{+cur, +stk}:
+      (hcur, hstk) = hrel
+      dup_k(Maybe<&2, Nat>,
+        M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q),
+        M.store_get(cur, q),
+        {M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q) == M.store_get(cur, q) : Maybe<&2, Nat>}
+        & ({M.overlay_get_dispatch(M.ov_lookup(entries, q), hot, base, q) == M.store_get(cur, q) : Maybe<&2, Nat>}
+           & tx_stack_ok(cps, stk, base, hot, entries, undo, q)),
+        hcur)(hc1 => hc2 => (hc1, (hc2, hstk)))
+    case M.TxReset{} M.Ov{+base, +hot, +entries, +undo, cps} M.RTx{+cur, stk}:
+      tx_reset_inv(cps, stk, base, hot, entries, undo, cur, q, hrel)
+    case M.TxDone{} M.Ov{+base, +hot, +entries, +undo, cps} M.RTx{+cur, stk}:
+      tx_done_inv(cps, stk, base, hot, entries, undo, cur, q, hrel)
+
+law tx_run_inv:
+  for txs: List<&2, M.TxOp>
+  for +st: M.Overlay
+  for +r: M.RefTx
+  for +q: Nat
+  for hrel: tx_rel(st, r, q)
+  tx_rel(M.overlay_tx_run(txs, st), M.ref_tx_run(txs, r), q)
+
+def tx_run_inv(txs, st, r, q, hrel):
+  match txs:
+    case Nil{}:
+      hrel
+    case +op <> rest:
+      tx_run_inv(rest, M.overlay_tx_step(st, op), M.ref_tx_step(r, op), q,
+        tx_step_inv(op, st, r, q, hrel))
+
+law tx_rel_get:
+  for st: M.Overlay
+  for r: M.RefTx
+  for +q: Nat
+  for hrel: tx_rel(st, r, q)
+  {M.overlay_get(st, q) == M.ref_tx_get(r, q) : Maybe<&2, Nat>}
+
+def tx_rel_get(st, r, q, hrel):
+  match st r:
+    case M.Ov{_, _, _, _, _} M.RTx{_, _}:
+      (hcur, _) = hrel
+      hcur
+
+law overlay_reset_no_checkpoint:
+  for st: M.Overlay
+  for hcps: {M.ov_checkpoints(st) == Nil{} : List<&2, Nat>}
+  {M.overlay_reset(st) == st : M.Overlay}
+
+def overlay_reset_no_checkpoint(st, hcps):
   match st:
     case M.Ov{b, h, e, u, cps}:
-      reset_ops_get_inv(ops, b, h, e, u, 0n, cps, k)
-
-law done_ops_get_inv:
-  for ops: List<&2, M.OvOp>
-  for +b: List<&2, M.KVEntry>
-  for +h: List<&2, M.KVEntry>
-  for +e: List<&2, M.OvEntry>
-  for +u: List<&2, M.UndoEntry>
-  for +d: Nat
-  for cps1: List<&2, Nat>
-  for cps2: List<&2, Nat>
-  for +q: Nat
-  {M.overlay_get(M.overlay_done(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, d <> cps1})), q) ==
-   M.overlay_get(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, cps2}), q) : Maybe<&2, Nat>}
-
-def done_ops_get_inv(ops, b, h, e, u, d, cps1, cps2, q):
-  match ops:
-    case Nil{}:
+      %Equal.sym(List<&2, Nat>, cps, Nil{}, hcps) : {M.overlay_reset(M.Ov{b, h, e, u, _}) == M.Ov{b, h, e, u, _} : M.Overlay}
       {==}
-    case M.OpPut{+ko, vo} <> rest:
-      done_ops_get_inv(rest, b, h,
-        M.OE{ko, M.OvPut{vo}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        1n+d, cps1, M.bump_checkpoint(cps2), q)
-    case M.OpDel{+ko} <> rest:
-      done_ops_get_inv(rest, b, h,
-        M.OE{ko, M.OvDel{}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        1n+d, cps1, M.bump_checkpoint(cps2), q)
 
-def Laws.save_done_commits_exact_writes(st, ops, k):
-  match st:
-    case M.Ov{b, h, e, u, +cps}:
-      done_ops_get_inv(ops, b, h, e, u, 0n, cps, cps, k)
-
-law reset_nil_cps_inv:
-  for ops: List<&2, M.OvOp>
-  for +b: List<&2, M.KVEntry>
-  for +h: List<&2, M.KVEntry>
-  for +e: List<&2, M.OvEntry>
-  for +u: List<&2, M.UndoEntry>
-  {M.overlay_reset(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, Nil{}})) ==
-   M.apply_overlay_ops(ops, M.Ov{b, h, e, u, Nil{}}) : M.Overlay}
-
-def reset_nil_cps_inv(ops, b, h, e, u):
-  match ops:
-    case Nil{}:
-      {==}
-    case M.OpPut{+ko, vo} <> rest:
-      reset_nil_cps_inv(rest, b, h,
-        M.OE{ko, M.OvPut{vo}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u)
-    case M.OpDel{+ko} <> rest:
-      reset_nil_cps_inv(rest, b, h,
-        M.OE{ko, M.OvDel{}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u)
-
-def Laws.reset_without_save_is_noop(base, hot, ops):
-  reset_nil_cps_inv(ops, base, hot, Nil{}, Nil{})
-
-law ops_get_cps_irrel:
-  for ops: List<&2, M.OvOp>
-  for +b: List<&2, M.KVEntry>
-  for +h: List<&2, M.KVEntry>
-  for +e: List<&2, M.OvEntry>
-  for +u: List<&2, M.UndoEntry>
-  for cps1: List<&2, Nat>
-  for cps2: List<&2, Nat>
-  for +q: Nat
-  {M.overlay_get(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, cps1}), q) ==
-   M.overlay_get(M.apply_overlay_ops(ops, M.Ov{b, h, e, u, cps2}), q) : Maybe<&2, Nat>}
-
-def ops_get_cps_irrel(ops, b, h, e, u, cps1, cps2, q):
-  match ops:
-    case Nil{}:
-      {==}
-    case M.OpPut{+ko, vo} <> rest:
-      ops_get_cps_irrel(rest, b, h,
-        M.OE{ko, M.OvPut{vo}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        M.bump_checkpoint(cps1), M.bump_checkpoint(cps2), q)
-    case M.OpDel{+ko} <> rest:
-      ops_get_cps_irrel(rest, b, h,
-        M.OE{ko, M.OvDel{}} <> e,
-        M.Undo{ko, M.ov_lookup(e, ko)} <> u,
-        M.bump_checkpoint(cps1), M.bump_checkpoint(cps2), q)
-
-def Laws.nested_save_reset_preserves_outer_writes(st, ops1, ops2, k):
-  match st:
-    case M.Ov{+b, +h, +e, +u, +cps}:
-      +mid = M.apply_overlay_ops(ops1, M.overlay_save(M.Ov{b, h, e, u, cps}))
-      e1 = Laws.save_reset_restores_exact_state(mid, ops2, k)
-      e2 = ops_get_cps_irrel(ops1, b, h, e, u, 0n <> cps, cps, k)
-      Equal.trans(Maybe<&2, Nat>,
-        M.overlay_get(M.overlay_reset(M.apply_overlay_ops(ops2, M.overlay_save(mid))), k),
-        M.overlay_get(mid, k),
-        M.overlay_get(M.apply_overlay_ops(ops1, M.Ov{b, h, e, u, cps}), k),
-        e1, e2)
+def Laws.overlay_transactions_exact(base, hot, txs, k, st):
+  (tx_rel_get(
+     M.overlay_tx_run(txs, M.empty_overlay(base, hot)),
+     M.ref_tx_run(txs, M.ref_tx_init(base, hot)),
+     k,
+     tx_run_inv(txs, M.empty_overlay(base, hot), M.ref_tx_init(base, hot), k,
+       (overlay_fallback_eq_ref_init(hot, base, k), Unit{}))),
+   hcps => overlay_reset_no_checkpoint(st, hcps))
 
 # =============================================================================
-# Section 3: Canonical Sorted Patch, Deduplication & SetFrontier (Laws 9-12)
+# Section 3: Canonical Sorted Patch, Deduplication & SetFrontier (Laws 3-5)
 # =============================================================================
 
 def patch_no_dups(p: List<&2, M.PatchEntry>) -> Bool:
@@ -1147,13 +1614,7 @@ def changes_comm_2(base, hot, k1, v1, k2, v2, hne):
                   M.sort_patch(M.PPut{k1, v1} <> M.ov_entries_dedup_step(Bool.or(_, False{}), M.PPut{k2, v2}, k2, [k1], s => Nil{})) : List<&2, M.PatchEntry>}
           changes_comm_2_go(Nat.is_lt(k1, k2), k1, v1, k2, v2, h1b, {==})))
 
-def Laws.changes_dump_sorted_canonical(st, base, hot, k1, v1, k2, v2):
-  match st:
-    case M.Ov{_, _, +entries, _, _}:
-      (sort_strictly_sorted(M.ov_entries_dedup_go(entries, Nil{}), dedup_no_dups(entries, Nil{})),
-       hne => changes_comm_2(base, hot, k1, v1, k2, v2, hne))
-
-# Law 10: Deduplication on overwrite
+# Deduplication on overwrite helpers (Law 3)
 law patch_count_zero_of_absent:
   for ps: List<&2, M.PatchEntry>
   for +k: Nat
@@ -1301,59 +1762,259 @@ def overwrite_dedup_eq(k, v1, v2, es):
          M.PPut{k, v2} <> M.ov_entries_dedup_go(es, [k]) : List<&2, M.PatchEntry>}
   {==}
 
-def Laws.changes_deduplicates_overwrite(st, k, v1, v2):
+law insert_lookup_other_step:
+  for lt: Bool
+  for +e: M.PatchEntry
+  for +h: M.PatchEntry
+  for +t: List<&2, M.PatchEntry>
+  for +k: Nat
+  for hne: {Nat.is_eq(M.pe_key(e), k) == False{} : Bool}
+  for ih: {M.patch_lookup(M.insert_patch_entry(t, e), k) == M.patch_lookup(t, k) : M.PatchLookup}
+  {M.patch_lookup(M.insert_patch_step(lt, e, h, t, M.insert_patch_entry(t, e)), k) ==
+   M.pick_patch_lookup(Nat.is_eq(M.pe_key(h), k), h, M.patch_lookup(t, k)) : M.PatchLookup}
+
+def insert_lookup_other_step(lt, e, h, t, k, hne, ih):
+  match lt:
+    case True{}:
+      %sym_f(Nat.is_eq(M.pe_key(e), k), hne) : {M.pick_patch_lookup(_, e, M.pick_patch_lookup(Nat.is_eq(M.pe_key(h), k), h, M.patch_lookup(t, k))) == M.pick_patch_lookup(Nat.is_eq(M.pe_key(h), k), h, M.patch_lookup(t, k)) : M.PatchLookup}
+      {==}
+    case False{}:
+      cong(M.PatchLookup, M.PatchLookup,
+        M.patch_lookup(M.insert_patch_entry(t, e), k), M.patch_lookup(t, k),
+        fb => M.pick_patch_lookup(Nat.is_eq(M.pe_key(h), k), h, fb), ih)
+
+law insert_lookup_other:
+  for ps: List<&2, M.PatchEntry>
+  for +e: M.PatchEntry
+  for +k: Nat
+  for hne: {Nat.is_eq(M.pe_key(e), k) == False{} : Bool}
+  {M.patch_lookup(M.insert_patch_entry(ps, e), k) == M.patch_lookup(ps, k) : M.PatchLookup}
+
+def insert_lookup_other(ps, e, k, hne):
+  match ps:
+    case Nil{}:
+      %sym_f(Nat.is_eq(M.pe_key(e), k), hne) : {M.pick_patch_lookup(_, e, M.PNone{}) == M.PNone{} : M.PatchLookup}
+      {==}
+    case +h <> +t:
+      dup_k(Bool, Nat.is_eq(M.pe_key(e), k), False{},
+        {M.patch_lookup(M.insert_patch_entry(h <> t, e), k) == M.patch_lookup(h <> t, k) : M.PatchLookup},
+        hne)(h1 => h2 =>
+          insert_lookup_other_step(Nat.is_lt(M.pe_key(e), M.pe_key(h)), e, h, t, k, h1, insert_lookup_other(t, e, k, h2)))
+
+law sort_lookup_no_dups_step:
+  for eqb: Bool
+  for +e: M.PatchEntry
+  for +rest: List<&2, M.PatchEntry>
+  for +k: Nat
+  for heq: {Nat.is_eq(M.pe_key(e), k) == eqb : Bool}
+  for habs: {M.patch_has_key(rest, M.pe_key(e)) == False{} : Bool}
+  for ih: {M.patch_lookup(M.sort_patch(rest), k) == M.patch_lookup(rest, k) : M.PatchLookup}
+  {M.patch_lookup(M.insert_patch_entry(M.sort_patch(rest), e), k) ==
+   M.pick_patch_lookup(eqb, e, M.patch_lookup(rest, k)) : M.PatchLookup}
+
+def sort_lookup_no_dups_step(eqb, e, rest, k, heq, habs, ih):
+  match eqb:
+    case True{}:
+      dup_k(Bool, Nat.is_eq(M.pe_key(e), k), True{},
+        {M.patch_lookup(M.insert_patch_entry(M.sort_patch(rest), e), k) == M.pe_to_lookup(e) : M.PatchLookup},
+        heq)(h1 => h2 =>
+          eq_ek = Arith.nat_eq_to_equal(M.pe_key(e), k, h1)
+          habs_k = Equal.trans(Bool, M.patch_has_key(M.sort_patch(rest), k), M.patch_has_key(rest, k), False{},
+            sort_has_key(rest, k),
+            Equal.trans(Bool, M.patch_has_key(rest, k), M.patch_has_key(rest, M.pe_key(e)), False{},
+              cong(Nat, Bool, k, M.pe_key(e), x => M.patch_has_key(rest, x), Equal.sym(Nat, M.pe_key(e), k, eq_ek)),
+              habs))
+          insert_lookup_same(M.sort_patch(rest), e, k, h2, habs_k))
+    case False{}:
+      Equal.trans(M.PatchLookup,
+        M.patch_lookup(M.insert_patch_entry(M.sort_patch(rest), e), k),
+        M.patch_lookup(M.sort_patch(rest), k),
+        M.patch_lookup(rest, k),
+        insert_lookup_other(M.sort_patch(rest), e, k, heq),
+        ih)
+
+law sort_lookup_no_dups:
+  for ps: List<&2, M.PatchEntry>
+  for +k: Nat
+  for hnd: {patch_no_dups(ps) == True{} : Bool}
+  {M.patch_lookup(M.sort_patch(ps), k) == M.patch_lookup(ps, k) : M.PatchLookup}
+
+def sort_lookup_no_dups(ps, k, hnd):
+  match ps:
+    case Nil{}:
+      {==}
+    case +e <> +rest:
+      and_k(Bool.not(M.patch_has_key(rest, M.pe_key(e))), patch_no_dups(rest),
+        {M.patch_lookup(M.sort_patch(e <> rest), k) == M.patch_lookup(e <> rest, k) : M.PatchLookup},
+        hnd)(hnot => hnd_r =>
+          habs = bool_not_true_eq_false(M.patch_has_key(rest, M.pe_key(e)), hnot)
+          sort_lookup_no_dups_step(Nat.is_eq(M.pe_key(e), k), e, rest, k, {==}, habs, sort_lookup_no_dups(rest, k, hnd_r)))
+
+law ov_to_patch_lookup_eq:
+  for k: Nat
+  for ov: M.OvVal
+  {M.pe_to_lookup(M.ov_entry_to_patch(M.OE{k, ov})) == M.ov_val_to_patch_lookup(Some{ov}) : M.PatchLookup}
+
+def ov_to_patch_lookup_eq(k, ov):
+  match ov:
+    case M.OvPut{v}:
+      {==}
+    case M.OvDel{}:
+      {==}
+
+law pe_key_of_ov_entry:
+  for k: Nat
+  for ov: M.OvVal
+  {M.pe_key(M.ov_entry_to_patch(M.OE{k, ov})) == k : Nat}
+
+def pe_key_of_ov_entry(k, ov):
+  match ov:
+    case M.OvPut{_}:
+      {==}
+    case M.OvDel{}:
+      {==}
+
+law dedup_lookup_step:
+  for eqb: Bool
+  for hit: Bool
+  for +ek: Nat
+  for +ov: M.OvVal
+  for +rest: List<&2, M.OvEntry>
+  for +seen: List<&2, Nat>
+  for +k: Nat
+  for heq: {Nat.is_eq(ek, k) == eqb : Bool}
+  for hhit: {M.nat_mem(seen, ek) == hit : Bool}
+  for hnm: {M.nat_mem(seen, k) == False{} : Bool}
+  for ih_same: ({M.nat_mem(seen, k) == False{} : Bool}) ->
+               {M.patch_lookup(M.ov_entries_dedup_go(rest, seen), k) == M.ov_val_to_patch_lookup(M.ov_lookup(rest, k)) : M.PatchLookup}
+  for ih_cons: ({M.nat_mem(ek <> seen, k) == False{} : Bool}) ->
+               {M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k) == M.ov_val_to_patch_lookup(M.ov_lookup(rest, k)) : M.PatchLookup}
+  {M.patch_lookup(M.ov_entries_dedup_step(hit, M.ov_entry_to_patch(M.OE{ek, ov}), ek, seen, s => M.ov_entries_dedup_go(rest, s)), k)
+   == M.ov_val_to_patch_lookup(M.pick_maybe_ov(eqb, ov, M.ov_lookup(rest, k))) : M.PatchLookup}
+
+def dedup_lookup_step(eqb, hit, ek, ov, rest, seen, k, heq, hhit, hnm, ih_same, ih_cons):
+  match eqb hit:
+    case True{} True{}:
+      eq_ek = Arith.nat_eq_to_equal(ek, k, heq)
+      h_contra = Equal.trans(Bool, True{}, M.nat_mem(seen, ek), False{},
+        Equal.sym(Bool, M.nat_mem(seen, ek), True{}, hhit),
+        Equal.trans(Bool, M.nat_mem(seen, ek), M.nat_mem(seen, k), False{},
+          cong(Nat, Bool, ek, k, x => M.nat_mem(seen, x), eq_ek), hnm))
+      Arith.absurd(
+        {M.patch_lookup(M.ov_entries_dedup_go(rest, seen), k) == M.ov_val_to_patch_lookup(Some{ov}) : M.PatchLookup},
+        Arith.bool_true_ne_false(h_contra))
+    case True{} False{}:
+      e_pe_eq = Equal.trans(Bool, Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), Nat.is_eq(ek, k), True{},
+        cong(Nat, Bool, M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), ek, x => Nat.is_eq(x, k), pe_key_of_ov_entry(ek, ov)),
+        heq)
+      Equal.trans(M.PatchLookup,
+        M.pick_patch_lookup(Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), M.ov_entry_to_patch(M.OE{ek, ov}), M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k)),
+        M.pe_to_lookup(M.ov_entry_to_patch(M.OE{ek, ov})),
+        M.ov_val_to_patch_lookup(Some{ov}),
+        cong(Bool, M.PatchLookup, Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), True{},
+          b => M.pick_patch_lookup(b, M.ov_entry_to_patch(M.OE{ek, ov}), M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k)),
+          e_pe_eq),
+        ov_to_patch_lookup_eq(ek, ov))
+    case False{} True{}:
+      ih_same(hnm)
+    case False{} False{}:
+      dup_k(Bool, Nat.is_eq(ek, k), False{},
+        {M.patch_lookup(M.ov_entry_to_patch(M.OE{ek, ov}) <> M.ov_entries_dedup_go(rest, ek <> seen), k) == M.ov_val_to_patch_lookup(M.ov_lookup(rest, k)) : M.PatchLookup},
+        heq)(h1 => h2 =>
+          e_pe_ne = Equal.trans(Bool, Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), Nat.is_eq(ek, k), False{},
+            cong(Nat, Bool, M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), ek, x => Nat.is_eq(x, k), pe_key_of_ov_entry(ek, ov)),
+            h1)
+          hnm2 = Equal.trans(Bool, Bool.or(Nat.is_eq(ek, k), M.nat_mem(seen, k)), Bool.or(False{}, M.nat_mem(seen, k)), False{},
+            cong(Bool, Bool, Nat.is_eq(ek, k), False{}, b => Bool.or(b, M.nat_mem(seen, k)), h2),
+            hnm)
+          Equal.trans(M.PatchLookup,
+            M.pick_patch_lookup(Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), M.ov_entry_to_patch(M.OE{ek, ov}), M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k)),
+            M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k),
+            M.ov_val_to_patch_lookup(M.ov_lookup(rest, k)),
+            cong(Bool, M.PatchLookup, Nat.is_eq(M.pe_key(M.ov_entry_to_patch(M.OE{ek, ov})), k), False{},
+              b => M.pick_patch_lookup(b, M.ov_entry_to_patch(M.OE{ek, ov}), M.patch_lookup(M.ov_entries_dedup_go(rest, ek <> seen), k)),
+              e_pe_ne),
+            ih_cons(hnm2)))
+
+law dedup_lookup_eq_ov:
+  for es: List<&2, M.OvEntry>
+  for +seen: List<&2, Nat>
+  for +k: Nat
+  for hnm: {M.nat_mem(seen, k) == False{} : Bool}
+  {M.patch_lookup(M.ov_entries_dedup_go(es, seen), k) == M.ov_val_to_patch_lookup(M.ov_lookup(es, k)) : M.PatchLookup}
+
+def dedup_lookup_eq_ov(es, seen, k, hnm):
+  match es:
+    case Nil{}:
+      {==}
+    case M.OE{+ek, +ov} <> +rest:
+      dedup_lookup_step(Nat.is_eq(ek, k), M.nat_mem(seen, ek), ek, ov, rest, seen, k, {==}, {==}, hnm,
+        h => dedup_lookup_eq_ov(rest, seen, k, h),
+        h => dedup_lookup_eq_ov(rest, ek <> seen, k, h))
+
+def Laws.changes_canonical_sorted_dedup(st, base, hot, k, k1, v1, k2, v2):
   match st:
     case M.Ov{_, _, +entries, _, _}:
-      +tail = M.ov_entries_dedup_go(entries, [k])
-      hmem = bool_or_intro_l(Nat.is_eq(k, k), False{}, Arith.nat_eq_refl(k))
-      habs_tail = dedup_seen_absent(entries, [k], k, hmem)
-      ed = overwrite_dedup_eq(k, v1, v2, entries)
-      dup_k(Bool, M.patch_has_key(tail, k), False{},
-        {M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k) == 1n : Nat}
-        & {M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k) == M.FoundPut{v2} : M.PatchLookup},
-        habs_tail)(ht1 => ht2 =>
-          dup_k(List<&2, M.PatchEntry>,
-            M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{}),
-            M.PPut{k, v2} <> tail,
-            {M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k) == 1n : Nat}
-            & {M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k) == M.FoundPut{v2} : M.PatchLookup},
-            ed)(ed1 => ed2 =>
-              p_cnt = Equal.trans(Nat,
-                M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k),
-                M.patch_count_key(M.sort_patch(M.PPut{k, v2} <> tail), k),
-                1n,
-                cong(List<&2, M.PatchEntry>, Nat,
-                  M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{}),
-                  M.PPut{k, v2} <> tail,
-                  xs => M.patch_count_key(M.sort_patch(xs), k), ed1),
-                Equal.trans(Nat,
-                  M.patch_count_key(M.sort_patch(M.PPut{k, v2} <> tail), k),
-                  M.patch_count_key(M.PPut{k, v2} <> tail, k),
-                  1n,
-                  sort_count_key(M.PPut{k, v2} <> tail, k),
-                  Equal.trans(Nat,
-                    M.patch_count_step(Nat.is_eq(k, k), M.patch_count_key(tail, k)),
-                    1n+M.patch_count_key(tail, k),
-                    1n,
-                    cong(Bool, Nat, Nat.is_eq(k, k), True{},
-                      b => M.patch_count_step(b, M.patch_count_key(tail, k)), Arith.nat_eq_refl(k)),
-                    cong(Nat, Nat, M.patch_count_key(tail, k), 0n, x => 1n+x,
-                      patch_count_zero_of_absent(tail, k, ht1)))))
-              habs_sorted = Equal.trans(Bool,
-                M.patch_has_key(M.sort_patch(tail), k), M.patch_has_key(tail, k), False{},
-                sort_has_key(tail, k), ht2)
-              p_look = Equal.trans(M.PatchLookup,
-                M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{})), k),
-                M.patch_lookup(M.sort_patch(M.PPut{k, v2} <> tail), k),
-                M.FoundPut{v2},
-                cong(List<&2, M.PatchEntry>, M.PatchLookup,
-                  M.ov_entries_dedup_go(M.OE{k, M.OvPut{v2}} <> M.OE{k, M.OvPut{v1}} <> entries, Nil{}),
-                  M.PPut{k, v2} <> tail,
-                  xs => M.patch_lookup(M.sort_patch(xs), k), ed2),
-                insert_lookup_same(M.sort_patch(tail), M.PPut{k, v2}, k, Arith.nat_eq_refl(k), habs_sorted))
-              (p_cnt, p_look)))
+      p_sorted = sort_strictly_sorted(M.ov_entries_dedup_go(entries, Nil{}), dedup_no_dups(entries, Nil{}))
+      p_ref = Equal.trans(M.PatchLookup,
+        M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(entries, Nil{})), k),
+        M.patch_lookup(M.ov_entries_dedup_go(entries, Nil{}), k),
+        M.ov_val_to_patch_lookup(M.ov_lookup(entries, k)),
+        sort_lookup_no_dups(M.ov_entries_dedup_go(entries, Nil{}), k, dedup_no_dups(entries, Nil{})),
+        dedup_lookup_eq_ov(entries, Nil{}, k, {==}))
+      +tail = M.ov_entries_dedup_go(entries, [k1])
+      hmem = bool_or_intro_l(Nat.is_eq(k1, k1), False{}, Arith.nat_eq_refl(k1))
+      habs_tail = dedup_seen_absent(entries, [k1], k1, hmem)
+      ed = overwrite_dedup_eq(k1, v1, v2, entries)
+      (p_sorted,
+       (p_ref,
+        (hne => changes_comm_2(base, hot, k1, v1, k2, v2, hne),
+         dup_k(Bool, M.patch_has_key(tail, k1), False{},
+           {M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1) == 1n : Nat}
+           & {M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1) == M.FoundPut{v2} : M.PatchLookup},
+           habs_tail)(ht1 => ht2 =>
+             dup_k(List<&2, M.PatchEntry>,
+               M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{}),
+               M.PPut{k1, v2} <> tail,
+               {M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1) == 1n : Nat}
+               & {M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1) == M.FoundPut{v2} : M.PatchLookup},
+               ed)(ed1 => ed2 =>
+                 p_cnt = Equal.trans(Nat,
+                   M.patch_count_key(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1),
+                   M.patch_count_key(M.sort_patch(M.PPut{k1, v2} <> tail), k1),
+                   1n,
+                   cong(List<&2, M.PatchEntry>, Nat,
+                     M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{}),
+                     M.PPut{k1, v2} <> tail,
+                     xs => M.patch_count_key(M.sort_patch(xs), k1), ed1),
+                   Equal.trans(Nat,
+                     M.patch_count_key(M.sort_patch(M.PPut{k1, v2} <> tail), k1),
+                     M.patch_count_key(M.PPut{k1, v2} <> tail, k1),
+                     1n,
+                     sort_count_key(M.PPut{k1, v2} <> tail, k1),
+                     Equal.trans(Nat,
+                       M.patch_count_step(Nat.is_eq(k1, k1), M.patch_count_key(tail, k1)),
+                       1n+M.patch_count_key(tail, k1),
+                       1n,
+                       cong(Bool, Nat, Nat.is_eq(k1, k1), True{},
+                         b => M.patch_count_step(b, M.patch_count_key(tail, k1)), Arith.nat_eq_refl(k1)),
+                       cong(Nat, Nat, M.patch_count_key(tail, k1), 0n, x => 1n+x,
+                         patch_count_zero_of_absent(tail, k1, ht1)))))
+                 habs_sorted = Equal.trans(Bool,
+                   M.patch_has_key(M.sort_patch(tail), k1), M.patch_has_key(tail, k1), False{},
+                   sort_has_key(tail, k1), ht2)
+                 p_look = Equal.trans(M.PatchLookup,
+                   M.patch_lookup(M.sort_patch(M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{})), k1),
+                   M.patch_lookup(M.sort_patch(M.PPut{k1, v2} <> tail), k1),
+                   M.FoundPut{v2},
+                   cong(List<&2, M.PatchEntry>, M.PatchLookup,
+                     M.ov_entries_dedup_go(M.OE{k1, M.OvPut{v2}} <> M.OE{k1, M.OvPut{v1}} <> entries, Nil{}),
+                     M.PPut{k1, v2} <> tail,
+                     xs => M.patch_lookup(M.sort_patch(xs), k1), ed2),
+                   insert_lookup_same(M.sort_patch(tail), M.PPut{k1, v2}, k1, Arith.nat_eq_refl(k1), habs_sorted))
+                 (p_cnt, p_look))))))
 
-# Laws 11 & 12: SetFrontier filter properties
+# Laws 4 & 5: SetFrontier filter properties
 law nat_eq_false_of_pred_diff:
   for eqb: Bool
   for +a: Nat
@@ -1479,139 +2140,8 @@ def Laws.momentum_changes_includes_account_set_frontier(st, k):
    hacct => filter_own_sf_preserves(M.overlay_changes(st), k, acct_sf_not_own_sf(k, hacct)))
 
 # =============================================================================
-# Section 4: VersionedStore, Rollback Left-Inverse, Native Delete, Pop, HotCache (Laws 13-19)
+# Section 4: VersionedStore, Rollback Left-Inverse, Native Delete, Pop, HotCache (Laws 6-10)
 # =============================================================================
-
-law store_get_cons_eq:
-  for +k: Nat
-  for v: Nat
-  for s: List<&2, M.KVEntry>
-  {M.store_get(M.KV{k, v} <> s, k) == Some{v} : Maybe<&2, Nat>}
-
-def store_get_cons_eq(k, v, s):
-  %sym_t(Nat.is_eq(k, k), Arith.nat_eq_refl(k)) : {M.pick_maybe_nat(_, v, M.store_get(s, k)) == Some{v} : Maybe<&2, Nat>}
-  {==}
-
-law store_get_cons_neq:
-  for +k1: Nat
-  for +k2: Nat
-  for v: Nat
-  for s: List<&2, M.KVEntry>
-  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
-  {M.store_get(M.KV{k1, v} <> s, k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
-
-def store_get_cons_neq(k1, k2, v, s, hne):
-  %sym_f(Nat.is_eq(k1, k2), hne) : {M.pick_maybe_nat(_, v, M.store_get(s, k2)) == M.store_get(s, k2) : Maybe<&2, Nat>}
-  {==}
-
-law store_get_remove_eq_step:
-  for hit: Bool
-  for +ek: Nat
-  for ev: Nat
-  for +k: Nat
-  for rest: List<&2, M.KVEntry>
-  for hhit: {Nat.is_eq(ek, k) == hit : Bool}
-  for ih: {M.store_get(M.store_remove(rest, k), k) == None{} : Maybe<&2, Nat>}
-  {M.store_get(M.store_remove_keep(hit, M.KV{ek, ev}, M.store_remove(rest, k)), k) == None{} : Maybe<&2, Nat>}
-
-def store_get_remove_eq_step(hit, ek, ev, k, rest, hhit, ih):
-  match hit:
-    case True{}:
-      ih
-    case False{}:
-      Equal.trans(Maybe<&2, Nat>,
-        M.store_get(M.KV{ek, ev} <> M.store_remove(rest, k), k),
-        M.store_get(M.store_remove(rest, k), k),
-        None{},
-        store_get_cons_neq(ek, k, ev, M.store_remove(rest, k), hhit),
-        ih)
-
-law store_get_remove_eq:
-  for s: List<&2, M.KVEntry>
-  for +k: Nat
-  {M.store_get(M.store_remove(s, k), k) == None{} : Maybe<&2, Nat>}
-
-def store_get_remove_eq(s, k):
-  match s:
-    case Nil{}:
-      {==}
-    case M.KV{+ek, ev} <> +rest:
-      store_get_remove_eq_step(Nat.is_eq(ek, k), ek, ev, k, rest, {==}, store_get_remove_eq(rest, k))
-
-law store_get_remove_neq_step:
-  for hit: Bool
-  for +ek: Nat
-  for ev: Nat
-  for +k1: Nat
-  for +k2: Nat
-  for rest: List<&2, M.KVEntry>
-  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
-  for hhit: {Nat.is_eq(ek, k1) == hit : Bool}
-  for ih: {M.store_get(M.store_remove(rest, k1), k2) == M.store_get(rest, k2) : Maybe<&2, Nat>}
-  {M.store_get(M.store_remove_keep(hit, M.KV{ek, ev}, M.store_remove(rest, k1)), k2) ==
-   M.store_get(M.KV{ek, ev} <> rest, k2) : Maybe<&2, Nat>}
-
-def store_get_remove_neq_step(hit, ek, ev, k1, k2, rest, hne, hhit, ih):
-  match hit:
-    case True{}:
-      ek_eq = Arith.nat_eq_to_equal(ek, k1, hhit)
-      ek_ne_k2 = Equal.trans(Bool, Nat.is_eq(ek, k2), Nat.is_eq(k1, k2), False{},
-        cong(Nat, Bool, ek, k1, x => Nat.is_eq(x, k2), ek_eq), hne)
-      Equal.trans(Maybe<&2, Nat>,
-        M.store_get(M.store_remove(rest, k1), k2),
-        M.store_get(rest, k2),
-        M.store_get(M.KV{ek, ev} <> rest, k2),
-        ih,
-        Equal.sym(Maybe<&2, Nat>, M.store_get(M.KV{ek, ev} <> rest, k2), M.store_get(rest, k2),
-          store_get_cons_neq(ek, k2, ev, rest, ek_ne_k2)))
-    case False{}:
-      cong(Maybe<&2, Nat>, Maybe<&2, Nat>,
-        M.store_get(M.store_remove(rest, k1), k2), M.store_get(rest, k2),
-        fb => M.pick_maybe_nat(Nat.is_eq(ek, k2), ev, fb), ih)
-
-law store_get_remove_neq:
-  for s: List<&2, M.KVEntry>
-  for +k1: Nat
-  for +k2: Nat
-  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
-  {M.store_get(M.store_remove(s, k1), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
-
-def store_get_remove_neq(s, k1, k2, hne):
-  match s:
-    case Nil{}:
-      {==}
-    case M.KV{+ek, +ev} <> +rest:
-      dup_k(Bool, Nat.is_eq(k1, k2), False{},
-        {M.store_get(M.store_remove(M.KV{ek, ev} <> rest, k1), k2) == M.store_get(M.KV{ek, ev} <> rest, k2) : Maybe<&2, Nat>}, hne)(h1 => h2 =>
-          store_get_remove_neq_step(Nat.is_eq(ek, k1), ek, ev, k1, k2, rest, h1, {==},
-            store_get_remove_neq(rest, k1, k2, h2)))
-
-law store_get_put_eq:
-  for s: List<&2, M.KVEntry>
-  for +k: Nat
-  for v: Nat
-  {M.store_get(M.store_put(s, k, v), k) == Some{v} : Maybe<&2, Nat>}
-
-def store_get_put_eq(s, k, v):
-  store_get_cons_eq(k, v, M.store_remove(s, k))
-
-law store_get_put_neq:
-  for +s: List<&2, M.KVEntry>
-  for +k1: Nat
-  for +k2: Nat
-  for +v: Nat
-  for hne: {Nat.is_eq(k1, k2) == False{} : Bool}
-  {M.store_get(M.store_put(s, k1, v), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}
-
-def store_get_put_neq(s, k1, k2, v, hne):
-  dup_k(Bool, Nat.is_eq(k1, k2), False{},
-    {M.store_get(M.store_put(s, k1, v), k2) == M.store_get(s, k2) : Maybe<&2, Nat>}, hne)(h1 => h2 =>
-      Equal.trans(Maybe<&2, Nat>,
-        M.store_get(M.KV{k1, v} <> M.store_remove(s, k1), k2),
-        M.store_get(M.store_remove(s, k1), k2),
-        M.store_get(s, k2),
-        store_get_cons_neq(k1, k2, v, M.store_remove(s, k1), h1),
-        store_get_remove_neq(s, k1, k2, h2)))
 
 law apply_entry_other:
   for +e: M.PatchEntry
@@ -2045,29 +2575,7 @@ def rollback_left_inv_go(p, base, k, hs):
 def Laws.rollback_patch_left_inverse(base, p, k, hs):
   rollback_left_inv_go(p, base, k, hs)
 
-# Law 14: delete_nonexistent_preserves_base
-law del_nonexistent_both:
-  for +base: List<&2, M.KVEntry>
-  for +k: Nat
-  for hnone: {M.store_get(base, k) == None{} : Maybe<&2, Nat>}
-  {M.store_get(M.apply_patch([M.PDel{k}], base), k) == None{} : Maybe<&2, Nat>}
-  & {M.store_get(M.apply_patch(M.compute_rollback([M.PDel{k}], base), M.apply_patch([M.PDel{k}], base)), k) == None{} : Maybe<&2, Nat>}
-
-def del_nonexistent_both(base, k, hnone):
-  p1 = store_get_remove_eq(base, k)
-  p2 = Equal.trans(Maybe<&2, Nat>,
-    M.store_get(M.apply_patch(M.compute_rollback([M.PDel{k}], base), M.apply_patch([M.PDel{k}], base)), k),
-    M.store_get(base, k),
-    None{},
-    Laws.rollback_patch_left_inverse(base, [M.PDel{k}], k, {==}),
-    hnone)
-  (p1, p2)
-
-def Laws.delete_nonexistent_preserves_base(base, k, other):
-  (hnone => del_nonexistent_both(base, k, hnone),
-   hne => store_get_remove_neq(base, k, other, hne))
-
-# Law 15: native_delete_matches_empty_tombstone
+# Law 7: native_delete_matches_empty_tombstone
 law legacy_get_cons_val_eq:
   for +k: Nat
   for v: Nat
@@ -2296,7 +2804,7 @@ def to_legacy_get(base, q):
 def Laws.native_delete_matches_empty_tombstone(base, p, k):
   apply_patch_native_vs_legacy(p, base, M.to_legacy(base), k, to_legacy_get(base, k))
 
-# Laws 16, 17, 18, 19: VersionedStore Pop, Multi-Pop, HotStateCache, FinalityWatermark
+# Laws 8, 9, 10: VersionedStore Pop, Multi-Pop, HotStateCache, FinalityWatermark
 law hp_has_remove_eq_step:
   for hit: Bool
   for +eh: Nat
@@ -2431,43 +2939,7 @@ def vs_pop_after_add_eq(h, fin, fr, hot, fwds, rbs, p, hfin):
              M.pop_clean_patches(fwds1, h1), M.pop_clean_patches(rbs1, h1)} : M.VersionedStore}
   {==}
 
-def Laws.pop_restores_frontier_and_cleans_patches(vs, p, k, hs, hfin):
-  match vs:
-    case M.VS{+h, +fin, +fr, +hot, +fwds, +rbs}:
-      +h1 = {1n+h : Nat}
-      +rb = M.compute_rollback(p, fr)
-      +fwds_c = M.pop_clean_patches(M.HP{h1, p} <> M.hp_remove(fwds, h1), h1)
-      +rbs_c = M.pop_clean_patches(M.HP{h1, rb} <> M.hp_remove(rbs, h1), h1)
-      +rhs_vs = {M.VS{h, fin, M.apply_patch(rb, M.apply_patch(p, fr)),
-                   M.pop_update_hot(rb, M.apply_patch(p, hot)), fwds_c, rbs_c} : M.VersionedStore}
-      +popped = M.vs_pop(M.vs_add(M.VS{h, fin, fr, hot, fwds, rbs}, p))
-      ev = vs_pop_after_add_eq(h, fin, fr, hot, fwds, rbs, p, hfin)
-      dup_k(M.VersionedStore, popped, rhs_vs,
-        {M.vs_height(popped) == h : Nat}
-        & {M.vs_frontier_get(popped, k) == M.store_get(fr, k) : Maybe<&2, Nat>}
-        & {M.vs_has_patch_at(popped, h1) == False{} : Bool}, ev)(ev1 => ev23 =>
-          dup_k(M.VersionedStore, popped, rhs_vs,
-            {M.vs_height(popped) == h : Nat}
-            & {M.vs_frontier_get(popped, k) == M.store_get(fr, k) : Maybe<&2, Nat>}
-            & {M.vs_has_patch_at(popped, h1) == False{} : Bool}, ev23)(ev2 => ev3 =>
-              p_h = cong(M.VersionedStore, Nat, popped, rhs_vs, x => M.vs_height(x), ev1)
-              p_fr = Equal.trans(Maybe<&2, Nat>,
-                M.vs_frontier_get(popped, k),
-                M.store_get(M.apply_patch(rb, M.apply_patch(p, fr)), k),
-                M.store_get(fr, k),
-                cong(M.VersionedStore, Maybe<&2, Nat>, popped, rhs_vs, x => M.vs_frontier_get(x, k), ev2),
-                Laws.rollback_patch_left_inverse(fr, p, k, hs))
-              p_clean = Equal.trans(Bool,
-                M.vs_has_patch_at(popped, h1),
-                Bool.or(M.hp_has(fwds_c, h1), M.hp_has(rbs_c, h1)),
-                False{},
-                cong(M.VersionedStore, Bool, popped, rhs_vs, x => M.vs_has_patch_at(x, h1), ev3),
-                bool_or_false_intro(M.hp_has(fwds_c, h1), M.hp_has(rbs_c, h1),
-                  hp_has_remove_eq(M.HP{h1, p} <> M.hp_remove(fwds, h1), h1),
-                  hp_has_remove_eq(M.HP{h1, rb} <> M.hp_remove(rbs, h1), h1)))
-              (p_h, (p_fr, p_clean))))
-
-# Law 17: pop_n_restores_ancestor_exact (modularly decomposed: finalized -> height -> rbs -> frontier)
+# Law 8: pop_n_restores_ancestor_and_cleans_patches (modularly decomposed: finalized -> height -> rbs -> frontier -> patch cleanup)
 law vs_pop_n_succ_r:
   for n: Nat
   for vs: M.VersionedStore
@@ -2799,25 +3271,211 @@ def pop_n_frontier(ps, vs, hs, hfin, k):
                               M.store_get(fr, k),
                               s4, s5))))))))
 
-def Laws.pop_n_restores_ancestor_exact(vs, ps, k, hs, hfin):
+def vs_fwds(vs: M.VersionedStore) -> List<&2, M.HeightPatch>:
+  match vs:
+    case M.VS{_, _, _, _, fwds, _}:
+      fwds
+
+law vs_has_patch_at_eq:
+  for vs: M.VersionedStore
+  for +hp: Nat
+  {M.vs_has_patch_at(vs, hp) == Bool.or(M.hp_has(vs_fwds(vs), hp), M.hp_has(M.vs_rbs(vs), hp)) : Bool}
+
+def vs_has_patch_at_eq(vs, hp):
+  match vs:
+    case M.VS{_, _, _, _, _, _}:
+      {==}
+
+law hp_has_remove_preserves_false_step:
+  for drop: Bool
+  for +eh: Nat
+  for ep: List<&2, M.PatchEntry>
+  for +x: Nat
+  for +hp: Nat
+  for rest: List<&2, M.HeightPatch>
+  for hne: {Nat.is_eq(eh, hp) == False{} : Bool}
+  for ih: {M.hp_has(M.hp_remove(rest, x), hp) == False{} : Bool}
+  {M.hp_has(M.hp_remove_keep(drop, M.HP{eh, ep}, M.hp_remove(rest, x)), hp) == False{} : Bool}
+
+def hp_has_remove_preserves_false_step(drop, eh, ep, x, hp, rest, hne, ih):
+  match drop:
+    case True{}:
+      ih
+    case False{}:
+      bool_or_false_intro(Nat.is_eq(eh, hp), M.hp_has(M.hp_remove(rest, x), hp), hne, ih)
+
+law hp_has_remove_preserves_false:
+  for hps: List<&2, M.HeightPatch>
+  for +x: Nat
+  for +hp: Nat
+  for habs: {M.hp_has(hps, hp) == False{} : Bool}
+  {M.hp_has(M.hp_remove(hps, x), hp) == False{} : Bool}
+
+def hp_has_remove_preserves_false(hps, x, hp, habs):
+  match hps:
+    case Nil{}:
+      {==}
+    case M.HP{+eh, ep} <> +rest:
+      or_false_k(Nat.is_eq(eh, hp), M.hp_has(rest, hp),
+        {M.hp_has(M.hp_remove(M.HP{eh, ep} <> rest, x), hp) == False{} : Bool}, habs)(hne => hr =>
+          hp_has_remove_preserves_false_step(Nat.is_eq(eh, x), eh, ep, x, hp, rest, hne,
+            hp_has_remove_preserves_false(rest, x, hp, hr)))
+
+law vs_pop_step_has_patch:
+  for vs: M.VersionedStore
+  for +h: Nat
+  for +fin: Nat
+  for +hp: Nat
+  for eh: {M.vs_height(vs) == 1n+h : Nat}
+  for efin: {M.vs_finalized(vs) == fin : Nat}
+  for hfin: {Nat.is_le(fin, h) == True{} : Bool}
+  {M.vs_has_patch_at(M.vs_pop(vs), hp) ==
+   Bool.or(M.hp_has(M.pop_clean_patches(vs_fwds(vs), 1n+h), hp),
+           M.hp_has(M.pop_clean_patches(M.vs_rbs(vs), 1n+h), hp)) : Bool}
+
+def vs_pop_step_has_patch(vs, h, fin, hp, eh, efin, hfin):
+  match vs:
+    case M.VS{+vh, +vfin, fr, hot, +fwds, +rbs}:
+      %Equal.sym(Nat, vh, 1n+h, eh) : {M.vs_has_patch_at(M.vs_pop(M.VS{_, vfin, fr, hot, fwds, rbs}), hp) ==
+               Bool.or(M.hp_has(M.pop_clean_patches(fwds, 1n+h), hp), M.hp_has(M.pop_clean_patches(rbs, 1n+h), hp)) : Bool}
+      %Equal.sym(Nat, vfin, fin, efin) : {M.vs_has_patch_at(M.vs_pop(M.VS{1n+h, _, fr, hot, fwds, rbs}), hp) ==
+               Bool.or(M.hp_has(M.pop_clean_patches(fwds, 1n+h), hp), M.hp_has(M.pop_clean_patches(rbs, 1n+h), hp)) : Bool}
+      hblk = nat_le_succ_false(h, fin, hfin)
+      %sym_f(Nat.is_le(1n+h, fin), hblk) : {M.vs_has_patch_at(M.vs_pop_do(_, 1n+h, fin, fr, hot, fwds, rbs), hp) ==
+               Bool.or(M.hp_has(M.pop_clean_patches(fwds, 1n+h), hp), M.hp_has(M.pop_clean_patches(rbs, 1n+h), hp)) : Bool}
+      {==}
+
+law pop_n_cleans_step_go:
+  for eqb: Bool
+  for +mid: M.VersionedStore
+  for +h: Nat
+  for +fin: Nat
+  for +nrest: Nat
+  for +hp: Nat
+  for heq: {Nat.is_eq(1n+h, hp) == eqb : Bool}
+  for eh: {M.vs_height(mid) == 1n+h : Nat}
+  for efin: {M.vs_finalized(mid) == fin : Nat}
+  for hfin: {Nat.is_le(fin, h) == True{} : Bool}
+  for hgt: {Nat.is_lt(h, hp) == True{} : Bool}
+  for hle: {Nat.is_le(hp, Nat.add(h, 1n+nrest)) == True{} : Bool}
+  for ih: ({Nat.is_lt(1n+h, hp) == True{} : Bool} ->
+           {Nat.is_le(hp, Nat.add(1n+h, nrest)) == True{} : Bool} ->
+           {M.vs_has_patch_at(mid, hp) == False{} : Bool})
+  {M.vs_has_patch_at(M.vs_pop(mid), hp) == False{} : Bool}
+
+def pop_n_cleans_step_go(eqb, mid, h, fin, nrest, hp, heq, eh, efin, hfin, hgt, hle, ih):
+  match eqb:
+    case True{}:
+      h_eq = Arith.nat_eq_to_equal(1n+h, hp, heq)
+      %h_eq : {M.vs_has_patch_at(M.vs_pop(mid), _) == False{} : Bool}
+      Equal.trans(Bool,
+        M.vs_has_patch_at(M.vs_pop(mid), 1n+h),
+        Bool.or(M.hp_has(M.pop_clean_patches(vs_fwds(mid), 1n+h), 1n+h),
+                M.hp_has(M.pop_clean_patches(M.vs_rbs(mid), 1n+h), 1n+h)),
+        False{},
+        vs_pop_step_has_patch(mid, h, fin, 1n+h, eh, efin, hfin),
+        bool_or_false_intro(
+          M.hp_has(M.pop_clean_patches(vs_fwds(mid), 1n+h), 1n+h),
+          M.hp_has(M.pop_clean_patches(M.vs_rbs(mid), 1n+h), 1n+h),
+          hp_has_remove_eq(vs_fwds(mid), 1n+h),
+          hp_has_remove_eq(M.vs_rbs(mid), 1n+h)))
+    case False{}:
+      hgt1 = nat_lt_of_le_neq(1n+h, hp, nat_lt_implies_succ_le(h, hp, hgt), heq)
+      hle1 = Equal.trans(Bool, Nat.is_le(hp, 1n+Nat.add(h, nrest)), Nat.is_le(hp, Nat.add(h, 1n+nrest)), True{},
+        cong(Nat, Bool, 1n+Nat.add(h, nrest), Nat.add(h, 1n+nrest), x => Nat.is_le(hp, x),
+          Equal.sym(Nat, Nat.add(h, 1n+nrest), 1n+Nat.add(h, nrest), Arith.add_succ_r(h, nrest))),
+        hle)
+      hmid_abs = Equal.trans(Bool,
+        Bool.or(M.hp_has(vs_fwds(mid), hp), M.hp_has(M.vs_rbs(mid), hp)),
+        M.vs_has_patch_at(mid, hp),
+        False{},
+        Equal.sym(Bool, M.vs_has_patch_at(mid, hp), Bool.or(M.hp_has(vs_fwds(mid), hp), M.hp_has(M.vs_rbs(mid), hp)),
+          vs_has_patch_at_eq(mid, hp)),
+        ih(hgt1, hle1))
+      or_false_k(M.hp_has(vs_fwds(mid), hp), M.hp_has(M.vs_rbs(mid), hp),
+        {M.vs_has_patch_at(M.vs_pop(mid), hp) == False{} : Bool}, hmid_abs)(hf_abs => hr_abs =>
+          Equal.trans(Bool,
+            M.vs_has_patch_at(M.vs_pop(mid), hp),
+            Bool.or(M.hp_has(M.pop_clean_patches(vs_fwds(mid), 1n+h), hp),
+                    M.hp_has(M.pop_clean_patches(M.vs_rbs(mid), 1n+h), hp)),
+            False{},
+            vs_pop_step_has_patch(mid, h, fin, hp, eh, efin, hfin),
+            bool_or_false_intro(
+              M.hp_has(M.pop_clean_patches(vs_fwds(mid), 1n+h), hp),
+              M.hp_has(M.pop_clean_patches(M.vs_rbs(mid), 1n+h), hp),
+              hp_has_remove_preserves_false(vs_fwds(mid), 1n+h, hp, hf_abs),
+              hp_has_remove_preserves_false(M.vs_rbs(mid), 1n+h, hp, hr_abs))))
+
+law pop_n_cleans_patches:
+  for ps: List<&2, List<&2, M.PatchEntry>>
+  for +vs: M.VersionedStore
+  for hfin: {Nat.is_le(M.vs_finalized(vs), M.vs_height(vs)) == True{} : Bool}
+  for +hp: Nat
+  for hgt: {Nat.is_lt(M.vs_height(vs), hp) == True{} : Bool}
+  for hle: {Nat.is_le(hp, Nat.add(M.vs_height(vs), List.length(&2, List<&2, M.PatchEntry>, ps))) == True{} : Bool}
+  {M.vs_has_patch_at(M.vs_pop_n(List.length(&2, List<&2, M.PatchEntry>, ps), M.vs_add_many(ps, vs)), hp) == False{} : Bool}
+
+def pop_n_cleans_patches(ps, vs, hfin, hp, hgt, hle):
+  match ps vs:
+    case Nil{} M.VS{+h, +fin, +fr, +hot, +fwds, +rbs}:
+      hle0 = Equal.trans(Bool, Nat.is_le(hp, h), Nat.is_le(hp, Nat.add(h, 0n)), True{},
+        cong(Nat, Bool, h, Nat.add(h, 0n), x => Nat.is_le(hp, x),
+          Equal.sym(Nat, Nat.add(h, 0n), h, Arith.add_zero_r(h))),
+        hle)
+      Arith.absurd({M.vs_has_patch_at(M.VS{h, fin, fr, hot, fwds, rbs}, hp) == False{} : Bool},
+        Arith.nat_lt_not_le(h, hp, hgt, hle0))
+    case +p <> +rest M.VS{+h, +fin, +fr, +hot, +fwds, +rbs}:
+      +vs0 = {M.VS{h, fin, fr, hot, fwds, rbs} : M.VersionedStore}
+      +vs1 = M.vs_add(vs0, p)
+      +nrest = List.length(&2, List<&2, M.PatchEntry>, rest)
+      +mid = M.vs_pop_n(nrest, M.vs_add_many(rest, vs1))
+      dup_k(Bool, Nat.is_le(fin, h), True{},
+        {M.vs_has_patch_at(M.vs_pop_n(1n+nrest, M.vs_add_many(rest, vs1)), hp) == False{} : Bool}, hfin)(hf1 => hf2 =>
+          hfin1 = Arith.nat_lt_implies_le(fin, 1n+h, Arith.nat_le_trans_lt(fin, h, 1n+h, hf1, Arith.nat_lt_succ_self(h)))
+          dup_k(Bool, Nat.is_le(fin, 1n+h), True{},
+            {M.vs_has_patch_at(M.vs_pop_n(1n+nrest, M.vs_add_many(rest, vs1)), hp) == False{} : Bool}, hfin1)(hf1a => hf1b =>
+              e_succ = vs_pop_n_succ_r(nrest, M.vs_add_many(rest, vs1))
+              Equal.trans(Bool,
+                M.vs_has_patch_at(M.vs_pop_n(1n+nrest, M.vs_add_many(rest, vs1)), hp),
+                M.vs_has_patch_at(M.vs_pop(mid), hp),
+                False{},
+                cong(M.VersionedStore, Bool,
+                  M.vs_pop_n(1n+nrest, M.vs_add_many(rest, vs1)),
+                  M.vs_pop(mid), x => M.vs_has_patch_at(x, hp), e_succ),
+                pop_n_cleans_step_go(Nat.is_eq(1n+h, hp), mid, h, fin, nrest, hp, {==},
+                  pop_n_height(rest, vs1, hf1a), pop_n_finalized(rest, vs1), hf2, hgt, hle,
+                  hg => hl => pop_n_cleans_patches(rest, vs1, hf1b, hp, hg, hl)))))
+
+def Laws.pop_n_restores_ancestor_and_cleans_patches(vs, ps, k, hp, hs, hfin):
   +res = M.vs_pop_n(List.length(&2, List<&2, M.PatchEntry>, ps), M.vs_add_many(ps, vs))
   dup_k(Bool, Nat.is_le(M.vs_finalized(vs), M.vs_height(vs)), True{},
     {M.vs_height(res) == M.vs_height(vs) : Nat}
-    & {M.vs_frontier_get(res, k) == M.vs_frontier_get(vs, k) : Maybe<&2, Nat>}, hfin)(hf1 => hf2 =>
-      p_fr = Equal.trans(Maybe<&2, Nat>,
-        M.vs_frontier_get(res, k),
-        M.store_get(M.vs_frontier(res), k),
-        M.vs_frontier_get(vs, k),
-        vs_frontier_get_eq(res, k),
-        Equal.trans(Maybe<&2, Nat>,
-          M.store_get(M.vs_frontier(res), k),
-          M.store_get(M.vs_frontier(vs), k),
-          M.vs_frontier_get(vs, k),
-          pop_n_frontier(ps, vs, hs, hf2, k),
-          Equal.sym(Maybe<&2, Nat>, M.vs_frontier_get(vs, k), M.store_get(M.vs_frontier(vs), k), vs_frontier_get_eq(vs, k))))
-      (pop_n_height(ps, vs, hf1), p_fr))
+    & {M.vs_frontier_get(res, k) == M.vs_frontier_get(vs, k) : Maybe<&2, Nat>}
+    & ({Nat.is_lt(M.vs_height(vs), hp) == True{} : Bool} ->
+       {Nat.is_le(hp, Nat.add(M.vs_height(vs), List.length(&2, List<&2, M.PatchEntry>, ps))) == True{} : Bool} ->
+       {M.vs_has_patch_at(res, hp) == False{} : Bool}), hfin)(hf1 => hf23 =>
+      dup_k(Bool, Nat.is_le(M.vs_finalized(vs), M.vs_height(vs)), True{},
+        {M.vs_height(res) == M.vs_height(vs) : Nat}
+        & {M.vs_frontier_get(res, k) == M.vs_frontier_get(vs, k) : Maybe<&2, Nat>}
+        & ({Nat.is_lt(M.vs_height(vs), hp) == True{} : Bool} ->
+           {Nat.is_le(hp, Nat.add(M.vs_height(vs), List.length(&2, List<&2, M.PatchEntry>, ps))) == True{} : Bool} ->
+           {M.vs_has_patch_at(res, hp) == False{} : Bool}), hf23)(hf2 => hf3 =>
+          p_fr = Equal.trans(Maybe<&2, Nat>,
+            M.vs_frontier_get(res, k),
+            M.store_get(M.vs_frontier(res), k),
+            M.vs_frontier_get(vs, k),
+            vs_frontier_get_eq(res, k),
+            Equal.trans(Maybe<&2, Nat>,
+              M.store_get(M.vs_frontier(res), k),
+              M.store_get(M.vs_frontier(vs), k),
+              M.vs_frontier_get(vs, k),
+              pop_n_frontier(ps, vs, hs, hf2, k),
+              Equal.sym(Maybe<&2, Nat>, M.vs_frontier_get(vs, k), M.store_get(M.vs_frontier(vs), k), vs_frontier_get_eq(vs, k))))
+          (pop_n_height(ps, vs, hf1),
+           (p_fr,
+            hgt => hle => pop_n_cleans_patches(ps, vs, hf3, hp, hgt, hle)))))
 
-# Law 18: hot_cache_coherent_after_add_and_pop
+# Law 9: hot_cache_coherent_after_add_and_pop
 def Laws.hot_cache_coherent_after_add_and_pop(vs, p, k, hcoh, hs, hfin):
   match vs:
     case M.VS{+h, +fin, +fr, +hot, +fwds, +rbs}:
@@ -2873,51 +3531,84 @@ def Laws.hot_cache_coherent_after_add_and_pop(vs, p, k, hcoh, hs, hfin):
                         M.vs_hot_get(popped, k), M.vs_frontier_get(popped, k), M.store_get(fr, k), pe2, p_fr)
                       (p_add, (pe1, p_pop_orig))))))
 
-# Law 19: finality_watermark_forbids_deep_pop
-law nat_le_of_not_le:
-  for a: Nat
-  for b: Nat
-  for h: {Nat.is_le(a, b) == False{} : Bool}
-  {Nat.is_le(b, a) == True{} : Bool}
+# Law 10: finality_watermark_forbids_deep_pop
+# Pop only unblocks when finalized < height, so the popped height still covers finalized.
+law vs_pop_do_fin_le_height:
+  for blocked: Bool
+  for +h: Nat
+  for +fin: Nat
+  for fr: List<&2, M.KVEntry>
+  for hot: List<&2, M.KVEntry>
+  for fwds: List<&2, M.HeightPatch>
+  for +rbs: List<&2, M.HeightPatch>
+  for hb: {Nat.is_le(h, fin) == blocked : Bool}
+  for hinv: {Nat.is_le(fin, h) == True{} : Bool}
+  {Nat.is_le(M.vs_finalized(M.vs_pop_do(blocked, h, fin, fr, hot, fwds, rbs)),
+             M.vs_height(M.vs_pop_do(blocked, h, fin, fr, hot, fwds, rbs))) == True{} : Bool}
 
-def nat_le_of_not_le(a, b, h):
-  match a b:
-    case 0n 0n:
-      {==}
-    case 0n 1n+bp:
-      Arith.absurd({Nat.is_le(1n+bp, 0n) == True{} : Bool}, Arith.bool_true_ne_false(h))
-    case 1n+_ 0n:
-      {==}
-    case 1n+ap 1n+bp:
-      nat_le_of_not_le(ap, bp, h)
+def vs_pop_do_fin_le_height(blocked, h, fin, fr, hot, fwds, rbs, hb, hinv):
+  match blocked h:
+    case True{} _:
+      hinv
+    case False{} 0n:
+      Arith.absurd({Nat.is_le(fin, 0n) == True{} : Bool},
+        Arith.bool_true_ne_false(Equal.trans(Bool, True{}, Nat.is_le(0n, fin), False{},
+          Equal.sym(Bool, Nat.is_le(0n, fin), True{}, Arith.nat_le_zero(fin)), hb)))
+    case False{} 1n+hp:
+      Equal.trans(Bool, Nat.is_le(fin, hp), Nat.is_lt(fin, 1n+hp), True{},
+        Equal.sym(Bool, Nat.is_lt(fin, 1n+hp), Nat.is_le(fin, hp), Arith.nat_lt_succ_le(fin, hp)),
+        Arith.nat_le_false_implies_lt(1n+hp, fin, hb))
 
-law nat_max_ge_l_step:
-  for le: Bool
-  for +a: Nat
-  for +b: Nat
-  for hle: {Nat.is_le(a, b) == le : Bool}
-  {Nat.is_le(a, M.nat_max_step(le, a, b)) == True{} : Bool}
+# An applied advance names a height <= h; an ignored one keeps the old watermark.
+law vs_set_finalized_do_bounded:
+  for adv: Bool
+  for +h: Nat
+  for +fin: Nat
+  for +n: Nat
+  for fr: List<&2, M.KVEntry>
+  for hot: List<&2, M.KVEntry>
+  for fwds: List<&2, M.HeightPatch>
+  for rbs: List<&2, M.HeightPatch>
+  for hadv: {Bool.and(Nat.is_lt(fin, n), Nat.is_le(n, h)) == adv : Bool}
+  for hinv: {Nat.is_le(fin, h) == True{} : Bool}
+  {Nat.is_le(M.vs_finalized(M.vs_set_finalized_do(adv, h, fin, n, fr, hot, fwds, rbs)),
+             M.vs_height(M.vs_set_finalized_do(adv, h, fin, n, fr, hot, fwds, rbs))) == True{} : Bool}
 
-def nat_max_ge_l_step(le, a, b, hle):
-  match le:
+def vs_set_finalized_do_bounded(adv, h, fin, n, fr, hot, fwds, rbs, hadv, hinv):
+  match adv:
     case True{}:
-      hle
+      Arith.bool_and_elim_r(Nat.is_lt(fin, n), Nat.is_le(n, h), hadv)
     case False{}:
-      Arith.nat_le_refl(a)
+      hinv
 
-law nat_max_ge_r_step:
-  for le: Bool
-  for +a: Nat
-  for +b: Nat
-  for hle: {Nat.is_le(a, b) == le : Bool}
-  {Nat.is_le(b, M.nat_max_step(le, a, b)) == True{} : Bool}
+# SetFinalizedHeight is monotonic, advances to exactly n when allowed, and is otherwise a no-op.
+law vs_set_finalized_do_spec:
+  for adv: Bool
+  for +h: Nat
+  for +fin: Nat
+  for +n: Nat
+  for +fr: List<&2, M.KVEntry>
+  for +hot: List<&2, M.KVEntry>
+  for +fwds: List<&2, M.HeightPatch>
+  for +rbs: List<&2, M.HeightPatch>
+  for hadv: {Bool.and(Nat.is_lt(fin, n), Nat.is_le(n, h)) == adv : Bool}
+  {Nat.is_le(fin, M.vs_finalized(M.vs_set_finalized_do(adv, h, fin, n, fr, hot, fwds, rbs))) == True{} : Bool}
+  & ({adv == True{} : Bool} ->
+     {M.vs_finalized(M.vs_set_finalized_do(adv, h, fin, n, fr, hot, fwds, rbs)) == n : Nat})
+  & ({adv == False{} : Bool} ->
+     {M.vs_set_finalized_do(adv, h, fin, n, fr, hot, fwds, rbs) == M.VS{h, fin, fr, hot, fwds, rbs} : M.VersionedStore})
 
-def nat_max_ge_r_step(le, a, b, hle):
-  match le:
+def vs_set_finalized_do_spec(adv, h, fin, n, fr, hot, fwds, rbs, hadv):
+  match adv:
     case True{}:
-      Arith.nat_le_refl(b)
+      (Arith.nat_lt_implies_le(fin, n, Arith.bool_and_elim_l(Nat.is_lt(fin, n), Nat.is_le(n, h), hadv)),
+       (ht => {==},
+        hf => Arith.absurd({M.VS{h, n, fr, hot, fwds, rbs} == M.VS{h, fin, fr, hot, fwds, rbs} : M.VersionedStore},
+          Arith.bool_true_ne_false(hf))))
     case False{}:
-      nat_le_of_not_le(a, b, hle)
+      (Arith.nat_le_refl(fin),
+       (ht => Arith.absurd({fin == n : Nat}, Arith.bool_false_ne_true(ht)),
+        hf => {==}))
 
 law vs_pop_blocked_eq:
   for +h: Nat
@@ -2935,16 +3626,19 @@ def vs_pop_blocked_eq(h, fin, fr, hot, fwds, rbs, hle):
 
 def Laws.finality_watermark_forbids_deep_pop(vs, new_fin):
   match vs:
-    case M.VS{+h, +fin, fr, hot, fwds, rbs}:
+    case M.VS{+h, +fin, +fr, +hot, +fwds, +rbs}:
       (hle => vs_pop_blocked_eq(h, fin, fr, hot, fwds, rbs, hle),
-       (nat_max_ge_l_step(Nat.is_le(fin, new_fin), fin, new_fin, {==}),
-        nat_max_ge_r_step(Nat.is_le(fin, new_fin), fin, new_fin, {==})))
+       (hinv => vs_pop_do_fin_le_height(Nat.is_le(h, fin), h, fin, fr, hot, fwds, rbs, {==}, hinv),
+        (hinv => vs_set_finalized_do_bounded(Bool.and(Nat.is_lt(fin, new_fin), Nat.is_le(new_fin, h)),
+                   h, fin, new_fin, fr, hot, fwds, rbs, {==}, hinv),
+         vs_set_finalized_do_spec(Bool.and(Nat.is_lt(fin, new_fin), Nat.is_le(new_fin, h)),
+           h, fin, new_fin, fr, hot, fwds, rbs, {==}))))
 
 # =============================================================================
-# Section 5: ChainCache & End-to-End BatchCommitter Story (Laws 20-24)
+# Section 5: ChainCache & BatchCommitter (Laws 11-14)
 # =============================================================================
 
-# Law 20: cache_find_value_at_height_exact
+# Law 11: cache_find_value_at_height_exact
 law cache_find_acc_height_le_step:
   for take: Bool
   for +ea: Nat
@@ -3276,7 +3970,7 @@ def Laws.cache_find_value_at_height_exact(c, a, h, v, target):
            M.cache_find_found(M.cache_put(c, a, h, v), a, h), Some{M.CF{h, M.CVal{v}}},
            mf => M.cf_val(mf), cache_find_upsert_exact(c, a, h, M.CVal{v}, None{}, hs)))
 
-# Law 21: cache_delete_writes_zero_marker_not_tombstone
+# Law 12: cache_delete_writes_zero_marker_not_tombstone
 law cache_upsert_all_gt_step:
   for lt: Bool
   for eq: Bool
@@ -3546,7 +4240,7 @@ def Laws.cache_delete_writes_zero_marker_not_tombstone(c, a, h1, v1, h2, hs, hlt
           cache_find_upsert_exact(c, a, h1, M.CVal{v1}, None{}, hs2)))
       (p1, (p2, p3)))
 
-# Law 22: cache_prune_preserves_ack_baseline
+# Law 13 (part 1): pruneAccountCache preserves the <= ack baseline for target >= ack
 law has_later_le_mono_step:
   for hit: Bool
   for +ea: Nat
@@ -3698,14 +4392,7 @@ def cache_prune_find_acc(c, a, ack, target, acc, hle):
             ea, eh, ev, rest, a, ack, target, acc, hl1, {==},
             acc2 => cache_prune_find_acc(rest, a, ack, target, acc2, hl2)))
 
-def Laws.cache_prune_preserves_ack_baseline(c, a, ack, target, hle):
-  cong(Maybe<&2, M.CacheFound>, Maybe<&2, M.CacheVal>,
-    M.cache_find_found(M.cache_prune(c, a, ack), a, target),
-    M.cache_find_found(c, a, target),
-    mf => M.cf_val(mf),
-    cache_prune_find_acc(c, a, ack, target, None{}, hle))
-
-# Law 23: cache_prune_never_affects_older_unpruned_beneficiary
+# Law 13 (part 2): pruneAccountCache never affects any other beneficiary a2 != a1
 law cache_prune_other_step:
   for drop: Bool
   for +ea: Nat
@@ -3768,14 +4455,19 @@ def cache_prune_other_find_acc(c, a1, a2, ack, target, acc, hne):
             ea, eh, ev, rest, a1, a2, ack, target, acc, hn1, {==},
             acc2 => cache_prune_other_find_acc(rest, a1, a2, ack, target, acc2, hn2)))
 
-def Laws.cache_prune_never_affects_older_unpruned_beneficiary(c, a1, a2, ack, target, hne):
-  cong(Maybe<&2, M.CacheFound>, Maybe<&2, M.CacheVal>,
-    M.cache_find_found(M.cache_prune(c, a1, ack), a2, target),
-    M.cache_find_found(c, a2, target),
-    mf => M.cf_val(mf),
-    cache_prune_other_find_acc(c, a1, a2, ack, target, None{}, hne))
+def Laws.cache_prune_preserves_queries(c, a1, a2, ack, target):
+  (hle => cong(Maybe<&2, M.CacheFound>, Maybe<&2, M.CacheVal>,
+            M.cache_find_found(M.cache_prune(c, a1, ack), a1, target),
+            M.cache_find_found(c, a1, target),
+            mf => M.cf_val(mf),
+            cache_prune_find_acc(c, a1, ack, target, None{}, hle)),
+   hne => cong(Maybe<&2, M.CacheFound>, Maybe<&2, M.CacheVal>,
+            M.cache_find_found(M.cache_prune(c, a1, ack), a2, target),
+            M.cache_find_found(c, a2, target),
+            mf => M.cf_val(mf),
+            cache_prune_other_find_acc(c, a1, a2, ack, target, None{}, hne)))
 
-# Law 24: BatchCommitter bit-equivalence + end-to-end Phase 1 story
+# Law 14: Coalesced BatchCommitter equals sequential VersionedStore.Add
 law batch_stage_eq_add_many:
   for ps: List<&2, List<&2, M.PatchEntry>>
   for h: Nat
@@ -3799,7 +4491,7 @@ def batch_stage_eq_add_many(ps, h, fin, fr, hot, fwds, rbs):
       rbs1 = {M.HP{h1, rb} <> M.hp_remove(rbs, h1) : List<&2, M.HeightPatch>}
       batch_stage_eq_add_many(rest, h1, fin, M.apply_patch(p, fr0), M.apply_patch(p, hot), fwds1, rbs1)
 
-def Laws.storage_overlay_end_to_end_story(vs, ps):
+def Laws.coalesced_commit_equals_sequential_add(vs, ps):
   match vs:
     case M.VS{h, fin, fr, hot, fwds, rbs}:
-      (batch_stage_eq_add_many(ps, h, fin, fr, hot, fwds, rbs), {==})
+      batch_stage_eq_add_many(ps, h, fin, fr, hot, fwds, rbs)

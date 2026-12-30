@@ -4,12 +4,12 @@ import (
 	"errors"
 	"math/big"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 func validateUpdateSend(block *nom.AccountBlock, repack bool) error {
@@ -84,30 +84,26 @@ func (m *LegacyUpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *n
 		}
 		epoch := uint64(lastEpoch.LastEpoch)
 		znnAmt, qsrAmt := resolved.LiquidityRewardForEpoch(epoch)
-		if !znnAmt.IsZero() {
-			mintData, err := abi_common.PackTokenMint(types.ZnnTokenStandard, znnAmt, types.LiquidityContract)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, ctx.EmitContractSend(
-				types.TokenContract,
-				types.ZeroTokenStandard,
-				common.ZeroUint256(),
-				mintData,
-			))
+		mintZnn, err := abi_common.PackTokenMint(types.ZnnTokenStandard, znnAmt, types.LiquidityContract)
+		if err != nil {
+			return nil, err
 		}
-		if !qsrAmt.IsZero() {
-			mintData, err := abi_common.PackTokenMint(types.QsrTokenStandard, qsrAmt, types.LiquidityContract)
-			if err != nil {
-				return nil, err
-			}
-			result = append(result, ctx.EmitContractSend(
-				types.TokenContract,
-				types.ZeroTokenStandard,
-				common.ZeroUint256(),
-				mintData,
-			))
+		result = append(result, ctx.EmitContractSend(
+			types.TokenContract,
+			types.ZeroTokenStandard,
+			common.ZeroUint256(),
+			mintZnn,
+		))
+		mintQsr, err := abi_common.PackTokenMint(types.QsrTokenStandard, qsrAmt, types.LiquidityContract)
+		if err != nil {
+			return nil, err
 		}
+		result = append(result, ctx.EmitContractSend(
+			types.TokenContract,
+			types.ZeroTokenStandard,
+			common.ZeroUint256(),
+			mintQsr,
+		))
 	}
 	return result, nil
 }
@@ -165,7 +161,7 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 	}
 
 	epoch := uint64(lastEpoch.LastEpoch)
-	epochStart, epochEnd := ticker.ToTimeUnix(epoch)
+	epochStart, epochEnd := ticker.EpochBoundsInt64(epoch)
 	totalZnn, totalQsr := resolved.LiquidityRewardForEpoch(epoch)
 
 	li, err := GetLiquidityInfo(ctx)
@@ -173,9 +169,21 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 		return nil, err
 	}
 
-	// If halted, mint 100% of epoch ZNN & QSR emission directly to LiquidityContract.
+	// If halted, mint 100% of epoch ZNN & QSR emission directly to LiquidityContract
+	// unconditionally (matching go-zenon liquidity.go:728-752).
 	if li.IsHalted {
-		return emitLiquidityRemainderMints(ctx, totalZnn, totalQsr)
+		mintZnn, err := abi_common.PackTokenMint(types.ZnnTokenStandard, totalZnn, types.LiquidityContract)
+		if err != nil {
+			return nil, err
+		}
+		mintQsr, err := abi_common.PackTokenMint(types.QsrTokenStandard, totalQsr, types.LiquidityContract)
+		if err != nil {
+			return nil, err
+		}
+		return []*nom.AccountBlock{
+			ctx.EmitContractSend(types.TokenContract, types.ZeroTokenStandard, common.ZeroUint256(), mintZnn),
+			ctx.EmitContractSend(types.TokenContract, types.ZeroTokenStandard, common.ZeroUint256(), mintQsr),
+		}, nil
 	}
 
 	var blocks []*nom.AccountBlock
@@ -189,13 +197,11 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 	if err != nil {
 		return nil, err
 	}
+	totalZnnBig := totalZnn.ToBigInt()
+	totalQsrBig := totalQsr.ToBigInt()
 	if balZnn.Cmp(li.ZnnReward) >= 0 && balQsr.Cmp(li.QsrReward) >= 0 {
-		var ov1, ov2 bool
-		totalZnn, ov1 = totalZnn.Add(li.ZnnReward)
-		totalQsr, ov2 = totalQsr.Add(li.QsrReward)
-		if ov1 || ov2 {
-			return nil, errUint256Overflow
-		}
+		totalZnnBig.Add(totalZnnBig, li.ZnnReward.ToBigInt())
+		totalQsrBig.Add(totalQsrBig, li.QsrReward.ToBigInt())
 		if !li.ZnnReward.IsZero() {
 			blocks = append(blocks, ctx.EmitContractSend(
 				types.TokenContract,
@@ -214,27 +220,24 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 		}
 	}
 
-	// Compute per-tuple ZNN and QSR reward pools.
+	// Compute per-tuple ZNN and QSR reward pools using arbitrary-precision
+	// arithmetic matching legacy go-zenon (pre-spork percentages are uncapped).
 	// Match stake entries to configured tuples by exact byte-for-byte string
 	// equality against the stored as-sent TokenStandard string (P5-20).
 	type tuplePool struct {
 		ztsStr  string
-		znnPool common.Uint256
-		qsrPool common.Uint256
+		znnPool *big.Int
+		qsrPool *big.Int
 	}
 	pools := make([]tuplePool, 0, len(li.TokenTuples))
 	configuredZTS := make(map[string]struct{}, len(li.TokenTuples))
-	denom256 := common.FromUint64(bpsDenom)
+	denomBig := new(big.Int).SetUint64(bpsDenom)
 
 	for _, t := range li.TokenTuples {
-		zp, err := totalZnn.MulDiv(common.FromUint64(uint64(t.ZnnPercentage)), denom256)
-		if err != nil {
-			return nil, err
-		}
-		qp, err := totalQsr.MulDiv(common.FromUint64(uint64(t.QsrPercentage)), denom256)
-		if err != nil {
-			return nil, err
-		}
+		zp := new(big.Int).Mul(totalZnnBig, new(big.Int).SetUint64(uint64(t.ZnnPercentage)))
+		zp.Quo(zp, denomBig)
+		qp := new(big.Int).Mul(totalQsrBig, new(big.Int).SetUint64(uint64(t.QsrPercentage)))
+		qp.Quo(qp, denomBig)
 		pools = append(pools, tuplePool{ztsStr: t.TokenStandard, znnPool: zp, qsrPool: qp})
 		configuredZTS[t.TokenStandard] = struct{}{}
 	}
@@ -293,8 +296,8 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 			continue
 		}
 
-		zPoolBig := tp.znnPool.ToBigInt()
-		qPoolBig := tp.qsrPool.ToBigInt()
+		zPoolBig := tp.znnPool
+		qPoolBig := tp.qsrPool
 		for _, we := range list {
 			zShareBig := new(big.Int).Mul(zPoolBig, we.weight)
 			zShareBig.Quo(zShareBig, sumW)
@@ -304,11 +307,13 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 			distributedZnn.Add(distributedZnn, zShareBig)
 			distributedQsr.Add(distributedQsr, qShareBig)
 
-			zShare, err := common.FromBigInt(zShareBig)
+			// Passed to AddReward, which wraps pre-spork and rejects >= 2^256
+			// with ErrInvalidTokenOrAmount post-spork (matching go-zenon PR #359).
+			zShare, err := abi_common.FromBigIntUint256(ctx, zShareBig, vmerr.ErrInvalidTokenOrAmount)
 			if err != nil {
 				return nil, err
 			}
-			qShare, err := common.FromBigInt(qShareBig)
+			qShare, err := abi_common.FromBigIntUint256(ctx, qShareBig, vmerr.ErrInvalidTokenOrAmount)
 			if err != nil {
 				return nil, err
 			}
@@ -340,22 +345,24 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 	}
 
 	// Conservation check: totalFunds <= totalAmount (ErrInvalidRewards).
-	totalZnnBig := totalZnn.ToBigInt()
-	totalQsrBig := totalQsr.ToBigInt()
 	if distributedZnn.Cmp(totalZnnBig) > 0 || distributedQsr.Cmp(totalQsrBig) > 0 {
 		return nil, vmerr.ErrInvalidRewards
 	}
 
-	remZnn, err := common.FromBigInt(new(big.Int).Sub(totalZnnBig, distributedZnn))
+	// Remainder mints ABI-pack via math.U256 in go-zenon (both pre- and
+	// post-DynamicPlasmaSpork), while emission still gates on Sign() > 0.
+	remZnnBig := new(big.Int).Sub(totalZnnBig, distributedZnn)
+	remQsrBig := new(big.Int).Sub(totalQsrBig, distributedQsr)
+	remZnn, err := abi_common.WrapFromBigIntUint256(remZnnBig)
 	if err != nil {
 		return nil, err
 	}
-	remQsr, err := common.FromBigInt(new(big.Int).Sub(totalQsrBig, distributedQsr))
+	remQsr, err := abi_common.WrapFromBigIntUint256(remQsrBig)
 	if err != nil {
 		return nil, err
 	}
 
-	remBlocks, err := emitLiquidityRemainderMints(ctx, remZnn, remQsr)
+	remBlocks, err := emitLiquidityRemainderMints(ctx, remZnn, remZnnBig.Sign() > 0, remQsr, remQsrBig.Sign() > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -363,9 +370,9 @@ func (m *UpdateMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Acc
 	return blocks, nil
 }
 
-func emitLiquidityRemainderMints(ctx abi_common.VmContext, znn, qsr common.Uint256) ([]*nom.AccountBlock, error) {
+func emitLiquidityRemainderMints(ctx abi_common.VmContext, znn common.Uint256, emitZnn bool, qsr common.Uint256, emitQsr bool) ([]*nom.AccountBlock, error) {
 	var blocks []*nom.AccountBlock
-	if !znn.IsZero() {
+	if emitZnn {
 		mintData, err := abi_common.PackTokenMint(types.ZnnTokenStandard, znn, types.LiquidityContract)
 		if err != nil {
 			return nil, err
@@ -377,7 +384,7 @@ func emitLiquidityRemainderMints(ctx abi_common.VmContext, znn, qsr common.Uint2
 			mintData,
 		))
 	}
-	if !qsr.IsZero() {
+	if emitQsr {
 		mintData, err := abi_common.PackTokenMint(types.QsrTokenStandard, qsr, types.LiquidityContract)
 		if err != nil {
 			return nil, err

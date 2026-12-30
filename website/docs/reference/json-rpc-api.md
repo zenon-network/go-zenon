@@ -1,13 +1,13 @@
 ---
 id: json-rpc-api
 title: JSON-RPC & WebSocket API
-description: Complete HTTP (35997) and WebSocket (35998) JSON-RPC 2.0 API reference across all 15 namespaces, 78 methods, subscriptions, and DoS limits.
+description: Complete HTTP (35997) and WebSocket (35998) JSON-RPC 2.0 API reference across all 15 namespaces, 82 methods, subscriptions, and DoS limits.
 sidebar_position: 1
 ---
 
 # JSON-RPC & WebSocket API
 
-`znnd` exposes the full Zenon Network of Momentum **JSON-RPC 2.0** API across **15 namespaces and 78 methods** over HTTP (`127.0.0.1:35997`) and WebSocket (`127.0.0.1:35998`).
+`znnd` exposes the full Zenon Network of Momentum **JSON-RPC 2.0** API across **15 namespaces and 82 methods** over HTTP (`127.0.0.1:35997`) and WebSocket (`127.0.0.1:35998`).
 
 ## Quick Examples
 
@@ -30,20 +30,21 @@ curl -s http://127.0.0.1:35997 \
 
 ## Namespace Reference
 
-| Namespace | Representative Methods |
+| Namespace | Methods |
 |---|---|
-| `ledger` | `publishRawTransaction`, `getUnconfirmedBlocksByAddress`, `getUnreceivedBlocksByAddress`, `getFrontierAccountBlock`, `getAccountBlockByHash`, `getAccountBlocksByHeight`, `getAccountBlocksByPage`, `getAccountInfoByAddress`, `getFrontierMomentum`, `getMomentumBeforeTime`, `getMomentumByHash`, `getMomentumsByHeight`, `getMomentumsByPage`, `getDetailedMomentumsByHeight`, `subscribe` / `unsubscribe` (WS) |
-| `stats` | `syncInfo`, `networkInfo`, `osInfo`, `processInfo`, `runtimeInfo`, `extraData` |
-| `embedded.plasma` | `get`, `getEntriesByAddress`, `getRequiredPoWForAccountBlock` |
-| `embedded.pillar` | `getQsrRegistrationCost`, `getAll`, `getByOwner`, `getByName`, `checkNameAvailability`, `getDelegatedPillar`, `getDepositedQsr`, `getUncollectedReward`, `getFrontierRewardByPage` |
+| `rpc` | `modules` |
+| `ledger` | `string`, `publishRawTransaction`, `getUnconfirmedBlocksByAddress`, `getUnreceivedBlocksByAddress`, `getFrontierAccountBlock`, `getAccountBlockByHash`, `getAccountBlocksByHeight`, `getAccountBlocksByPage`, `getAccountInfoByAddress`, `getFrontierMomentum`, `getMomentumBeforeTime`, `getMomentumByHash`, `getMomentumsByHeight`, `getMomentumsByPage`, `getDetailedMomentumsByHeight`, `subscribe` / `unsubscribe` (WS) |
+| `stats` | `syncInfo`, `networkInfo`, `osInfo`, `processInfo` |
+| `embedded.plasma` | `get`, `getEntriesByAddress`, `getRequiredPoWForAccountBlock`, `getVariables` |
+| `embedded.pillar` | `getQsrRegistrationCost`, `getAll`, `getByOwner`, `getByName`, `checkNameAvailability`, `getDelegatedPillar`, `getDepositedQsr`, `getUncollectedReward`, `getFrontierRewardByPage`, `getPillarEpochHistory`, `getPillarsHistoryByEpoch` |
 | `embedded.token` | `getAll`, `getByOwner`, `getByZts` |
 | `embedded.sentinel` | `getAllActive`, `getByOwner`, `getDepositedQsr`, `getUncollectedReward`, `getFrontierRewardByPage` |
 | `embedded.stake` | `getEntriesByAddress`, `getUncollectedReward`, `getFrontierRewardByPage` |
-| `embedded.swap` | `getAssetsByKeyIdHash`, `getAssets` (with live epoch decay), `getLegacyPillars` |
+| `embedded.swap` | `getAssetsByKeyIdHash`, `getAssets` (both with live epoch decay), `getLegacyPillars` |
 | `embedded.spork` | `getAll` |
 | `embedded.accelerator` | `getAll`, `getProjectById`, `getPhaseById`, `getPillarVotes`, `getVoteBreakdown` |
 | `embedded.htlc` | `getById`, `getProxyUnlockStatus` |
-| `embedded.ptlc` | `getById` |
+| `embedded.ptlc` | `getById`, `getReclaimLockById` |
 | `embedded.bridge` | `getBridgeInfo`, `getOrchestratorInfo`, `getNetworkInfo`, `getAllNetworks`, `getWrapTokenRequestById`, `getAllWrapTokenRequests`, `getAllWrapTokenRequestsByToAddress`, `getAllWrapTokenRequestsByToAddressNetworkClassAndChainId`, `getAllUnsignedWrapTokenRequests`, `getUnwrapTokenRequestByHashAndLog`, `getAllUnwrapTokenRequests`, `getAllUnwrapTokenRequestsByToAddress`, `getSecurityInfo`, `getTimeChallengesInfo`, `getFeeTokenPair` |
 | `embedded.liquidity` | `getLiquidityInfo`, `getLiquidityStakeEntriesByAddress`, `getUncollectedReward`, `getFrontierRewardByPage`, `getSecurityInfo`, `getTimeChallengesInfo` |
 
@@ -65,9 +66,12 @@ Supported topics:
 
 | Limit | Default |
 |---|---|
-| Max concurrent HTTP requests | `256` |
-| Max HTTP / WS connections | `1,024` each |
-| Max batch response size | `25 MiB` |
-| Max concurrent calls per WS conn | `64` |
+| Max concurrent HTTP requests / global WS calls | `256` / `256` |
+| Max HTTP / WS connections | `1,024` each (plus optional `MaxWSConnectionsPerIP`) |
+| Max HTTP body / WS frame size | `5 MiB` / `15 MiB` |
+| Max batch calls / batch response size | `1,000` / `25 MB` |
+| Per-request context deadline (`RequestTimeout`) | `25s` (HTTP anchored at handler entry incl. body read; WS at call start; remaining batch IDs get `-32000 context deadline exceeded`) |
+| Max concurrent calls / queued replies per WS conn | `64` / `256` |
 | Max subscriptions per WS conn / global | `64` / `4,096` |
-| Graceful shutdown drain window | `5s` |
+| `publishRawTransaction` reorg wait / parked cap | `5s` / `64` |
+| Graceful shutdown drain | `1s` listener grace + full in-flight handler drain |

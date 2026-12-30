@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 // Default LegacyServer limits (spec/08 §1.1–§1.2, OWNERSHIP.tsv line 12).
@@ -27,7 +27,33 @@ const (
 	peerWriteQueueSize            = 64
 	peerReadQueueSize             = 64
 	discWriteTimeout              = 200 * time.Millisecond
+
+	// legacyReadReservation is the budget readLoop reserves before reading each
+	// RLPx frame: the largest payload RLPxConn.ReadMsg can return.
+	legacyReadReservation = uint64(p2p.MaxMsgSize)
+	// peerReadQueueBytes caps the decoded subprotocol payload bytes one legacy
+	// peer may hold: messages queued for ReadMsg plus the frame being read
+	// (LUP-171). It must be at least legacyReadReservation so that a single
+	// max-size message is always admitted when the queue is empty. With 2x, one
+	// max-size message can sit in the queue while the next one is read.
+	peerReadQueueBytes = 2 * legacyReadReservation
 )
+
+// Inbound handshake admission limits (LUP-177).
+const (
+	// DefaultLegacyMaxPendingPerIP caps the inbound handshakes (running or
+	// queued) from one non-loopback source (IPv4 address or IPv6 /64), so a
+	// single host opening idle TCP sockets cannot occupy the shared pending pool.
+	DefaultLegacyMaxPendingPerIP = 2
+	// DefaultLegacyMaxAcceptConns is the pending inbound handshake capacity used
+	// when MaxPendingPeers is unset (0), mirroring go-zenon's maxAcceptConns.
+	DefaultLegacyMaxAcceptConns = 50
+)
+
+// unknownPendingOrigin is the shared origin key for inbound connections whose
+// remote address carries no IP, so they are capped together instead of being
+// exempt.
+const unknownPendingOrigin = "unknown"
 
 // MaxLegacyInbound returns the maximum number of inbound peers permitted while
 // reserving outbound capacity: max(1, maxPeers - min(minPeers, maxPeers/2)).
@@ -69,6 +95,15 @@ func isLegacyExemptIP(ip net.IP) bool {
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsUnspecified()
+}
+
+// isPendingExemptIP reports whether ip is exempt from the per-origin inbound
+// handshake cap by default. Only loopback (127.0.0.0/8, ::1, ::ffff:127.0.0.0/104)
+// is exempt, so single-host devnets and tests keep working; private (RFC 1918,
+// fc00::/7) and link-local sources are counted like public ones, because one
+// untrusted LAN/VPC host must not be able to hold every pending slot either.
+func isPendingExemptIP(ip net.IP) bool {
+	return ip != nil && ip.IsLoopback()
 }
 
 func extractRemoteIP(addr net.Addr) net.IP {
@@ -113,13 +148,34 @@ type ServerConfig struct {
 	MaxPeers             int
 	MaxInboundPerIP      int
 	EnforceLoopbackIPCap bool
-	MaxPendingPeers      int
 	MaxActiveDials       int
 	DialLoopInterval     time.Duration
 	NodeDBEngine         storage.KVEngine
 	NoDiscovery          bool
 	Clock                common.Clock
 	Logger               common.Logger
+
+	// MaxPendingPeers bounds concurrent inbound handshakes (0 selects
+	// DefaultLegacyMaxAcceptConns). When every slot is busy, up to
+	// MaxPendingPeers more accepted connections wait in a bounded queue; beyond
+	// that they are closed at once. Reserving capacity for more than one origin
+	// requires MaxPendingPeers >= 2: with 1, a single source may hold the only
+	// slot (see MaxPendingPerIP).
+	MaxPendingPeers int
+	// MaxPendingPerIP bounds the inbound handshakes, running or queued for a
+	// slot, per source IPv4 address or IPv6 /64 (0 selects
+	// DefaultLegacyMaxPendingPerIP). It is clamped to at most
+	// MaxPendingPeers/2 (minimum 1) so that, with MaxPendingPeers >= 2, one
+	// source can never hold every pending slot. With MaxPendingPeers = 1 the
+	// clamp still yields 1, so that single slot cannot be reserved across
+	// origins. Only loopback sources are exempt by default (single-host devnets
+	// and tests); private (RFC 1918, fc00::/7) and link-local sources are
+	// counted like public ones. EnforceLoopbackIPCap counts loopback too.
+	MaxPendingPerIP int
+	// HandshakeTimeout is the total budget for the encryption handshake plus
+	// the base protocol handshake, inbound and outbound (0 selects
+	// RLPxHandshakeTimeout).
+	HandshakeTimeout time.Duration
 }
 
 // LegacyServer implements p2p.Server over Pre-EIP-8 RLPx TCP + Discovery v4 UDP.
@@ -131,8 +187,13 @@ type LegacyServer struct {
 	logger     common.Logger
 	maxInbound int
 
-	pendingSem chan struct{}
-	dialSem    chan struct{}
+	pendingSem      chan struct{}
+	maxPendingPerIP int
+	maxQueued       int
+	dialSem         chan struct{}
+
+	// listenerHook, when set before Start, wraps the TCP listener (tests only).
+	listenerHook func(net.Listener) net.Listener
 
 	mu              sync.RWMutex
 	listener        net.Listener
@@ -143,6 +204,8 @@ type LegacyServer struct {
 	recentPeers     map[p2p.NodeID]recentLegacyPeer
 	inboundCount    int
 	inboundIPCounts map[string]int
+	pendingByIP     map[string]int
+	queued          map[net.Conn]struct{}
 	dialing         map[p2p.NodeID]struct{}
 	dialState       map[p2p.NodeID]legacyDialState
 	handshaking     map[net.Conn]struct{}
@@ -173,7 +236,13 @@ func NewServer(cfg ServerConfig) (*LegacyServer, error) {
 		cfg.MaxInboundPerIP = DefaultLegacyMaxInboundPerIP
 	}
 	if cfg.MaxPendingPeers <= 0 {
-		cfg.MaxPendingPeers = p2p.DefaultMaxPendingPeers
+		cfg.MaxPendingPeers = DefaultLegacyMaxAcceptConns
+	}
+	if cfg.MaxPendingPerIP <= 0 {
+		cfg.MaxPendingPerIP = DefaultLegacyMaxPendingPerIP
+	}
+	if cfg.HandshakeTimeout <= 0 {
+		cfg.HandshakeTimeout = RLPxHandshakeTimeout
 	}
 	if cfg.MaxActiveDials <= 0 {
 		cfg.MaxActiveDials = DefaultLegacyMaxActiveDials
@@ -195,6 +264,9 @@ func NewServer(cfg ServerConfig) (*LegacyServer, error) {
 	}
 
 	maxIn := MaxLegacyInbound(cfg.MinPeers, cfg.MaxPeers)
+	// MaxPendingPeers/2 is 0 for MaxPendingPeers = 1, so the floor of 1 lets
+	// one origin hold the only slot; per-origin reservation needs >= 2 slots.
+	maxPendingPerIP := max(1, min(cfg.MaxPendingPerIP, cfg.MaxPendingPeers/2))
 
 	return &LegacyServer{
 		cfg:             cfg,
@@ -204,10 +276,14 @@ func NewServer(cfg ServerConfig) (*LegacyServer, error) {
 		logger:          cfg.Logger,
 		maxInbound:      maxIn,
 		pendingSem:      make(chan struct{}, cfg.MaxPendingPeers),
+		maxPendingPerIP: maxPendingPerIP,
+		maxQueued:       cfg.MaxPendingPeers,
 		dialSem:         make(chan struct{}, cfg.MaxActiveDials),
 		peers:           make(map[p2p.NodeID]*legacyPeer),
 		recentPeers:     make(map[p2p.NodeID]recentLegacyPeer),
 		inboundIPCounts: make(map[string]int),
+		pendingByIP:     make(map[string]int),
+		queued:          make(map[net.Conn]struct{}),
 		dialing:         make(map[p2p.NodeID]struct{}),
 		dialState:       make(map[p2p.NodeID]legacyDialState),
 		handshaking:     make(map[net.Conn]struct{}),
@@ -231,6 +307,9 @@ func (s *LegacyServer) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("legacy p2p: listen TCP %q: %w", s.cfg.ListenAddr, err)
 	}
+	if s.listenerHook != nil {
+		ln = s.listenerHook(ln)
+	}
 
 	var parsedSeeds []*p2p.Enode
 	for _, raw := range s.cfg.Seeders {
@@ -247,7 +326,11 @@ func (s *LegacyServer) Start(ctx context.Context) error {
 	var disc *DiscoveryV4
 	var nodeDB *NodeDB
 	if !s.cfg.NoDiscovery {
-		nodeDB, err = NewNodeDB(s.cfg.NodeDBEngine, s.clock)
+		// Seeds are protected before the persisted nodeDB is loaded, so its
+		// trim to the capacity bounds at open never evicts a seed's bond.
+		nodeDB, err = OpenNodeDBWithOptions(s.cfg.NodeDBEngine, s.clock, NodeDBOptions{
+			ProtectedIDs: seedNodeIDs(parsedSeeds, s.selfID),
+		})
 		if err != nil {
 			_ = ln.Close()
 			s.mu.Unlock()
@@ -334,8 +417,11 @@ func (s *LegacyServer) Stop() error {
 	for _, p := range s.peers {
 		activePeers = append(activePeers, p)
 	}
-	hsConns := make([]net.Conn, 0, len(s.handshaking))
+	hsConns := make([]net.Conn, 0, len(s.handshaking)+len(s.queued))
 	for c := range s.handshaking {
+		hsConns = append(hsConns, c)
+	}
+	for c := range s.queued {
 		hsConns = append(hsConns, c)
 	}
 	s.mu.Unlock()
@@ -544,7 +630,7 @@ func (s *LegacyServer) dialEnodeWithPolicy(en *p2p.Enode, respectCooldown bool) 
 		if err != nil {
 			return
 		}
-		admitted = s.setupConn(ctx, conn, en.ID, false)
+		admitted = s.setupConn(ctx, conn, en.ID, false, time.Now().Add(s.cfg.HandshakeTimeout), nil)
 	})
 	if !spawned {
 		s.mu.Lock()
@@ -710,6 +796,10 @@ func (s *LegacyServer) maintainPeersOnce(ctx context.Context) {
 	}
 }
 
+// acceptLoop admits inbound TCP connections into the handshake phase. It never
+// blocks on handshake capacity: every accepted socket is started, queued or
+// closed at once by admitInbound, so the listen backlog keeps draining and an
+// over-cap source is rejected even while every pending slot is busy.
 func (s *LegacyServer) acceptLoop(ctx context.Context) {
 	for {
 		conn, err := s.listener.Accept()
@@ -725,20 +815,154 @@ func (s *LegacyServer) acceptLoop(ctx context.Context) {
 			}
 			continue
 		}
-		select {
-		case s.pendingSem <- struct{}{}:
-			c := conn
-			if !s.tg.Go(func(hctx context.Context) {
-				defer func() { <-s.pendingSem }()
-				_ = s.setupConn(hctx, c, p2p.NodeID{}, true)
-			}) {
-				<-s.pendingSem
-				_ = c.Close()
-			}
-		default:
+		s.admitInbound(conn, time.Now())
+	}
+}
+
+// admitInbound routes one accepted connection without blocking (LUP-177):
+//   - per source: at most maxPendingPerIP handshakes, running or queued, per
+//     IPv4 address / IPv6 /64 (only loopback is exempt, unless
+//     EnforceLoopbackIPCap). Excess connections are closed immediately, so one
+//     host opening idle sockets can hold only its own share of the pool;
+//   - globally: MaxPendingPeers concurrent handshakes. When every slot is busy
+//     the connection waits in a bounded queue of maxQueued entries (go-zenon
+//     listenLoop waits rather than drops); when the queue is full too it is
+//     closed at once.
+//
+// The HandshakeTimeout budget is measured from acceptedAt, so time spent queued
+// counts against it and a queued socket can never outlive one budget.
+func (s *LegacyServer) admitInbound(conn net.Conn, acceptedAt time.Time) {
+	originKey, counted := s.pendingOriginKey(conn.RemoteAddr())
+	if counted && !s.reservePendingOrigin(originKey) {
+		_ = conn.Close()
+		return
+	}
+	releaseOrigin := func() { s.releasePendingOrigin(originKey, counted) }
+	deadline := acceptedAt.Add(s.cfg.HandshakeTimeout)
+
+	select {
+	case s.pendingSem <- struct{}{}:
+		if !s.tg.Go(func(ctx context.Context) {
+			s.runInboundHandshake(ctx, conn, deadline, releaseOrigin)
+		}) {
+			<-s.pendingSem
+			releaseOrigin()
 			_ = conn.Close()
 		}
+		return
+	default:
 	}
+
+	if !s.enqueueInbound(conn) {
+		releaseOrigin()
+		_ = conn.Close()
+		return
+	}
+	if !s.tg.Go(func(ctx context.Context) {
+		s.awaitPendingSlot(ctx, conn, deadline, releaseOrigin)
+	}) {
+		s.dequeueInbound(conn)
+		releaseOrigin()
+		_ = conn.Close()
+	}
+}
+
+// awaitPendingSlot holds a queued inbound connection until a pending slot frees
+// up, its handshake deadline passes, or the server stops.
+func (s *LegacyServer) awaitPendingSlot(ctx context.Context, conn net.Conn, deadline time.Time, releaseOrigin func()) {
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	acquired := false
+	select {
+	case s.pendingSem <- struct{}{}:
+		acquired = true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	s.dequeueInbound(conn)
+	if acquired && time.Now().Before(deadline) {
+		s.runInboundHandshake(ctx, conn, deadline, releaseOrigin)
+		return
+	}
+	if acquired {
+		<-s.pendingSem
+	}
+	releaseOrigin()
+	_ = conn.Close()
+}
+
+// runInboundHandshake runs setupConn on a connection that holds a pending slot
+// and an origin reservation, releasing both once the peer is admitted or the
+// handshake fails.
+func (s *LegacyServer) runInboundHandshake(ctx context.Context, conn net.Conn, deadline time.Time, releaseOrigin func()) {
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			<-s.pendingSem
+			releaseOrigin()
+		})
+	}
+	defer release()
+	_ = s.setupConn(ctx, conn, p2p.NodeID{}, true, deadline, release)
+}
+
+// enqueueInbound registers conn as waiting for a pending slot, so Stop closes
+// it. It fails when the queue is full or the server is stopping.
+func (s *LegacyServer) enqueueInbound(conn net.Conn) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || len(s.queued) >= s.maxQueued {
+		return false
+	}
+	s.queued[conn] = struct{}{}
+	return true
+}
+
+func (s *LegacyServer) dequeueInbound(conn net.Conn) {
+	s.mu.Lock()
+	delete(s.queued, conn)
+	s.mu.Unlock()
+}
+
+// pendingOriginKey returns the key that inbound handshake concurrency is
+// limited by: the IPv4 address, or the /64 prefix for IPv6 (a single host
+// usually controls a whole /64). counted is false only for loopback sources,
+// unless EnforceLoopbackIPCap is set. Addresses without an IP share one key.
+func (s *LegacyServer) pendingOriginKey(addr net.Addr) (key string, counted bool) {
+	ip := extractRemoteIP(addr)
+	if ip == nil {
+		return unknownPendingOrigin, true
+	}
+	if !s.cfg.EnforceLoopbackIPCap && isPendingExemptIP(ip) {
+		return "", false
+	}
+	if ip.To4() == nil {
+		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64", true
+	}
+	return ip.String(), true
+}
+
+func (s *LegacyServer) reservePendingOrigin(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pendingByIP[key] >= s.maxPendingPerIP {
+		return false
+	}
+	s.pendingByIP[key]++
+	return true
+}
+
+func (s *LegacyServer) releasePendingOrigin(key string, counted bool) {
+	if !counted {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pendingByIP[key] <= 1 {
+		delete(s.pendingByIP, key)
+		return
+	}
+	s.pendingByIP[key]--
 }
 
 func (s *LegacyServer) localProtoHandshake() p2p.ProtoHandshake {
@@ -773,7 +997,13 @@ func (s *LegacyServer) matchProtocols(remoteCaps []p2p.Cap) []p2p.Protocol {
 	return matched
 }
 
-func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget p2p.NodeID, inbound bool) bool {
+// setupConn runs the encryption and base protocol handshakes under the one
+// shared hsDeadline (HandshakeTimeout after Accept for inbound, after the dial
+// for outbound) and, on success, registers and runs the peer until it
+// disconnects. onAdmitted (may be nil) is invoked once the peer has been
+// admitted, so the caller can release its pending-handshake slot instead of
+// holding it for the lifetime of the session.
+func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget p2p.NodeID, inbound bool, hsDeadline time.Time, onAdmitted func()) bool {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -789,14 +1019,16 @@ func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget 
 	}
 	defer untrackHandshake()
 
+	// One total deadline for the encryption handshake AND the base protocol
+	// handshake (go-zenon handshakeTimeout parity); lifted by SetHandshakeComplete.
 	var (
 		rc  *RLPxConn
 		err error
 	)
 	if inbound {
-		rc, err = DoEncHandshakeServer(conn, s.cfg.Key)
+		rc, err = doEncHandshakeServer(conn, s.cfg.Key, hsDeadline)
 	} else {
-		rc, err = DoEncHandshakeClient(conn, s.cfg.Key, dialTarget)
+		rc, err = doEncHandshakeClient(conn, s.cfg.Key, dialTarget, hsDeadline)
 	}
 	if err != nil {
 		_ = conn.Close()
@@ -838,7 +1070,7 @@ func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget 
 	}
 
 	// Check peer identity, version, caps, and limits before lifting pre-handshake cap.
-	if remoteHS.Version < p2p.BaseProtocolVersion {
+	if remoteHS.Version != p2p.BaseProtocolVersion {
 		_ = rc.WriteDisc(p2p.DiscIncompatibleVersion, discWriteTimeout)
 		_ = rc.Close()
 		return false
@@ -861,7 +1093,6 @@ func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget 
 		return false
 	}
 
-	peer := newLegacyPeer(ctx, rc, remoteHS, conn.RemoteAddr().String(), inbound, matched)
 	remoteIP := extractRemoteIP(conn.RemoteAddr())
 	countedIP := inbound && remoteIP != nil && (s.cfg.EnforceLoopbackIPCap || !isLegacyExemptIP(remoteIP))
 	var ipKey string
@@ -906,6 +1137,10 @@ func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget 
 			s.inboundIPCounts[ipKey]++
 		}
 	}
+	// Every admission check has passed. Only now create the peer: its TaskGroup
+	// is a child context of ctx, and a rejected peer would otherwise stay
+	// registered on the server's context until shutdown.
+	peer := newLegacyPeer(ctx, rc, remoteHS, conn.RemoteAddr().String(), inbound, matched)
 	// Handshake & checkPeer succeeded: lift 2,057B frame cap to 10,485,769B!
 	rc.SetHandshakeComplete()
 	delete(s.handshaking, conn)
@@ -918,6 +1153,9 @@ func (s *LegacyServer) setupConn(ctx context.Context, conn net.Conn, dialTarget 
 	s.recordRecentPeerLocked(peer.info(), s.clock.Now())
 	s.peerWG.Add(1)
 	s.mu.Unlock()
+	if onAdmitted != nil {
+		onAdmitted()
+	}
 
 	defer func() {
 		s.mu.Lock()
@@ -960,9 +1198,13 @@ type legacyPeer struct {
 	caps       []p2p.Cap
 	protocols  []p2p.Protocol
 
-	tg         *common.TaskGroup
-	writeCh    chan p2p.Msg
-	readCh     chan p2p.Msg
+	tg      *common.TaskGroup
+	writeCh chan p2p.Msg
+	readCh  chan p2p.Msg
+	// readBudget bounds the payload bytes in readCh plus the frame readLoop is
+	// reading. readLoop acquires before every socket read, and ReadMsg and
+	// drainReadQueue release each message's payload length when they dequeue it.
+	readBudget *readByteBudget
 	discOnce   sync.Once
 	discReason atomic.Uint32
 }
@@ -991,6 +1233,7 @@ func newLegacyPeer(
 		tg:         common.NewTaskGroup(parent),
 		writeCh:    make(chan p2p.Msg, peerWriteQueueSize),
 		readCh:     make(chan p2p.Msg, peerReadQueueSize),
+		readBudget: newReadByteBudget(peerReadQueueBytes),
 	}
 	p.discReason.Store(uint32(p2p.DiscRequested))
 	return p
@@ -1038,9 +1281,23 @@ func (p *legacyPeer) WriteMsg(msg p2p.Msg) error {
 func (p *legacyPeer) ReadMsg() (p2p.Msg, error) {
 	select {
 	case msg := <-p.readCh:
+		p.readBudget.release(uint64(len(msg.Payload)))
 		return msg, nil
 	case <-p.tg.Context().Done():
 		return p2p.Msg{}, p2p.ErrServerStopped
+	}
+}
+
+// drainReadQueue discards every message still queued in readCh and refunds its
+// bytes, so a closed peer holds no payloads and its budget returns to zero.
+func (p *legacyPeer) drainReadQueue() {
+	for {
+		select {
+		case msg := <-p.readCh:
+			p.readBudget.release(uint64(len(msg.Payload)))
+		default:
+			return
+		}
 	}
 }
 
@@ -1070,15 +1327,49 @@ func (p *legacyPeer) run() {
 	<-p.tg.Context().Done()
 	_ = p.rc.Close()
 	p.tg.Stop()
+	// Every readLoop and protocol goroutine has exited; drop what is still queued.
+	p.drainReadQueue()
 }
 
+// readLoop reads RLPx frames and queues subprotocol messages for ReadMsg.
+//
+// Before each socket read it reserves legacyReadReservation bytes from
+// readBudget. When consumers fall behind and the queue is too full to take
+// another max-size frame, readLoop stops reading and TCP flow control pushes
+// back on the remote sender (LUP-171), as upstream's unbuffered handoff does.
+// After the read, readLoop keeps only the payload length of a queued message
+// and refunds the rest. ReadMsg refunds the payload length on dequeue.
 func (p *legacyPeer) readLoop(ctx context.Context) {
+	// held is the part of readBudget this loop owns and must refund on exit.
+	var held uint64
+	defer func() { p.readBudget.release(held) }()
+
 	for {
+		if err := p.readBudget.acquire(ctx, legacyReadReservation); err != nil {
+			return
+		}
+		held = legacyReadReservation
+
 		msg, err := p.rc.ReadMsg()
 		if err != nil {
 			p.Disconnect(p2p.DiscNetworkError)
 			return
 		}
+		size := uint64(len(msg.Payload))
+		if size > held {
+			// Unreachable: RLPxConn.ReadMsg rejects payloads above p2p.MaxMsgSize.
+			p.Disconnect(p2p.DiscProtocolError)
+			return
+		}
+		// Only subprotocol messages are queued. Control messages are handled
+		// inline, so their whole reservation is refunded now.
+		var keep uint64
+		if msg.Code >= p2p.BaseProtocolLength {
+			keep = size
+		}
+		p.readBudget.release(held - keep)
+		held = keep
+
 		switch msg.Code {
 		case p2p.DiscMsgCode:
 			reason, _ := p2p.DecodeDiscReason(msg.Payload)
@@ -1103,6 +1394,8 @@ func (p *legacyPeer) readLoop(ctx context.Context) {
 			}
 			select {
 			case p.readCh <- msg:
+				// The queued message's bytes now belong to ReadMsg or drainReadQueue.
+				held = 0
 			case <-ctx.Done():
 				return
 			}

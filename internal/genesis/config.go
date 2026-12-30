@@ -9,9 +9,10 @@ import (
 	"os"
 	"slices"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const maxGenesisJSONDepth = 64
@@ -90,9 +91,44 @@ type TokenGenesisInfo struct {
 	TokenStandard types.ZenonTokenStandard `json:"TokenStandard"`
 }
 
-// PlasmaGenesisConfig holds genesis PlasmaContract fusion entries.
+// PlasmaGenesisConfig holds genesis PlasmaContract fusion entries and optional
+// initial Dynamic Plasma controller variables.
 type PlasmaGenesisConfig struct {
-	Fusions []*FusionGenesisInfo `json:"Fusions"`
+	Fusions   []*FusionGenesisInfo        `json:"Fusions"`
+	Variables *PlasmaVariablesGenesisInfo `json:"Variables,omitempty"`
+}
+
+// PlasmaVariablesGenesisInfo configures optional initial Dynamic Plasma
+// controller variables written to PlasmaContract storage key [0x03] at genesis
+// height 1. Omitted on Alphanet mainnet genesis (uses protocol defaults).
+type PlasmaVariablesGenesisInfo struct {
+	MaxBasePlasmaInMomentum uint64 `json:"MaxBasePlasmaInMomentum"`
+	FusedPlasmaTarget       uint64 `json:"FusedPlasmaTarget"`
+	PowPlasmaTarget         uint64 `json:"PowPlasmaTarget"`
+	MaxPriceChangePercent   uint8  `json:"MaxPriceChangePercent"`
+	PriceChangeDenominator  uint8  `json:"PriceChangeDenominator"`
+}
+
+// ToPowVariables converts v into a pow.PlasmaVariables struct.
+func (v PlasmaVariablesGenesisInfo) ToPowVariables() pow.PlasmaVariables {
+	return pow.PlasmaVariables{
+		MaxBasePlasmaInMomentum: v.MaxBasePlasmaInMomentum,
+		FusedPlasmaTarget:       v.FusedPlasmaTarget,
+		PowPlasmaTarget:         v.PowPlasmaTarget,
+		MaxPriceChangePercent:   v.MaxPriceChangePercent,
+		PriceChangeDenominator:  v.PriceChangeDenominator,
+	}
+}
+
+// PlasmaVariablesGenesisFromPow converts pow.PlasmaVariables into a genesis config entry.
+func PlasmaVariablesGenesisFromPow(v pow.PlasmaVariables) *PlasmaVariablesGenesisInfo {
+	return &PlasmaVariablesGenesisInfo{
+		MaxBasePlasmaInMomentum: v.MaxBasePlasmaInMomentum,
+		FusedPlasmaTarget:       v.FusedPlasmaTarget,
+		PowPlasmaTarget:         v.PowPlasmaTarget,
+		MaxPriceChangePercent:   v.MaxPriceChangePercent,
+		PriceChangeDenominator:  v.PriceChangeDenominator,
+	}
 }
 
 // FusionGenesisInfo matches PlasmaContract's fusionInfo ABI variable (spec/06 §2.1).
@@ -604,7 +640,8 @@ func MarshalGenesisJSON(cfg *GenesisConfig) ([]byte, error) {
 		BeneficiaryAddress types.Address `json:"beneficiaryAddress"`
 	}
 	type jsonPlasmaCfg struct {
-		Fusions []jsonFusion `json:"Fusions"`
+		Fusions   []jsonFusion                `json:"Fusions"`
+		Variables *PlasmaVariablesGenesisInfo `json:"Variables,omitempty"`
 	}
 	type jsonSwapEntry struct {
 		KeyIdHash types.Hash  `json:"KeyIdHash"`
@@ -733,7 +770,8 @@ func MarshalGenesisJSON(cfg *GenesisConfig) ([]byte, error) {
 
 	if cfg.PlasmaConfig != nil {
 		plc := &jsonPlasmaCfg{
-			Fusions: make([]jsonFusion, 0, len(cfg.PlasmaConfig.Fusions)),
+			Fusions:   make([]jsonFusion, 0, len(cfg.PlasmaConfig.Fusions)),
+			Variables: cfg.PlasmaConfig.Variables,
 		}
 		for i, f := range cfg.PlasmaConfig.Fusions {
 			if f == nil {

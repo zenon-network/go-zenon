@@ -76,6 +76,8 @@ func FromBytes(b []byte) (Uint256, error) {
 	return FromBytes32(buf), nil
 }
 
+var bigUint256Mask = new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))
+
 // FromBigInt converts a non-negative *big.Int in [0, 2^256-1] into a Uint256.
 func FromBigInt(v *big.Int) (Uint256, error) {
 	if v == nil {
@@ -90,6 +92,24 @@ func FromBigInt(v *big.Int) (Uint256, error) {
 	var buf [32]byte
 	v.FillBytes(buf[:])
 	return FromBytes32(buf), nil
+}
+
+// FromBigIntWrap converts v into (v mod 2^256) using two's-complement masking
+// matching Ethereum/go-zenon math.U256 ABI packing, and reports whether v fell
+// outside [0, 2^256-1] (negative or >= 2^256). A nil v returns (0, false).
+func FromBigIntWrap(v *big.Int) (val Uint256, outOfRange bool) {
+	if v == nil || v.Sign() == 0 {
+		return Uint256{}, false
+	}
+	if v.Sign() > 0 && v.BitLen() <= 256 {
+		var buf [32]byte
+		v.FillBytes(buf[:])
+		return FromBytes32(buf), false
+	}
+	masked := new(big.Int).And(v, bigUint256Mask)
+	var buf [32]byte
+	masked.FillBytes(buf[:])
+	return FromBytes32(buf), true
 }
 
 // ToBigInt converts u into a newly allocated *big.Int.
@@ -237,21 +257,32 @@ func (u Uint256) DivMod(v Uint256) (q, r Uint256, err error) {
 	return Uint256{q512[0], q512[1], q512[2], q512[3]}, rem, nil
 }
 
-// MulDiv computes floor((u * v) / d) using an exact 512-bit intermediate product.
-// Returns ErrDivisionByZero if d == 0, or ErrUint256Overflow if the quotient >= 2^256.
-func (u Uint256) MulDiv(v, d Uint256) (Uint256, error) {
+// MulDivWrap computes floor((u * v) / d) using an exact 512-bit intermediate
+// product, returning (quotient mod 2^256) and whether the exact quotient
+// overflowed 256 bits. Returns ErrDivisionByZero if d == 0.
+func (u Uint256) MulDivWrap(v, d Uint256) (quot Uint256, overflow bool, err error) {
 	if d.IsZero() {
-		return Uint256{}, ErrDivisionByZero
+		return Uint256{}, false, ErrDivisionByZero
 	}
 	if u.IsZero() || v.IsZero() {
-		return Uint256{}, nil
+		return Uint256{}, false, nil
 	}
 	prod := mul512(u, v)
 	q, _ := divMod512By256(prod, d)
-	if (q[4] | q[5] | q[6] | q[7]) != 0 {
+	return Uint256{q[0], q[1], q[2], q[3]}, (q[4] | q[5] | q[6] | q[7]) != 0, nil
+}
+
+// MulDiv computes floor((u * v) / d) using an exact 512-bit intermediate product.
+// Returns ErrDivisionByZero if d == 0, or ErrUint256Overflow if the quotient >= 2^256.
+func (u Uint256) MulDiv(v, d Uint256) (Uint256, error) {
+	q, ov, err := u.MulDivWrap(v, d)
+	if err != nil {
+		return Uint256{}, err
+	}
+	if ov {
 		return Uint256{}, ErrUint256Overflow
 	}
-	return Uint256{q[0], q[1], q[2], q[3]}, nil
+	return q, nil
 }
 
 // divMod512By256 divides a non-negative 512-bit dividend u by a non-zero 256-bit

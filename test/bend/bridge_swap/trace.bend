@@ -92,6 +92,8 @@ def show_bridge_status(st: M.BridgeStatus) -> String:
       "ErrAlreadyRedeemed"
     case M.BErrRevoked{}:
       "ErrRevoked"
+    case M.BErrPairRejected{}:
+      "ErrPairRejected"
     case M.BErrDelayNotElapsed{}:
       "ErrDelayNotElapsed"
     case M.BErrInsufficientVault{}:

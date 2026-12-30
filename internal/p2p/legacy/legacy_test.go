@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 func mustKey(t *testing.T) *p2p.PrivateKey {
@@ -954,6 +954,22 @@ func TestDiscoveryV4IPBoundBondCooldownBucketGuardAndOrphanExpiry(t *testing.T) 
 	clk := common.NewMockClock(time.Unix(1_700_100_000, 0).UTC())
 	engB := storage.NewMemEngine()
 	defer engB.Close()
+	// An orphan :lastping record (no :discover) as an older build could leave
+	// it; the current nodeDB never creates one (UpdateLastPing needs a
+	// persisted NodeID), so it is written before the nodeDB is opened.
+	orphanKey := mustKey(t)
+	{
+		writeVersion(t, engB)
+		var buf [binary.MaxVarintLen64]byte
+		ob := engB.NewBatch()
+		if err := ob.Set(makeNodeKey(orphanKey.NodeID(), nodeDBLastPingSuffix), buf[:binary.PutVarint(buf[:], clk.Now().Unix())]); err != nil {
+			t.Fatal(err)
+		}
+		if err := ob.Commit(false); err != nil {
+			t.Fatal(err)
+		}
+		_ = ob.Close()
+	}
 	dbB, err := NewNodeDB(engB, clk)
 	if err != nil {
 		t.Fatal(err)
@@ -1013,11 +1029,15 @@ func TestDiscoveryV4IPBoundBondCooldownBucketGuardAndOrphanExpiry(t *testing.T) 
 		t.Fatalf("unbonded PacketPing must NOT persist :lastping to NodeDB before Pong, got %v", lp)
 	}
 
-	// 2. Orphan :lastping entry in NodeDB (without :discover) MUST expire in ExpireNodes!
-	orphanKey := mustKey(t)
-	if err := dbB.UpdateLastPing(orphanKey.NodeID(), clk.Now()); err != nil {
+	// A ping timestamp for an unknown NodeID is not persisted at all.
+	if err := dbB.UpdateLastPing(unbondedKey.NodeID(), clk.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if lp := dbB.LastPing(unbondedKey.NodeID()); !lp.IsZero() {
+		t.Fatalf("UpdateLastPing created an orphan :lastping for an unknown NodeID: %v", lp)
+	}
+
+	// 2. Orphan :lastping entry in NodeDB (without :discover) MUST expire in ExpireNodes!
 	if dbB.LastPing(orphanKey.NodeID()).IsZero() {
 		t.Fatal("expected orphan :lastping to exist before expiry")
 	}

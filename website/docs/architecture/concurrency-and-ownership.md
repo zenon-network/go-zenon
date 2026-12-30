@@ -7,7 +7,7 @@ sidebar_position: 3
 
 # Concurrency, Lock Hierarchy & Shutdown Order
 
-Every mutex, bounded channel, cache cap, and goroutine lifetime in `go-zenon-v1` is specified in [`OWNERSHIP.tsv`](https://github.com/0x3639/go-zenon-v1/blob/main/OWNERSHIP.tsv) and exercised under `go test -race` in CI.
+Every mutex, bounded channel, cache cap, and goroutine lifetime in `go-zenon-v1` is specified in [`OWNERSHIP.tsv`](https://github.com/zenon-network/go-zenon-v1/blob/main/OWNERSHIP.tsv) and exercised under `go test -race` in CI.
 
 ## Strict Lock Hierarchy (`L0` → `L7`)
 
@@ -29,10 +29,10 @@ Locks may only be acquired in strictly ascending rank order (`L0` outermost → 
 - **Zero Detached Goroutines (`common.TaskGroup`):** Every background worker runs inside a parent-owned `TaskGroup` whose `Stop()` cancels its context and blocks until all goroutines exit cleanly.
 - **Immutable `ProtocolParams`:** Replaces all legacy process-wide mutable globals (`SporkAddress`, `StakeTimeUnitSec`, etc.) with a per-`Node` read-only struct shared lock-free across all subsystems — enabling multiple isolated nodes inside a single test binary.
 - **Explicit Memory Bounds:**
-  - `AccountPool`: max `500` uncommitted user blocks per address; `1,024`-entry `oversizedReported` LRU; zero allocation on unseen-address RPC misses (`+0.2 MiB` delta across `6,000` unseen-address RPC probes).
+  - `AccountPool`: max `500` uncommitted user blocks per address; `360`-momentum post-`DynamicPlasmaSpork` stalled-head TTL; lock-free reorg admission fence (`LUP-196`); `1,024`-entry `oversizedReported` LRU; zero allocation on unseen-address RPC misses (`+0.2 MiB` delta across `6,000` unseen-address RPC probes).
   - `Consensus`: `3 × 2,016`-entry sharded generic LRUs (`elections`, `periodPoints`, `epochPoints`) + `4`-entry `epochDelegations` LRU.
-  - `RPC`: `256` concurrent HTTP requests, `1,024` HTTP/WS connections, `64` calls/WS, `64` subs/WS, `4,096` global subscriptions, `25 MiB` batch response cap.
-  - `Wallet`: `KeyStore.Zeroize()` explicitly zeroes raw entropy, BIP-39 seed, and Ed25519 private scalar bytes on `Close()` / `Stop()`.
+  - `RPC`: `256` concurrent HTTP requests, `256` concurrent WS calls globally (`WSServer.callGate`), `1,024` HTTP/WS connections, `64` calls & `256` queued replies/WS, `64` subs/WS, `4,096` global subscriptions, `25 MiB` batch response cap, `25s` per-request context deadline (`DefaultRequestTimeout`), and `<= 5s` / `64`-slot `publishRawTransaction` reorg-fence parking cap.
+  - `Wallet`: `KeyStore.Zeroize()` explicitly zeroes raw entropy, BIP-39 seed, and mutable mnemonic bytes (and `KeyPair.Zeroize()` zeroes Ed25519 private keys) on `Close()` / `Stop()`, while Argon2id key derivation calls `debug.FreeOSMemory()` immediately.
 
 ## Deterministic Reverse-Topological Shutdown
 
@@ -40,7 +40,7 @@ Locks may only be acquired in strictly ascending rank order (`L0` outermost → 
 
 ```text
 Start: flock → RingLogger → Pebble/Storage → Genesis/Chain → Consensus → Wallet → RPC → Pillar → Protocol/P2P
-Stop:  Pillar → RPC (5s drain) → Protocol/P2P → Consensus → Wallet → Chain/Pebble → SharedCache.Unref → RingLogger → flock
+Stop:  Pillar → RPC (1s grace + handler drain) → Protocol/P2P → Consensus → Wallet → Chain/Pebble → SharedCache.Unref → RingLogger → flock
 ```
 
-Draining RPC for up to 5 seconds before closing Pebble DBs guarantees in-flight HTTP/WS handlers never observe closed snapshots or freed `SharedCache` handles.
+Canceling the RPC shutdown context, closing listeners (`1s` HTTP grace window before force-closing stalled body readers), and awaiting `rpcLifecycle.wait()` before closing Pebble DBs guarantees in-flight HTTP/WS handlers never observe closed snapshots or freed `SharedCache` handles.

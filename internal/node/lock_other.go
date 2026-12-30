@@ -1,4 +1,14 @@
-//go:build !unix
+//go:build !unix && !windows
+
+// Fallback DataPath lock for targets with neither flock nor LockFileEx
+// (plan9, js/wasm, wasip1). None is a supported validator target, and
+// internal/node does not build on them today because its storage and p2p
+// dependencies do not.
+//
+// The lock is an O_EXCL marker file, so it fails closed: a .lock left by an
+// unclean exit blocks the next start until an operator removes it. It is never
+// removed automatically, because these targets offer no reliable way to tell a
+// stale marker from a live holder.
 
 package node
 
@@ -33,7 +43,8 @@ func acquireDirLock(dir string) (*dirLock, error) {
 	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 	if err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("%w: %s", ErrDataDirLocked, lockPath)
+			return nil, fmt.Errorf("%w: %s (this platform cannot release the lock after an unclean exit; "+
+				"if no znnd process is using the data directory, delete the file and restart)", ErrDataDirLocked, lockPath)
 		}
 		return nil, fmt.Errorf("node: open lock file %q: %w", lockPath, err)
 	}

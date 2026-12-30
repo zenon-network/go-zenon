@@ -4,14 +4,15 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math/big"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Consensus DB key prefixes for persisted period and epoch ConsensusPointProto
@@ -426,11 +427,7 @@ func (s *PointStore) getPeriodPointWithFrontier(
 			Name:   d.Name,
 			Weight: d.Weight,
 		}
-		nextTotal, ov := totalWeight.Add(d.Weight)
-		if ov {
-			return nil, ErrPointWeightOverflow
-		}
-		totalWeight = nextTotal
+		totalWeight, _ = totalWeight.Add(d.Weight)
 	}
 
 	for _, prodAddr := range ed.Producers {
@@ -542,6 +539,7 @@ func (s *PointStore) GetCompoundPoint(ms *chain.MomentumStore, epoch uint64) (*C
 
 	var result *ConsensusPoint
 	var numPresent uint64
+	weightSums := make(map[string]*big.Int)
 	for offset := endTick - startTick; offset > 0; offset-- {
 		tick := startTick + offset - 1
 		if frontier.TimestampUnix < s.ticker.TickStart(tick) {
@@ -561,7 +559,28 @@ func (s *PointStore) GetCompoundPoint(ms *chain.MomentumStore, epoch uint64) (*C
 			break
 		}
 		numPresent++
-		result, err = LeftAppend(result, p)
+		pZero := &ConsensusPoint{
+			PrevHash: p.PrevHash,
+			EndHash:  p.EndHash,
+			Content:  make(map[string]*ProducerDetail, len(p.Content)),
+		}
+		for name, det := range p.Content {
+			if det == nil {
+				continue
+			}
+			pZero.Content[name] = &ProducerDetail{
+				Name:        det.Name,
+				FactualNum:  det.FactualNum,
+				ExpectedNum: det.ExpectedNum,
+			}
+			sum := weightSums[name]
+			if sum == nil {
+				sum = new(big.Int)
+				weightSums[name] = sum
+			}
+			sum.Add(sum, det.Weight.ToBigInt())
+		}
+		result, err = LeftAppend(result, pZero)
 		if err != nil {
 			return nil, err
 		}
@@ -571,21 +590,23 @@ func (s *PointStore) GetCompoundPoint(ms *chain.MomentumStore, epoch uint64) (*C
 	}
 
 	divisor := common.FromUint64(numPresent)
+	divBig := divisor.ToBigInt()
 	var totalWeight common.Uint256
 	for name, det := range result.Content {
 		if det == nil {
 			continue
 		}
-		avg, _, err := det.Weight.DivMod(divisor)
-		if err != nil {
-			return nil, err
+		var avg common.Uint256
+		if sum := weightSums[name]; sum != nil && sum.Sign() > 0 {
+			avgBig := new(big.Int).Quo(sum, divBig)
+			var cErr error
+			avg, cErr = common.FromBigInt(avgBig)
+			if cErr != nil {
+				return nil, fmt.Errorf("%w: epoch %d pillar %q", ErrPointWeightOverflow, epoch, name)
+			}
 		}
 		det.Weight = avg
-		nextTotal, ov := totalWeight.Add(avg)
-		if ov {
-			return nil, fmt.Errorf("%w: epoch %d pillar %q", ErrPointWeightOverflow, epoch, name)
-		}
-		totalWeight = nextTotal
+		totalWeight, _ = totalWeight.Add(avg)
 	}
 	result.TotalWeight = totalWeight
 

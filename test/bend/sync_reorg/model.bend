@@ -310,6 +310,17 @@ def side_batch_all_valid(bs: List<&2, SideBlock>) -> Bool:
     case SBlk{_, v, _} <> rest:
       Bool.and(v, side_batch_all_valid(rest))
 
+def side_valid_prefix_len(bs: List<&2, SideBlock>) -> Nat:
+  match bs:
+    case Nil{}:
+      0n
+    case SBlk{_, valid, _} <> rest:
+      match valid:
+        case False{}:
+          0n
+        case True{}:
+          1n+side_valid_prefix_len(rest)
+
 type SideApplyRes is Data:
   SAOk{ch: List<&2, Nat>, mp: List<&2, Nat>}
   SAFail{ch: List<&2, Nat>, mp: List<&2, Nat>}
@@ -332,9 +343,26 @@ def reorg_restore_chain(orig_ch: List<&2, Nat>, cur_ch: List<&2, Nat>) -> List<&
 def reorg_restore_mempool(orig_mp: List<&2, Nat>, cur_mp: List<&2, Nat>) -> List<&2, Nat>:
   orig_mp
 
+def reorg_finish_fail(
+  prefix_won: Bool,
+  orig_ch: List<&2, Nat>,
+  orig_mp: List<&2, Nat>,
+  cur_ch: List<&2, Nat>,
+  cur_mp: List<&2, Nat>,
+  fin: Nat,
+  origin_peer: Nat
+) -> ReorgRes:
+  match prefix_won:
+    case True{}:
+      RRes{ReorgErrSideInvalid{origin_peer}, SChain{cur_ch, cur_mp, fin}}
+    case False{}:
+      RRes{
+        ReorgErrSideInvalid{origin_peer},
+        SChain{reorg_restore_chain(orig_ch, cur_ch), reorg_restore_mempool(orig_mp, cur_mp), fin}}
+
 def reorg_finish_apply(
   res: SideApplyRes,
-  orig_ch: List<&2, Nat>,
+  +orig_ch: List<&2, Nat>,
   orig_mp: List<&2, Nat>,
   fin: Nat,
   origin_peer: Nat
@@ -342,10 +370,9 @@ def reorg_finish_apply(
   match res:
     case SAOk{new_ch, new_mp}:
       RRes{ReorgOk{}, SChain{new_ch, new_mp, fin}}
-    case SAFail{cur_ch, cur_mp}:
-      RRes{
-        ReorgErrSideInvalid{origin_peer},
-        SChain{reorg_restore_chain(orig_ch, cur_ch), reorg_restore_mempool(orig_mp, cur_mp), fin}}
+    case SAFail{+cur_ch, cur_mp}:
+      prefix_won = Nat.is_lt(List.length(&2, Nat, orig_ch), List.length(&2, Nat, cur_ch))
+      reorg_finish_fail(prefix_won, orig_ch, orig_mp, cur_ch, cur_mp, fin, origin_peer)
 
 def reorg_check_longer(
   is_longer: Bool,

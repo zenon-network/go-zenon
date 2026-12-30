@@ -4,13 +4,13 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // -----------------------------------------------------------------------------
@@ -36,7 +36,7 @@ func (*DonateMethod) validateSend(block *nom.AccountBlock, repack bool) error {
 	if err := ABI().UnpackEmptyMethod("Donate", block.Data); err != nil {
 		return vmerr.ErrUnpackError
 	}
-	if block.Amount.IsZero() || block.TokenStandard == types.ZeroTokenStandard {
+	if block.Amount.IsZero() {
 		return vmerr.ErrInvalidTokenOrAmount
 	}
 	if repack {
@@ -205,9 +205,6 @@ func (m *BurnZnnMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock *nom.Ac
 	}
 	if !ctx.IsSporkActive(abi_common.AcceleratorSporkID(ctx, params)) {
 		return nil, nil
-	}
-	if burnAmt.IsZero() {
-		return nil, vmerr.ErrInvalidTokenOrAmount
 	}
 	bal, err := ctx.Balance(types.ZnnTokenStandard)
 	if err != nil {
@@ -456,10 +453,7 @@ func (m *LiquidityStakeMethod) ReceiveBlock(ctx abi_common.VmContext, sendBlock 
 
 	cfg := abi_common.ResolveParams(params).Config()
 	units := uint64(dur / cfg.StakeTimeUnitSec) // 1..12 linear multiplier
-	weighted, ov := sendBlock.Amount.Mul(common.FromUint64(units))
-	if ov {
-		return nil, errUint256Overflow
-	}
+	weighted := abi_common.WrapMulUint256(sendBlock.Amount, common.FromUint64(units))
 
 	now := int64(frontier.TimestampUnix)
 	entry := &LiquidityStakeEntry{
@@ -539,7 +533,7 @@ func (m *CancelLiquidityStakeMethod) ReceiveBlock(ctx abi_common.VmContext, send
 	}
 	now := int64(frontier.TimestampUnix)
 	if now < entry.ExpirationTime {
-		return nil, vmerr.RevokeNotDue
+		return nil, vmerr.ErrRevokeNotDue
 	}
 
 	refundAmt := entry.Amount
@@ -1066,27 +1060,37 @@ func (m *ProposeAdministratorMethod) ReceiveBlock(ctx abi_common.VmContext, send
 	}
 	si.GuardiansVotes[slot] = proposed
 
-	var reached bool
+	var elected *types.Address
 	if ctx.IsSporkActive(abi_common.DynamicPlasmaSporkID(ctx, m.params)) {
-		count := 0
-		for _, v := range si.GuardiansVotes {
-			if v == proposed {
-				count++
+		votes := make(map[types.Address]int, len(si.GuardiansVotes))
+		threshold := len(si.Guardians) / 2
+		for _, vote := range si.GuardiansVotes {
+			if !vote.IsZero() {
+				votes[vote]++
+				if votes[vote] > threshold {
+					v := vote
+					elected = &v
+					break
+				}
 			}
 		}
-		reached = count > len(si.Guardians)/2
 	} else {
-		var count uint8
-		for _, v := range si.GuardiansVotes {
-			if v == proposed {
-				count++
+		votes := make(map[types.Address]uint8, len(si.GuardiansVotes))
+		threshold := uint8(len(si.Guardians) / 2)
+		for _, vote := range si.GuardiansVotes {
+			if !vote.IsZero() {
+				votes[vote]++
+				if votes[vote] > threshold {
+					v := vote
+					elected = &v
+					break
+				}
 			}
 		}
-		reached = int(count) > len(si.Guardians)/2
 	}
 
-	if reached {
-		li.Administrator = proposed
+	if elected != nil {
+		li.Administrator = *elected
 		if err := SaveLiquidityInfo(ctx, li); err != nil {
 			return nil, err
 		}
@@ -1096,4 +1100,76 @@ func (m *ProposeAdministratorMethod) ReceiveBlock(ctx abi_common.VmContext, send
 		return nil, err
 	}
 	return nil, nil
+}
+
+// -----------------------------------------------------------------------------
+// Contract Definition (Spork-Variant Aware: 2 / 4 / 15 Active Methods, 16 Impls)
+// -----------------------------------------------------------------------------
+
+// Contract implements abi_common.EmbeddedContract for LiquidityContract.
+type Contract struct {
+	params  *common.ProtocolParams
+	methods map[[4]byte]abi_common.EmbeddedMethod
+}
+
+var _ abi_common.EmbeddedContract = (*Contract)(nil)
+
+// NewContract constructs LiquidityContract for the given spork flags (spec/05 §1.2):
+//   - Origin (false, false): Donate + LegacyUpdateMethod (2 methods)
+//   - +AcceleratorSpork (true, false): adds Fund + BurnZnn (4 methods)
+//   - +BridgeAndLiquiditySpork (_, true): implies AcceleratorSpork, swaps Update
+//     to post-spork UpdateMethod, and adds all 11 staking/governance methods (15 methods)
+func NewContract(params *common.ProtocolParams, accelActive, bridgeAndLiqActive bool) *Contract {
+	resolved := abi_common.ResolveParams(params)
+	if bridgeAndLiqActive {
+		accelActive = true
+	}
+
+	methods := make(map[[4]byte]abi_common.EmbeddedMethod, 15)
+	register := func(m abi_common.EmbeddedMethod) {
+		methods[m.Selector()] = m
+	}
+
+	register(&DonateMethod{params: resolved})
+	if bridgeAndLiqActive {
+		register(&UpdateMethod{params: resolved})
+	} else {
+		register(&LegacyUpdateMethod{params: resolved})
+	}
+	if accelActive {
+		register(&FundMethod{params: resolved})
+		register(&BurnZnnMethod{params: resolved})
+	}
+	if bridgeAndLiqActive {
+		register(&SetTokenTupleMethod{params: resolved})
+		register(&LiquidityStakeMethod{params: resolved})
+		register(&CancelLiquidityStakeMethod{params: resolved})
+		register(&UnlockLiquidityStakeEntriesMethod{params: resolved})
+		register(&SetAdditionalRewardMethod{params: resolved})
+		register(abi_common.CollectRewardMethod{})
+		register(&SetIsHaltedMethod{params: resolved})
+		register(&ChangeAdministratorMethod{params: resolved})
+		register(&ProposeAdministratorMethod{params: resolved})
+		register(&NominateGuardiansMethod{params: resolved})
+		register(&EmergencyMethod{params: resolved})
+	}
+
+	return &Contract{
+		params:  resolved,
+		methods: methods,
+	}
+}
+
+// NewFullContract returns LiquidityContract with all 15 post-BridgeAndLiquiditySpork
+// active methods registered.
+func NewFullContract(params *common.ProtocolParams) *Contract {
+	return NewContract(params, true, true)
+}
+
+func (*Contract) Address() types.Address { return types.LiquidityContract }
+func (*Contract) Name() string           { return "Liquidity" }
+
+func (c *Contract) GetMethod(selector [4]byte) (abi_common.EmbeddedMethod, bool) {
+	m, ok := c.methods[selector]
+	return m, ok
 }

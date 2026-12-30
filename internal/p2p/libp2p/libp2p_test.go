@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -21,9 +22,9 @@ import (
 	"github.com/libp2p/go-libp2p/p2p/transport/tcp"
 	ma "github.com/multiformats/go-multiaddr"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 func mustKey(t *testing.T) *p2p.PrivateKey {
@@ -614,6 +615,31 @@ func newRawSecp256k1Host(t *testing.T, k *p2p.PrivateKey) host.Host {
 	if err != nil {
 		t.Fatalf("golibp2p.New: %v", err)
 	}
+	h.SetStreamHandler(TieBreakProtocolID, func(st network.Stream) { _ = st.Reset() })
+	t.Cleanup(func() { _ = h.Close() })
+	return h
+}
+
+// newLegacyRawSecp256k1Host creates a raw secp256k1 libp2p host without
+// TieBreakProtocolID, modeling reference go-zenon or pre-tie-breaker builds.
+func newLegacyRawSecp256k1Host(t *testing.T, k *p2p.PrivateKey) host.Host {
+	t.Helper()
+	lpKey, err := Secp256k1PrivKeyToLibp2p(k)
+	if err != nil {
+		t.Fatalf("Secp256k1PrivKeyToLibp2p: %v", err)
+	}
+	h, err := golibp2p.New(
+		golibp2p.Identity(lpKey),
+		golibp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"),
+		golibp2p.NoTransports,
+		golibp2p.Transport(tcp.NewTCPTransport),
+		golibp2p.Security(noise.ID, noise.New),
+		golibp2p.Muxer("/yamux/1.0.0", yamux.DefaultTransport),
+		golibp2p.DisableRelay(),
+	)
+	if err != nil {
+		t.Fatalf("golibp2p.New: %v", err)
+	}
 	t.Cleanup(func() { _ = h.Close() })
 	return h
 }
@@ -792,7 +818,8 @@ func TestLibp2pPeerDBPreservesListenAddrsAgainstInboundEphemeralPort(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// 1. Direct PeerDB.Upsert check: nil or empty addrs on existing record preserves existing.Addrs
+	// 1. Direct PeerDB.Upsert check: nil or empty addrs on existing record preserves
+	// existing.Addrs AND FailCount (an addressless refresh is not a dial confirmation, LUP-176).
 	clk := common.NewMockClock(time.Unix(1_700_300_000, 0).UTC())
 	db, err := NewPeerDB(PeerDBConfig{Clock: clk})
 	if err != nil {
@@ -814,8 +841,11 @@ func TestLibp2pPeerDBPreservesListenAddrsAgainstInboundEphemeralPort(t *testing.
 		t.Fatal(err)
 	}
 	rec, ok := db.Get(pid)
-	if !ok || len(rec.Addrs) != 1 || rec.Addrs[0] != wantAddr || rec.FailCount != 0 {
+	if !ok || len(rec.Addrs) != 1 || rec.Addrs[0] != wantAddr || rec.FailCount != 1 {
 		t.Fatalf("PeerDB.Upsert with empty addrs corrupted record: ok=%v rec=%+v", ok, rec)
+	}
+	if rec.LastSeen != clk.Now().Unix() {
+		t.Fatalf("PeerDB.Upsert with empty addrs did not refresh LastSeen: got %d want %d", rec.LastSeen, clk.Now().Unix())
 	}
 
 	// 2. End-to-end server check: inbound peer does NOT poison PeerDB with ephemeral TCP client port!
@@ -838,11 +868,18 @@ func TestLibp2pPeerDBPreservesListenAddrsAgainstInboundEphemeralPort(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	// srvB runs on a frozen MockClock so the dial cooldown recorded for C below
+	// never expires: C can only reach B inbound, never via B's dial loop.
+	// sessionsB reports each peer once B has finished admitting it and updating
+	// its PeerDB.
+	clkB := common.NewMockClock(time.Unix(1_700_300_000, 0).UTC())
+	sessionsB := make(chan p2p.Peer, 16)
 	srvB, err := NewServer(ServerConfig{
 		Key:        mustKey(t),
 		ListenAddr: "127.0.0.1:0",
-		Protocols:  []p2p.Protocol{holdProto},
+		Protocols:  []p2p.Protocol{admissionProto(sessionsB)},
 		DisableDHT: true,
+		Clock:      clkB,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -875,7 +912,8 @@ func TestLibp2pPeerDBPreservesListenAddrsAgainstInboundEphemeralPort(t *testing.
 	if _, _, err := srvB.PeerDB().Upsert(srvC.PeerID(), []string{cListenRaw}, "ipv4:127.0.0.0/16"); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = srvB.PeerDB().RecordDialFailure(srvC.PeerID())
+	srvB.recordPeerDialFailure(srvC.PeerID())
+	clkB.Advance(time.Second) // < RandomDialBackoff(1) minimum (3.5s): cooldown still active
 
 	// Unknown peer A dials B (inbound on B):
 	// - A (outbound) MUST store B's real listen multiaddr in A's PeerDB
@@ -884,32 +922,36 @@ func TestLibp2pPeerDBPreservesListenAddrsAgainstInboundEphemeralPort(t *testing.
 		t.Fatal(err)
 	}
 	// Known peer C dials B (inbound on B):
-	// - B (inbound) updates C's LastSeen & resets FailCount=0 while PRESERVING C's real listen addr!
+	// - B (inbound) updates C's LastSeen while PRESERVING C's real listen addr AND FailCount (LUP-176)!
 	if err := srvC.AddPeer(srvB.ListenAddr()); err != nil {
 		t.Fatal(err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for srvB.PeerCount() < 2 && time.Now().Before(deadline) {
-		time.Sleep(15 * time.Millisecond)
+	// Both sessions on B have started, so B's PeerDB bookkeeping for A and C is done.
+	for id, p := range waitAdmittedAll(t, sessionsB, srvA.SelfID(), srvC.SelfID()) {
+		if !p.Inbound() {
+			t.Fatalf("setup: B admitted %s outbound, want inbound", id)
+		}
 	}
 	if srvB.PeerCount() != 2 {
 		t.Fatalf("expected 2 peers on srvB, got %d", srvB.PeerCount())
 	}
 
+	// A writes its record of B after its own admission, which B's session does
+	// not order, so wait for it explicitly.
 	bListenRaw := strings.Split(srvB.ListenAddr(), "/p2p/")[0]
-	recBOnA, ok := srvA.PeerDB().Get(srvB.PeerID())
-	if !ok || len(recBOnA.Addrs) != 1 || recBOnA.Addrs[0] != bListenRaw {
-		t.Fatalf("outbound peer A failed to store B's listen addr %q: ok=%v rec=%+v", bListenRaw, ok, recBOnA)
-	}
+	waitForPeerRecord(t, srvA.PeerDB(), srvB.PeerID(), func(r PeerRecord) bool {
+		return len(r.Addrs) == 1 && r.Addrs[0] == bListenRaw
+	})
 
 	if _, existsAOnB := srvB.PeerDB().Get(srvA.PeerID()); existsAOnB {
 		t.Fatal("inbound unknown peer A must NOT create an ephemeral-port or empty record in B's PeerDB")
 	}
 
+	wantLastSeen := clkB.Now().Unix()
 	recCOnB, ok := srvB.PeerDB().Get(srvC.PeerID())
-	if !ok || recCOnB.FailCount != 0 || len(recCOnB.Addrs) != 1 || recCOnB.Addrs[0] != cListenRaw {
-		t.Fatalf("inbound known peer C record poisoned or not refreshed: ok=%v rec=%+v (want %q)", ok, recCOnB, cListenRaw)
+	if !ok || recCOnB.LastSeen != wantLastSeen || recCOnB.FailCount != 1 || len(recCOnB.Addrs) != 1 || recCOnB.Addrs[0] != cListenRaw {
+		t.Fatalf("inbound known peer C record poisoned or not refreshed: ok=%v rec=%+v (want addr %q, FailCount 1, LastSeen %d)", ok, recCOnB, cListenRaw, wantLastSeen)
 	}
 }
 
@@ -1110,5 +1152,595 @@ func TestLibp2pMaintainPeersLoopBootstrapPeerDBAndDHT(t *testing.T) {
 	}
 	if srvClient.PeerCount() != 2 {
 		t.Fatalf("expected maintainPeersLoop to reach MinConnectedPeers=2, got PeerCount=%d", srvClient.PeerCount())
+	}
+}
+
+// TestLibp2pDialHintsDialedButNotOriginCapExempt (LUP-179, #43): DialHints are dialed at
+// Start like BootstrapPeers, but their peer IDs must never join the bootstrap exemption set,
+// so inbound streams from them stay subject to maxInboundPerOrigin.
+func TestLibp2pDialHintsDialedButNotOriginCapExempt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	holdProto := p2p.Protocol{
+		Name:    "eth",
+		Version: 61,
+		Length:  9,
+		Run: func(peer p2p.Peer, rw p2p.MsgReadWriter) error {
+			for {
+				if _, err := rw.ReadMsg(); err != nil {
+					return err
+				}
+			}
+		},
+	}
+
+	keyLive := mustKey(t)
+	srvLive, err := NewServer(ServerConfig{
+		Key:        keyLive,
+		Name:       "hint-live",
+		ListenAddr: "127.0.0.1:0",
+		Protocols:  []p2p.Protocol{holdProto},
+		DisableDHT: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srvLive.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srvLive.Stop()
+
+	// Unreachable endpoint (nothing listening) for the hint-only and bootstrap identities.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	keyHint := mustKey(t)
+	keyBoot := mustKey(t)
+	pidLive, _ := PeerIDFromNodeID(keyLive.NodeID())
+	pidHint, _ := PeerIDFromNodeID(keyHint.NodeID())
+	pidBoot, _ := PeerIDFromNodeID(keyBoot.NodeID())
+
+	srvB, err := NewServer(ServerConfig{
+		Key:            mustKey(t),
+		Name:           "hint-target",
+		ListenAddr:     "127.0.0.1:0",
+		Protocols:      []p2p.Protocol{holdProto},
+		BootstrapPeers: []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", closedPort, pidBoot)},
+		DialHints: []string{
+			srvLive.ListenAddr(),
+			fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", closedPort, pidHint),
+			p2p.DefaultSeeders[0], // legacy enode:// hint: warn & skip
+			"not-a-multiaddr",     // invalid hint: warn & skip
+		},
+		// maxInbound = 4, maxInboundPerOrigin = 2
+		MaxPeers:                 6,
+		MinConnectedPeers:        2,
+		EnforceLoopbackOriginCap: true,
+		DisableDHT:               true,
+		// Far beyond the assertion window: only Start can dial the hint below.
+		DialLoopInterval: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srvB.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer srvB.Stop()
+
+	srvB.mu.RLock()
+	_, liveExempt := srvB.bootstrapIDs[pidLive]
+	_, hintExempt := srvB.bootstrapIDs[pidHint]
+	_, bootExempt := srvB.bootstrapIDs[pidBoot]
+	srvB.mu.RUnlock()
+	if liveExempt || hintExempt {
+		t.Fatalf("dial hint IDs joined the bootstrap exemption set (live=%v hint=%v)", liveExempt, hintExempt)
+	}
+	if !bootExempt {
+		t.Fatal("configured bootstrap peer ID missing from the exemption set")
+	}
+
+	// 1. The reachable dial hint is dialed at Start (outbound from srvB).
+	deadline := time.Now().Add(5 * time.Second)
+	dialed := func() bool {
+		peers := srvB.Peers()
+		return len(peers) == 1 && peers[0].ID == keyLive.NodeID() && !peers[0].Inbound
+	}
+	for !dialed() && time.Now().Before(deadline) {
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !dialed() {
+		t.Fatalf("srvB did not dial its dial hint at Start (peers=%+v)", srvB.Peers())
+	}
+	// The verified hint is dropped (PeerDB now records it); the unverified one remains.
+	// The enode:// and invalid entries were never parsed as hints.
+	if got := dialHintIDs(srvB); len(got) != 1 || got[0] != pidHint {
+		t.Fatalf("remaining dial hints = %v, want only the unreachable hint %s", got, pidHint)
+	}
+
+	targetAI, err := peer.AddrInfoFromString(srvB.ListenAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Two stalled inbound handshakes fill the 127.0.0.0/16 origin group.
+	for i := 0; i < 2; i++ {
+		stallHost := newRawSecp256k1Host(t, mustKey(t))
+		if err := stallHost.Connect(ctx, *targetAI); err != nil {
+			t.Fatal(err)
+		}
+		stalled, err := stallHost.NewStream(ctx, targetAI.ID, EthStreamProtocolID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stalled.Reset()
+		_ = stalled.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if hsMsg, err := ReadStreamFrame(stalled, HandshakePayloadCap); err != nil || hsMsg.Code != p2p.HandshakeMsgCode {
+			t.Fatalf("stalled %d read server HS: msg=%+v err=%v", i, hsMsg, err)
+		}
+	}
+
+	// 3. Inbound from the dial-hint identity is subject to the origin cap.
+	hintHost := newRawSecp256k1Host(t, keyHint)
+	if err := hintHost.Connect(ctx, *targetAI); err != nil {
+		t.Fatal(err)
+	}
+	hintStream, err := hintHost.NewStream(ctx, targetAI.ID, EthStreamProtocolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hintStream.Reset()
+	if got := readDiscOrNextFromStream(t, hintStream); got != p2p.DiscTooManyPeers {
+		t.Fatalf("dial-hint identity inbound DiscReason = %v, want %v (must not be origin-cap exempt)", got, p2p.DiscTooManyPeers)
+	}
+
+	// 4. Control: the configured bootstrap identity is still exempt and reaches the handshake.
+	bootHost := newRawSecp256k1Host(t, keyBoot)
+	if err := bootHost.Connect(ctx, *targetAI); err != nil {
+		t.Fatal(err)
+	}
+	bootStream, err := bootHost.NewStream(ctx, targetAI.ID, EthStreamProtocolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bootStream.Reset()
+	_ = bootStream.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if hsMsg, err := ReadStreamFrame(bootStream, HandshakePayloadCap); err != nil || hsMsg.Code != p2p.HandshakeMsgCode {
+		t.Fatalf("bootstrap identity inbound first frame: msg=%+v err=%v, want ProtoHandshake (exempt)", hsMsg, err)
+	}
+}
+
+// holdingEthProtocol is an eth/61 protocol that keeps the peer until its stream ends.
+func holdingEthProtocol() p2p.Protocol {
+	return p2p.Protocol{
+		Name:    "eth",
+		Version: 61,
+		Length:  9,
+		Run: func(peer p2p.Peer, rw p2p.MsgReadWriter) error {
+			for {
+				if _, err := rw.ReadMsg(); err != nil {
+					return err
+				}
+			}
+		},
+	}
+}
+
+func startTestServer(ctx context.Context, t *testing.T, cfg ServerConfig) *Libp2pServer {
+	t.Helper()
+	if cfg.ListenAddr == "" {
+		cfg.ListenAddr = "127.0.0.1:0"
+	}
+	if len(cfg.Protocols) == 0 {
+		cfg.Protocols = []p2p.Protocol{holdingEthProtocol()}
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	return srv
+}
+
+func waitUntilWithin(t *testing.T, what string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !cond() {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// closedLoopbackMultiaddr returns a /p2p/<pid> multiaddr on a loopback port nothing
+// listens on. Should another process bind the port later, it still cannot authenticate
+// as pid, so dials to the address keep failing.
+func closedLoopbackMultiaddr(t *testing.T, pid peer.ID) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return fmt.Sprintf("/ip4/127.0.0.1/tcp/%d/p2p/%s", port, pid)
+}
+
+func dialHintIDs(s *Libp2pServer) []peer.ID {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]peer.ID, 0, len(s.dialHints))
+	for _, hint := range s.dialHints {
+		out = append(out, hint.info.ID)
+	}
+	return out
+}
+
+func isDialingOrConnected(s *Libp2pServer, pid peer.ID) bool {
+	nodeID, err := NodeIDFromPeerID(pid)
+	if err != nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, dialing := s.dialingPeers[pid]
+	_, connected := s.peers[nodeID]
+	return dialing || connected
+}
+
+// firstInboundFrame dials target as identity k, opens /znn/eth/1 and returns the first
+// frame target sends: a ProtoHandshake when the stream passed the inbound admission
+// guards, or a Disc frame when it was rejected.
+func firstInboundFrame(ctx context.Context, t *testing.T, k *p2p.PrivateKey, target peer.AddrInfo) p2p.Msg {
+	t.Helper()
+	h := newRawSecp256k1Host(t, k)
+	if err := h.Connect(ctx, target); err != nil {
+		t.Fatal(err)
+	}
+	st, err := h.NewStream(ctx, target.ID, EthStreamProtocolID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Reset() })
+	_ = st.SetReadDeadline(time.Now().Add(3 * time.Second))
+	msg, err := ReadStreamFrame(st, HandshakePayloadCap)
+	if err != nil {
+		t.Fatalf("ReadStreamFrame: %v", err)
+	}
+	return msg
+}
+
+// stallInboundHandshakes opens n inbound /znn/eth/1 streams to target from fresh
+// identities that never answer the handshake, holding n in-flight origin slots.
+func stallInboundHandshakes(ctx context.Context, t *testing.T, target peer.AddrInfo, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		if msg := firstInboundFrame(ctx, t, mustKey(t), target); msg.Code != p2p.HandshakeMsgCode {
+			t.Fatalf("stalled handshake %d first frame code = 0x%x, want ProtoHandshake", i, msg.Code)
+		}
+	}
+}
+
+// TestLibp2pStaleBootstrapAddrMergedWithLiveHint (LUP-179 review): a configured bootstrap
+// peer that moved, and was seen live at its new endpoint before cutover, must still be
+// reached. Its stale configured address and its live hint address form ONE dial target,
+// so the stale address cannot claim the per-ID dial slot and cooldown and hide the live
+// one, and the identity keeps its configured origin-cap exemption.
+func TestLibp2pStaleBootstrapAddrMergedWithLiveHint(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	keyPeer := mustKey(t)
+	srvPeer := startTestServer(ctx, t, ServerConfig{Key: keyPeer, Name: "moved-seeder", DisableDHT: true})
+	pidPeer := srvPeer.PeerID()
+	liveAddr := srvPeer.ListenAddr()
+
+	srvB := startTestServer(ctx, t, ServerConfig{
+		Key:            mustKey(t),
+		Name:           "merge-target",
+		BootstrapPeers: []string{closedLoopbackMultiaddr(t, pidPeer)}, // stale configured endpoint
+		DialHints:      []string{liveAddr},                            // endpoint observed live at cutover
+		// maxInbound = 4, maxInboundPerOrigin = 2
+		MaxPeers:                 6,
+		MinConnectedPeers:        2,
+		EnforceLoopbackOriginCap: true,
+		DisableDHT:               true,
+		// Far beyond the assertion window: only Start's single merged dial can connect.
+		DialLoopInterval: time.Hour,
+	})
+
+	srvB.mu.RLock()
+	_, exempt := srvB.bootstrapIDs[pidPeer]
+	srvB.mu.RUnlock()
+	if !exempt {
+		t.Fatal("configured bootstrap ID lost its origin-cap exemption when merged with a dial hint")
+	}
+
+	// 1. Start connects through the live endpoint despite the stale configured one.
+	wantRemote := strings.Split(liveAddr, "/p2p/")[0]
+	waitUntilWithin(t, "outbound connection to the moved bootstrap peer", 5*time.Second, func() bool {
+		peers := srvB.Peers()
+		return len(peers) == 1 && peers[0].ID == keyPeer.NodeID() && !peers[0].Inbound &&
+			peers[0].RemoteAddr == wantRemote
+	})
+
+	// 2. Once it disconnects and the 127.0.0.0/16 origin group is full, a non-exempt
+	//    identity is rejected while the configured bootstrap identity is still admitted.
+	if err := srvPeer.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntilWithin(t, "moved bootstrap peer to disconnect", 5*time.Second, func() bool { return srvB.PeerCount() == 0 })
+	targetAI, err := peer.AddrInfoFromString(srvB.ListenAddr())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stallInboundHandshakes(ctx, t, *targetAI, 2)
+	if msg := firstInboundFrame(ctx, t, mustKey(t), *targetAI); msg.Code != p2p.DiscMsgCode {
+		t.Fatalf("control identity first frame code = 0x%x, want Disc (origin group full)", msg.Code)
+	}
+	if msg := firstInboundFrame(ctx, t, keyPeer, *targetAI); msg.Code != p2p.HandshakeMsgCode {
+		t.Fatalf("configured bootstrap identity first frame code = 0x%x, want ProtoHandshake (exempt)", msg.Code)
+	}
+}
+
+// TestLibp2pDialHintsBoundedExpiringAndShareBudgetWithPeerDB (LUP-179 review): Start dials
+// at most the outbound target of hints, the maintain loop gives PeerDB seeds a share of
+// its budget even when many dead hints are eligible, and hints stop being candidates once
+// DialHintTTL expires.
+func TestLibp2pDialHintsBoundedExpiringAndShareBudgetWithPeerDB(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clk := common.NewMockClock(time.Unix(1_700_500_000, 0).UTC())
+	const nHints = 6
+	var hints []string
+	var hintIDs []peer.ID
+	for i := 0; i < nHints; i++ {
+		pid := mustPeerID(t)
+		hintIDs = append(hintIDs, pid)
+		hints = append(hints, closedLoopbackMultiaddr(t, pid))
+	}
+
+	srvB := startTestServer(ctx, t, ServerConfig{
+		Key:               mustKey(t),
+		Name:              "hint-budget",
+		DialHints:         hints,
+		MinConnectedPeers: 2,
+		MaxPeers:          10,
+		DialHintTTL:       time.Minute,
+		DisableDHT:        true,
+		Clock:             clk,
+		// maintainPeersOnce is driven by hand below.
+		DialLoopInterval: time.Hour,
+	})
+
+	// 1. Start dials only MinConnectedPeers hints (all launched before Start returns).
+	waitUntilWithin(t, "startup hint dials to fail", 5*time.Second, func() bool {
+		srvB.mu.RLock()
+		defer srvB.mu.RUnlock()
+		return len(srvB.dialingPeers) == 0
+	})
+	srvB.mu.RLock()
+	startupDials := len(srvB.dialCooldowns)
+	srvB.mu.RUnlock()
+	if startupDials != 2 {
+		t.Fatalf("Start dialed %d of %d dial hints, want 2 (bounded by MinConnectedPeers)", startupDials, nHints)
+	}
+
+	// 2. With every dead hint eligible, a live PeerDB seed still gets a maintain slot.
+	srvSeed := startTestServer(ctx, t, ServerConfig{Key: mustKey(t), Name: "seed", DisableDHT: true})
+	seedAddr := strings.Split(srvSeed.ListenAddr(), "/p2p/")[0]
+	if _, _, err := srvB.PeerDB().Upsert(srvSeed.PeerID(), []string{seedAddr}, "ipv4:127.0.0.0/16"); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(10 * time.Second) // past RandomDialBackoff(1) <= 6.5s
+	srvB.maintainPeersOnce(ctx)
+	if !isDialingOrConnected(srvB, srvSeed.PeerID()) {
+		t.Fatal("dead dial hints crowded the PeerDB seed out of the maintain budget")
+	}
+	waitUntilWithin(t, "PeerDB seed to connect", 5*time.Second, func() bool { return srvB.PeerCount() == 1 })
+	if got := dialHintIDs(srvB); len(got) != nHints {
+		t.Fatalf("unverified dial hints = %d before TTL, want %d", len(got), nHints)
+	}
+
+	// 3. After DialHintTTL the hints are pruned and no longer dialed. Their temporary
+	//    peerstore addresses (go-libp2p TempAddrTTL) are cleared as if that TTL had lapsed.
+	waitUntilWithin(t, "hint dials to settle", 5*time.Second, func() bool {
+		srvB.mu.RLock()
+		defer srvB.mu.RUnlock()
+		return len(srvB.dialingPeers) == 0
+	})
+	for _, pid := range hintIDs {
+		srvB.Host().Peerstore().ClearAddrs(pid)
+	}
+	clk.Advance(time.Minute)
+	srvB.maintainPeersOnce(ctx)
+	if got := dialHintIDs(srvB); len(got) != 0 {
+		t.Fatalf("dial hints after TTL = %v, want none", got)
+	}
+	for _, pid := range hintIDs {
+		if isDialingOrConnected(srvB, pid) {
+			t.Fatalf("expired dial hint %s was dialed", pid)
+		}
+	}
+}
+
+// TestLibp2pMaintainRetriesDelayedHintDespiteInboundOccupancy (LUP-179 review): as in
+// upstream go-zenon's outboundDeficit, inbound peers do not count toward
+// MinConnectedPeers, so a cutover peer that comes up late is still retried while inbound
+// peers alone already meet MinConnectedPeers and outbound slots are free.
+func TestLibp2pMaintainRetriesDelayedHintDespiteInboundOccupancy(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	clk := common.NewMockClock(time.Unix(1_700_600_000, 0).UTC())
+
+	// Hold the delayed peer's endpoint, so the hint is known before the peer runs
+	// and dials to it fail fast.
+	delayedListen, _, releaseEndpoint := heldLoopbackEndpoint(t)
+	keyDelayed := mustKey(t)
+	pidDelayed, err := PeerIDFromNodeID(keyDelayed.NodeID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, delayedPort, _ := net.SplitHostPort(delayedListen)
+
+	srvB := startTestServer(ctx, t, ServerConfig{
+		Key:               mustKey(t),
+		Name:              "inbound-full",
+		DialHints:         []string{fmt.Sprintf("/ip4/127.0.0.1/tcp/%s/p2p/%s", delayedPort, pidDelayed)},
+		MinConnectedPeers: 2,
+		MaxPeers:          10,
+		DisableDHT:        true,
+		Clock:             clk,
+		// maintainPeersOnce is driven by hand below. A running loop would also dial
+		// the fillers from the peerstore while they connect, and the two crossing
+		// eth streams could leave a filler outbound or disconnected.
+		DialLoopInterval: time.Hour,
+	})
+
+	// 1. The startup dial fails and puts the hint into dial backoff.
+	waitUntilWithin(t, "startup hint dial to fail", 5*time.Second, func() bool {
+		srvB.mu.RLock()
+		defer srvB.mu.RUnlock()
+		_, cooling := srvB.dialCooldowns[pidDelayed]
+		_, busy := srvB.dialingPeers[pidDelayed]
+		return cooling && !busy
+	})
+
+	// 2. Two inbound peers alone meet MinConnectedPeers.
+	for i := 0; i < 2; i++ {
+		filler := startTestServer(ctx, t, ServerConfig{Key: mustKey(t), Name: fmt.Sprintf("filler-%d", i), DisableDHT: true})
+		if err := filler.AddPeer(srvB.ListenAddr()); err != nil {
+			t.Fatal(err)
+		}
+		want := i + 1
+		waitUntilWithin(t, fmt.Sprintf("inbound filler %d", i), 5*time.Second, func() bool { return srvB.PeerCount() == want })
+	}
+	for _, pi := range srvB.Peers() {
+		if !pi.Inbound {
+			t.Fatalf("filler %x connected outbound, want inbound", pi.ID[:4])
+		}
+	}
+
+	// 3. The delayed cutover peer comes up on its endpoint and the backoff elapses.
+	releaseEndpoint()
+	startTestServer(ctx, t, ServerConfig{Key: keyDelayed, Name: "delayed", ListenAddr: delayedListen, DisableDHT: true})
+	clk.Advance(10 * time.Second) // past RandomDialBackoff(1) <= 6.5s
+	srvB.maintainPeersOnce(ctx)
+
+	waitUntilWithin(t, "maintain loop to dial the delayed cutover peer", 5*time.Second, func() bool {
+		for _, pi := range srvB.Peers() {
+			if pi.ID == keyDelayed.NodeID() && !pi.Inbound {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// TestLibp2pOutboundDeficitMatchesUpstream ports upstream go-zenon's TestOutboundDeficit.
+func TestLibp2pOutboundDeficitMatchesUpstream(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		maxPeers, minConnected int
+		inbound, outbound      int
+		want                   int
+	}{
+		{maxPeers: 60, minConnected: 16, inbound: 0, outbound: 0, want: 16},
+		{maxPeers: 60, minConnected: 16, inbound: 16, outbound: 0, want: 16}, // inbound peers do not count
+		{maxPeers: 60, minConnected: 16, inbound: 44, outbound: 10, want: 6},
+		{maxPeers: 60, minConnected: 16, inbound: 44, outbound: 16, want: 0},
+		{maxPeers: 60, minConnected: 16, inbound: 3, outbound: 20, want: 0},
+		{maxPeers: 10, minConnected: 16, inbound: 5, outbound: 3, want: 2}, // limited to free slots
+		{maxPeers: 10, minConnected: 16, inbound: 5, outbound: 5, want: 0},
+		{maxPeers: 60, minConnected: 0, inbound: 5, outbound: 0, want: 0},
+	} {
+		s := &Libp2pServer{
+			cfg:   ServerConfig{MaxPeers: tc.maxPeers, MinConnectedPeers: tc.minConnected},
+			peers: make(map[p2p.NodeID]*libp2pPeer),
+		}
+		for i := 0; i < tc.inbound+tc.outbound; i++ {
+			var id p2p.NodeID
+			binary.BigEndian.PutUint32(id[:4], uint32(i+1))
+			s.peers[id] = &libp2pPeer{inbound: i < tc.inbound}
+		}
+		if got := s.outboundDeficitLocked(); got != tc.want {
+			t.Errorf("%+v: outboundDeficitLocked = %d", tc, got)
+		}
+	}
+}
+
+// TestBootstrapDialTargetsMergeAddrsPerPeerID: dial targets are one per peer ID. A
+// configured peer's hint addresses come first, then its configured and PeerDB addresses;
+// candidates that repeat an ID add addresses instead of being dropped.
+func TestBootstrapDialTargetsMergeAddrsPerPeerID(t *testing.T) {
+	t.Parallel()
+	mustMA := func(s string) ma.Multiaddr {
+		a, err := ma.NewMultiaddr(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	pidA, pidB := mustPeerID(t), mustPeerID(t)
+	stale := mustMA("/ip4/192.0.2.1/tcp/35995")
+	stale2 := mustMA("/ip4/192.0.2.2/tcp/35995")
+	live := mustMA("/ip4/198.51.100.7/tcp/40000")
+	known := mustMA("/ip4/203.0.113.9/tcp/35995")
+	other := mustMA("/ip4/198.51.100.8/tcp/35995")
+
+	boot := mergeAddrInfosByID([]peer.AddrInfo{
+		{ID: pidA, Addrs: []ma.Multiaddr{stale}},
+		{ID: pidA, Addrs: []ma.Multiaddr{stale2, stale}},
+	})
+	if len(boot) != 1 || len(boot[0].Addrs) != 2 {
+		t.Fatalf("mergeAddrInfosByID = %v, want one entry with 2 addrs", boot)
+	}
+
+	db, err := NewPeerDB(PeerDBConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, _, err := db.Upsert(pidA, []string{known.String()}, "ipv4:203.0.0.0/16"); err != nil {
+		t.Fatal(err)
+	}
+
+	hints := []peer.AddrInfo{{ID: pidA, Addrs: []ma.Multiaddr{live}}, {ID: pidB, Addrs: []ma.Multiaddr{other}}}
+	targets, hintOnly := bootstrapDialTargets(boot, hints, db)
+	wantAddrs := []ma.Multiaddr{live, stale, stale2, known}
+	if len(targets) != 1 || targets[0].ID != pidA || len(targets[0].Addrs) != len(wantAddrs) {
+		t.Fatalf("targets = %v, want one %s target with %v", targets, pidA, wantAddrs)
+	}
+	for i, a := range wantAddrs {
+		if !targets[0].Addrs[i].Equal(a) {
+			t.Fatalf("target addr[%d] = %s, want %s", i, targets[0].Addrs[i], a)
+		}
+	}
+	if len(hintOnly) != 1 || hintOnly[0].ID != pidB {
+		t.Fatalf("hintOnly = %v, want only %s", hintOnly, pidB)
+	}
+
+	cands := newDialCandidates(mustPeerID(t))
+	var tier []int
+	tier = cands.add(tier, peer.AddrInfo{ID: pidB, Addrs: []ma.Multiaddr{other}})
+	tier = cands.add(tier, peer.AddrInfo{ID: pidB, Addrs: []ma.Multiaddr{live, other}})
+	tier = cands.add(tier, peer.AddrInfo{ID: pidA}) // no addresses: skipped
+	if len(tier) != 1 || len(cands.infos[tier[0]].Addrs) != 2 {
+		t.Fatalf("dialCandidates = %v (tier %v), want one %s candidate with 2 addrs", cands.infos, tier, pidB)
 	}
 }

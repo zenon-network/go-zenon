@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // readOffsetOrLen decodes a non-negative int from a 32-byte big-endian ABI word,
@@ -98,6 +98,11 @@ func (args Arguments) UnpackValues(data []byte) ([]any, error) {
 	if len(args) == 0 {
 		return nil, nil
 	}
+	// Reject an unaddressable head before decoding anything, so index below can
+	// never wrap past math.MaxInt into a negative or aliased head offset.
+	if _, err := args.headSize(); err != nil {
+		return nil, err
+	}
 
 	out := make([]any, len(args))
 	index := 0
@@ -107,7 +112,16 @@ func (args Arguments) UnpackValues(data []byte) ([]any, error) {
 			return nil, fmt.Errorf("abi: unpacking arg %d (%s): %w", i, arg.Type.String(), err)
 		}
 		out[i] = val
-		index += arg.Type.headBytes()
+		// Already bounded by headSize above; re-checked so the index arithmetic
+		// stays locally safe if that up-front check is ever moved.
+		hb, err := arg.Type.headBytes()
+		if err != nil {
+			return nil, fmt.Errorf("abi: unpacking arg %d (%s): %w", i, arg.Type.String(), err)
+		}
+		if hb > math.MaxInt-index {
+			return nil, fmt.Errorf("abi: unpacking arg %d (%s): %w: index %d+%d", i, arg.Type.String(), ErrHeadSizeOverflow, index, hb)
+		}
+		index += hb
 	}
 	return out, nil
 }
@@ -192,6 +206,11 @@ func unpackElement(t Type, index int, output []byte) (any, error) {
 
 // forEachUnpack decodes a slice (T[]) or fixed array (T[N]) enforcing Quirk 1 and Quirk 5 (Issue #269).
 func forEachUnpack(t Type, output []byte, start, size int) (any, error) {
+	// The size check below bounds t.Size (or the decoded slice length), but the
+	// allocation uses t.goType and the loops use t.Elem: they must agree first.
+	if err := t.checkSequence(); err != nil {
+		return nil, err
+	}
 	if size < 0 || start < 0 || start > len(output) {
 		return nil, fmt.Errorf("abi: invalid slice/array bounds start=%d size=%d len=%d", start, size, len(output))
 	}
@@ -375,7 +394,7 @@ func assignValue(dst reflect.Value, src any) error {
 			dst.Set(reflect.ValueOf(u))
 			return nil
 		}
-		if dst.Type() == reflect.PtrTo(reflectUint256) {
+		if dst.Type() == reflect.PointerTo(reflectUint256) {
 			u, err := common.FromBigInt(bi)
 			if err != nil {
 				return err

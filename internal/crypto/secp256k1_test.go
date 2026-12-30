@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"math/big"
+	"math/bits"
 	"testing"
 )
 
@@ -13,8 +14,12 @@ func TestSecp256k1FieldAndScalarAgainstBigInt(t *testing.T) {
 	pBig, _ := new(big.Int).SetString("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f", 16)
 	nBig, _ := new(big.Int).SetString("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141", 16)
 
-	limbsToBig := func(a [4]uint64) *big.Int {
-		b := toBE32(a)
+	feToBig := func(a fe) *big.Int {
+		b := a.toBE32()
+		return new(big.Int).SetBytes(b[:])
+	}
+	scToBig := func(a sc) *big.Int {
+		b := a.toBE32()
 		return new(big.Int).SetBytes(b[:])
 	}
 	bigToBE32 := func(x *big.Int) [32]byte {
@@ -40,31 +45,31 @@ func TestSecp256k1FieldAndScalarAgainstBigInt(t *testing.T) {
 
 	for _, aBig := range feSeeds {
 		aBytes := bigToBE32(aBig)
-		a, ok := feSecpFromBE32(aBytes[:])
+		a, ok := feFromBE32(aBytes[:])
 		if !ok {
-			t.Fatalf("feSecpFromBE32 rejected valid element %x", aBig)
+			t.Fatalf("feFromBE32 rejected valid element %x", aBig)
 		}
 		for _, bBig := range feSeeds[:12] {
 			bBytes := bigToBE32(bBig)
-			b, _ := feSecpFromBE32(bBytes[:])
+			b, _ := feFromBE32(bBytes[:])
 
 			wantAdd := new(big.Int).Mod(new(big.Int).Add(aBig, bBig), pBig)
-			if got := limbsToBig(feSecpAdd(a, b)); got.Cmp(wantAdd) != 0 {
-				t.Fatalf("feSecpAdd mismatch: got %x want %x", got, wantAdd)
+			if got := feToBig(feAdd(a, b)); got.Cmp(wantAdd) != 0 {
+				t.Fatalf("feAdd mismatch: got %x want %x", got, wantAdd)
 			}
 			wantSub := new(big.Int).Mod(new(big.Int).Sub(aBig, bBig), pBig)
-			if got := limbsToBig(feSecpSub(a, b)); got.Cmp(wantSub) != 0 {
-				t.Fatalf("feSecpSub mismatch: got %x want %x", got, wantSub)
+			if got := feToBig(feSub(a, b)); got.Cmp(wantSub) != 0 {
+				t.Fatalf("feSub mismatch: got %x want %x", got, wantSub)
 			}
 			wantMul := new(big.Int).Mod(new(big.Int).Mul(aBig, bBig), pBig)
-			if got := limbsToBig(feSecpMul(a, b)); got.Cmp(wantMul) != 0 {
-				t.Fatalf("feSecpMul mismatch: got %x want %x", got, wantMul)
+			if got := feToBig(feMul(a, b)); got.Cmp(wantMul) != 0 {
+				t.Fatalf("feMul mismatch: got %x want %x", got, wantMul)
 			}
 		}
 		if aBig.Sign() > 0 {
-			inv := feSecpInv(a)
-			if prod := feSecpMul(a, inv); prod != feSecpOne {
-				t.Fatalf("feSecpInv failed for %x", aBig)
+			inv := feInv(a)
+			if prod := feMul(a, inv); prod != feOne {
+				t.Fatalf("feInv failed for %x", aBig)
 			}
 		}
 	}
@@ -86,24 +91,28 @@ func TestSecp256k1FieldAndScalarAgainstBigInt(t *testing.T) {
 
 	for _, aBig := range scSeeds {
 		aBytes := bigToBE32(aBig)
-		a := scSecpReduce256(fromBE32(aBytes[:]))
+		a := scReduce256(scFromBE32Raw(aBytes[:]))
 		for _, bBig := range scSeeds[:12] {
 			bBytes := bigToBE32(bBig)
-			b := scSecpReduce256(fromBE32(bBytes[:]))
+			b := scReduce256(scFromBE32Raw(bBytes[:]))
 
 			wantAdd := new(big.Int).Mod(new(big.Int).Add(aBig, bBig), nBig)
-			if got := limbsToBig(scSecpAdd(a, b)); got.Cmp(wantAdd) != 0 {
-				t.Fatalf("scSecpAdd mismatch: got %x want %x", got, wantAdd)
+			if got := scToBig(scAdd(a, b)); got.Cmp(wantAdd) != 0 {
+				t.Fatalf("scAdd mismatch: got %x want %x", got, wantAdd)
+			}
+			wantSub := new(big.Int).Mod(new(big.Int).Sub(aBig, bBig), nBig)
+			if got := scToBig(scSub(a, b)); got.Cmp(wantSub) != 0 {
+				t.Fatalf("scSub mismatch: got %x want %x", got, wantSub)
 			}
 			wantMul := new(big.Int).Mod(new(big.Int).Mul(aBig, bBig), nBig)
-			if got := limbsToBig(scSecpMul(a, b)); got.Cmp(wantMul) != 0 {
-				t.Fatalf("scSecpMul mismatch for (%x, %x): got %x want %x", aBig, bBig, got, wantMul)
+			if got := scToBig(scMul(a, b)); got.Cmp(wantMul) != 0 {
+				t.Fatalf("scMul mismatch for (%x, %x): got %x want %x", aBig, bBig, got, wantMul)
 			}
 		}
 		if aBig.Sign() > 0 {
-			inv := scSecpInv(a)
-			if prod := scSecpMul(a, inv); prod != (scSecp{1, 0, 0, 0}) {
-				t.Fatalf("scSecpInv failed for %x", aBig)
+			inv := scInv(a)
+			if prod := scMul(a, inv); prod != (sc{1, 0, 0, 0}) {
+				t.Fatalf("scInv failed for %x", aBig)
 			}
 		}
 	}
@@ -136,7 +145,7 @@ func TestSecp256k1ScalarBaseMultAndCompression(t *testing.T) {
 	}
 
 	// k = n - 1 -> -G = (Gx, p - Gy)
-	knMinus1 := toBE32(secpN)
+	knMinus1 := scN.toBE32()
 	knMinus1[31] -= 1
 	pubNegG, err := ScalarBaseMult(knMinus1)
 	if err != nil {
@@ -145,7 +154,7 @@ func TestSecp256k1ScalarBaseMultAndCompression(t *testing.T) {
 	if !bytes.Equal(pubNegG[1:33], pub1[1:33]) {
 		t.Fatal("[n-1]G X != G.X")
 	}
-	wantNegY := toBE32(feSecpNeg(secpGy))
+	wantNegY := feNeg(feGy).toBE32()
 	if !bytes.Equal(pubNegG[33:65], wantNegY[:]) {
 		t.Fatal("[n-1]G Y != p - G.Y")
 	}
@@ -155,7 +164,7 @@ func TestSecp256k1ScalarBaseMultAndCompression(t *testing.T) {
 	if _, err := ScalarBaseMult(kZero); err != ErrInvalidSecp256k1Scalar {
 		t.Fatalf("ScalarBaseMult(0) err = %v", err)
 	}
-	kN := toBE32(secpN)
+	kN := scN.toBE32()
 	if _, err := ScalarBaseMult(kN); err != ErrInvalidSecp256k1Scalar {
 		t.Fatalf("ScalarBaseMult(n) err = %v", err)
 	}
@@ -168,7 +177,6 @@ func TestSecp256k1ScalarBaseMultAndCompression(t *testing.T) {
 	}
 
 	// Compress / Decompress round-trip + PR #347 minimal vs padded encoding for a key with leading zero coord byte.
-	// Look for a small scalar k whose X or Y has a leading 0x00 byte.
 	foundLeadingZero := false
 	for kVal := uint64(1); kVal < 2000; kVal++ {
 		var kb [32]byte
@@ -208,7 +216,7 @@ func TestSecp256k1ScalarBaseMultAndCompression(t *testing.T) {
 	if _, err := DecompressPubkey(badZero[:]); err != ErrInvalidSecp256k1Pubkey {
 		t.Fatalf("x=0 accepted: %v", err)
 	}
-	pBytes := toBE32(secpP)
+	pBytes := feP.toBE32()
 	badP := append([]byte{0x02}, pBytes[:]...)
 	if _, err := DecompressPubkey(badP); err != ErrInvalidSecp256k1Pubkey {
 		t.Fatalf("x=p accepted: %v", err)
@@ -340,13 +348,13 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 		}
 
 		// CRITICAL CONSENSUS INVARIANT: high-S twin (r, n - s, v ^ 1) MUST recover identical pubkey!
-		sLow := scSecp(fromBE32(sig[32:64]))
-		sHigh := scSecpNeg(sLow)
-		if cmp256(sHigh, secpHalfN) <= 0 {
+		sLow := scFromBE32Raw(sig[32:64])
+		sHigh := scNeg(sLow)
+		if scIsOverHalfN(sHigh) != 1 {
 			t.Fatalf("expected high-S > n/2")
 		}
 		highSig := sig
-		sHighBytes := toBE32(sHigh)
+		sHighBytes := sHigh.toBE32()
 		copy(highSig[32:64], sHighBytes[:])
 		highSig[64] ^= 1
 
@@ -363,25 +371,31 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 	// Find a small r >= 1 such that x = r + n < p is a valid curve X coordinate.
 	foundV23 := false
 	for rVal := uint64(1); rVal < 100; rVal++ {
-		xRaw, c := add256([4]uint64{rVal, 0, 0, 0}, secpN)
-		if c != 0 || cmp256(xRaw, secpP) >= 0 {
+		x0, cf := bits.Add64(rVal, scN.d0, 0)
+		x1, cf := bits.Add64(0, scN.d1, cf)
+		x2, cf := bits.Add64(0, scN.d2, cf)
+		x3, cf := bits.Add64(0, scN.d3, cf)
+		if cf != 0 {
 			continue
 		}
-		rx := feSecp(xRaw)
+		rx, okX := feFromLimbs(x0, x1, x2, x3)
+		if !okX {
+			continue
+		}
 		ryEven, ok := secpLiftXParity(rx, false)
 		if !ok {
 			continue
 		}
 
 		msg := SHA3256([]byte("v23-recovery-test"))
-		e := scSecpReduce256(fromBE32(msg[:]))
-		r := scSecp{rVal, 0, 0, 0}
-		s := scSecp{0x123456789abcdef1, 1, 0, 0}
+		e := scReduce256(scFromBE32Raw(msg[:]))
+		r := sc{rVal, 0, 0, 0}
+		s := sc{0x123456789abcdef1, 1, 0, 0}
 
 		for _, v := range []byte{2, 3} {
 			var sig [65]byte
-			rb := toBE32(r)
-			sb := toBE32(s)
+			rb := r.toBE32()
+			sb := s.toBE32()
 			copy(sig[0:32], rb[:])
 			copy(sig[32:64], sb[:])
 			sig[64] = v
@@ -391,14 +405,16 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 				t.Fatalf("RecoverPubkey(v=%d) failed: %v", v, err)
 			}
 			// Algebraically verify ECDSA equation: [e]G + [r]Q == [s]R.
-			qx, _ := feSecpFromBE32(pub[1:33])
-			qy, _ := feSecpFromBE32(pub[33:65])
-			lhsX, lhsY, okL := jacMulAdd(e, r, qx, qy).toAffine()
+			qx, _ := feFromBE32(pub[1:33])
+			qy, _ := feFromBE32(pub[33:65])
+			lhsPt := fastMulAddPublic(e, r, qx, qy)
+			lhsX, lhsY, okL := lhsPt.toAffine()
 			ry := ryEven
 			if v == 3 {
-				ry = feSecpNeg(ryEven)
+				ry = feNeg(ryEven)
 			}
-			rhsX, rhsY, okR := jacScalarMultAffine(s, rx, ry).toAffine()
+			rhsPt := fastScalarMultAffineCT(s, rx, ry)
+			rhsX, rhsY, okR := rhsPt.toAffine()
 			if !okL || !okR || lhsX != rhsX || lhsY != rhsY {
 				t.Fatalf("v=%d recovered pubkey fails [e]G + [r]Q == [s]R", v)
 			}
@@ -420,7 +436,7 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 		t.Fatalf("v=4 accepted: %v", err)
 	}
 	sig[64] = 2
-	halfNBytes := toBE32(secpHalfN)
+	halfNBytes := scHalfN.toBE32()
 	copy(sig[0:32], halfNBytes[:]) // r + n > p
 	if _, err := RecoverPubkey(msg[:], sig[:]); err != ErrInvalidSecp256k1Signature {
 		t.Fatalf("v=2 with r+n>=p accepted: %v", err)
@@ -430,7 +446,7 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 	var eOne [32]byte
 	eOne[31] = 1
 	var sigInf [65]byte
-	gxBytes := toBE32(secpGx)
+	gxBytes := feGx.toBE32()
 	copy(sigInf[0:32], gxBytes[:])
 	sigInf[63] = 1
 	sigInf[64] = 0
@@ -441,7 +457,7 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 	// Boundary private keys d = 1 and d = n - 1 sign and recover cleanly.
 	var dOne [32]byte
 	dOne[31] = 1
-	dMax := toBE32(secpN)
+	dMax := scN.toBE32()
 	dMax[31] -= 1
 	for _, priv := range [][32]byte{dOne, dMax} {
 		wantPub, err := ScalarBaseMult(priv)
@@ -462,89 +478,125 @@ func TestSecp256k1SignAndRecoverHighSAndV23(t *testing.T) {
 func TestSecp256k1ConstantTimeScalarMultEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	gAff := affPoint{x: secpGx, y: secpGy}
-	gJac := jacFromAffine(secpGx, secpGy)
+	gAff := affPt{x: feGx, y: feGy}
+	gJac := jacPt{x: feGx, y: feGy, z: feOne}
 
-	// Verify fe256CMov and jacPointCMov branchless selection for choice in {0, 1, 2, 3}.
-	a := [4]uint64{1, 2, 3, 4}
-	b := [4]uint64{9, 8, 7, 6}
-	dst := a
-	fe256CMov(&dst, &b, 0)
-	if dst != a {
-		t.Fatalf("fe256CMov(choice=0) mutated dst: %v", dst)
+	// Verify feCMov, scCMov, scIsOverHalfN, and jacPtCMov branchless selection.
+	fa := fe{1, 2, 3, 4}
+	fb := fe{9, 8, 7, 6}
+	fdst := fa
+	feCMov(&fdst, fb, 0)
+	if fdst != fa {
+		t.Fatalf("feCMov(choice=0) mutated dst: %v", fdst)
 	}
-	fe256CMov(&dst, &b, 2) // even -> bit 0 is 0
-	if dst != a {
-		t.Fatalf("fe256CMov(choice=2) mutated dst: %v", dst)
+	feCMov(&fdst, fb, 2) // even -> bit 0 is 0
+	if fdst != fa {
+		t.Fatalf("feCMov(choice=2) mutated dst: %v", fdst)
 	}
-	fe256CMov(&dst, &b, 1)
-	if dst != b {
-		t.Fatalf("fe256CMov(choice=1) failed: %v", dst)
+	feCMov(&fdst, fb, 1)
+	if fdst != fb {
+		t.Fatalf("feCMov(choice=1) failed: %v", fdst)
 	}
 
-	var pInf jacPoint
+	sa := sc{1, 2, 3, 4}
+	sb := sc{9, 8, 7, 6}
+	sdst := sa
+	scCMov(&sdst, sb, 0)
+	if sdst != sa {
+		t.Fatalf("scCMov(choice=0) mutated dst: %v", sdst)
+	}
+	scCMov(&sdst, sb, 1)
+	if sdst != sb {
+		t.Fatalf("scCMov(choice=1) failed: %v", sdst)
+	}
+	if scIsOverHalfN(sc{}) != 0 || scIsOverHalfN(sc{1, 0, 0, 0}) != 0 || scIsOverHalfN(scHalfN) != 0 {
+		t.Fatal("scIsOverHalfN falsely flagged value <= floor(n/2)")
+	}
+	halfNPlus1 := scAdd(scHalfN, sc{1, 0, 0, 0})
+	nMinus1 := scSub(scN, sc{1, 0, 0, 0})
+	if scIsOverHalfN(halfNPlus1) != 1 || scIsOverHalfN(nMinus1) != 1 {
+		t.Fatal("scIsOverHalfN missed value > floor(n/2)")
+	}
+
+	var pInf jacPt
 	pDst := pInf
-	jacPointCMov(&pDst, &gJac, 0)
-	if !pDst.isInfinity() {
-		t.Fatal("jacPointCMov(0) did not preserve infinity")
+	jacPtCMov(&pDst, &gJac, 0)
+	if !pDst.isInf() {
+		t.Fatal("jacPtCMov(0) did not preserve infinity")
 	}
-	jacPointCMov(&pDst, &gJac, 1)
+	jacPtCMov(&pDst, &gJac, 1)
 	if pDst != gJac {
-		t.Fatal("jacPointCMov(1) did not copy gJac")
+		t.Fatal("jacPtCMov(1) did not copy gJac")
 	}
 
-	// Verify jacAddMixed handles O + G, G + G, (-G) + G, and (2G) + G identically to jacAdd.
-	if gotX, gotY, ok := jacAddMixed(pInf, gAff).toAffine(); !ok || gotX != secpGx || gotY != secpGy {
-		t.Fatal("jacAddMixed(O, G) != G")
+	// Verify jacAddMixedCT handles O + G, G + G, (-G) + G, and non-zero-XY infinity.
+	var out jacPt
+	jacAddMixedCT(&out, &pInf, &gAff)
+	if gotX, gotY, ok := out.toAffine(); !ok || gotX != feGx || gotY != feGy {
+		t.Fatal("jacAddMixedCT(O, G) != G")
 	}
-	want2GX, want2GY, ok := jacDouble(gJac).toAffine()
+	g2 := gJac
+	g2.double()
+	want2GX, want2GY, ok := g2.toAffine()
 	if !ok {
-		t.Fatal("jacDouble(G) failed")
+		t.Fatal("double(G) failed")
 	}
-	if gotX, gotY, ok := jacAddMixed(gJac, gAff).toAffine(); !ok || gotX != want2GX || gotY != want2GY {
-		t.Fatal("jacAddMixed(G, G) != 2G")
+	jacAddMixedCT(&out, &gJac, &gAff)
+	if gotX, gotY, ok := out.toAffine(); !ok || gotX != want2GX || gotY != want2GY {
+		t.Fatal("jacAddMixedCT(G, G) != 2G")
 	}
-	negG := jacFromAffine(secpGx, feSecpNeg(secpGy))
-	negPlusG := jacAddMixed(negG, gAff)
-	if !negPlusG.isInfinity() {
-		t.Fatal("jacAddMixed(-G, G) must be infinity")
+	negG := jacPt{x: feGx, y: feNeg(feGy), z: feOne}
+	var negPlusG jacPt
+	jacAddMixedCT(&negPlusG, &negG, &gAff)
+	if !negPlusG.isInf() {
+		t.Fatal("jacAddMixedCT(-G, G) must be infinity")
 	}
 	// Even when infinity has non-zero X/Y coordinates (from (-G)+G), doubling and adding stay exact!
-	if !jacDouble(negPlusG).isInfinity() {
-		t.Fatal("jacDouble(non-zero-XY infinity) must stay infinity")
+	dblInf := negPlusG
+	dblInf.double()
+	if !dblInf.isInf() {
+		t.Fatal("double(non-zero-XY infinity) must stay infinity")
 	}
-	if gotX, gotY, ok := jacAddMixed(negPlusG, gAff).toAffine(); !ok || gotX != secpGx || gotY != secpGy {
-		t.Fatal("jacAddMixed(non-zero-XY infinity, G) != G")
+	jacAddMixedCT(&out, &negPlusG, &gAff)
+	if gotX, gotY, ok := out.toAffine(); !ok || gotX != feGx || gotY != feGy {
+		t.Fatal("jacAddMixedCT(non-zero-XY infinity, G) != G")
 	}
 
 	// Boundary scalars k = 0, 1, 2, 3, n-2, n-1, n, n+1, n+2.
-	if !jacScalarMultAffine(scSecp{}, secpGx, secpGy).isInfinity() {
+	p0 := fastScalarMultAffineCT(sc{}, feGx, feGy)
+	if !p0.isInf() {
 		t.Fatal("[0]G must be infinity")
 	}
-	if x, y, ok := jacScalarMultAffine(scSecp{1, 0, 0, 0}, secpGx, secpGy).toAffine(); !ok || x != secpGx || y != secpGy {
+	p1 := fastScalarMultAffineCT(sc{1, 0, 0, 0}, feGx, feGy)
+	if x, y, ok := p1.toAffine(); !ok || x != feGx || y != feGy {
 		t.Fatal("[1]G != G")
 	}
-	if x, y, ok := jacScalarMultAffine(scSecp{2, 0, 0, 0}, secpGx, secpGy).toAffine(); !ok || x != want2GX || y != want2GY {
+	p2 := fastScalarMultAffineCT(sc{2, 0, 0, 0}, feGx, feGy)
+	if x, y, ok := p2.toAffine(); !ok || x != want2GX || y != want2GY {
 		t.Fatal("[2]G != 2G")
 	}
-	nMinus2, _ := sub256(secpN, [4]uint64{2, 0, 0, 0})
-	if x, y, ok := jacScalarMultAffine(scSecp(nMinus2), secpGx, secpGy).toAffine(); !ok || x != want2GX || y != feSecpNeg(want2GY) {
+	nMinus2 := scSub(scN, sc{2, 0, 0, 0})
+	pNm2 := fastScalarMultAffineCT(nMinus2, feGx, feGy)
+	if x, y, ok := pNm2.toAffine(); !ok || x != want2GX || y != feNeg(want2GY) {
 		t.Fatal("[n-2]G != -2G")
 	}
-	nMinus1, _ := sub256(secpN, [4]uint64{1, 0, 0, 0})
-	if x, y, ok := jacScalarMultAffine(scSecp(nMinus1), secpGx, secpGy).toAffine(); !ok || x != secpGx || y != feSecpNeg(secpGy) {
+	pNm1 := fastScalarMultAffineCT(nMinus1, feGx, feGy)
+	if x, y, ok := pNm1.toAffine(); !ok || x != feGx || y != feNeg(feGy) {
 		t.Fatal("[n-1]G != -G")
 	}
-	// Even unreduced 256-bit scalars n, n+1, n+2 (which hit res == -G and res == +G inside the loop!) work cleanly!
-	if !jacScalarMultAffine(scSecp(secpN), secpGx, secpGy).isInfinity() {
+	// Even unreduced 256-bit scalars n, n+1, n+2 work cleanly after scReduce256!
+	pN := fastScalarMultAffineCT(scN, feGx, feGy)
+	if !pN.isInf() {
 		t.Fatal("[n]G must be infinity")
 	}
-	nPlus1, _ := add256(secpN, [4]uint64{1, 0, 0, 0})
-	if x, y, ok := jacScalarMultAffine(scSecp(nPlus1), secpGx, secpGy).toAffine(); !ok || x != secpGx || y != secpGy {
+	nPlus1 := sc{scN.d0 + 1, scN.d1, scN.d2, scN.d3}
+	pNp1 := fastScalarMultAffineCT(nPlus1, feGx, feGy)
+	if x, y, ok := pNp1.toAffine(); !ok || x != feGx || y != feGy {
 		t.Fatal("[n+1]G != G")
 	}
-	nPlus2, _ := add256(secpN, [4]uint64{2, 0, 0, 0})
-	if x, y, ok := jacScalarMultAffine(scSecp(nPlus2), secpGx, secpGy).toAffine(); !ok || x != want2GX || y != want2GY {
+	nPlus2 := sc{scN.d0 + 2, scN.d1, scN.d2, scN.d3}
+	pNp2 := fastScalarMultAffineCT(nPlus2, feGx, feGy)
+	if x, y, ok := pNp2.toAffine(); !ok || x != want2GX || y != want2GY {
 		t.Fatal("[n+2]G != 2G")
 	}
 }
@@ -556,19 +608,19 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 	if feMul(feSqr(feBeta), feBeta) != feOne || feBeta == feOne {
 		t.Fatal("beta is not a primitive cube root of unity mod p")
 	}
-	lam2 := scSecpMul(secpLambda, secpLambda)
-	lam3 := scSecpMul(lam2, secpLambda)
-	if lam3 != (scSecp{1, 0, 0, 0}) || secpLambda == (scSecp{1, 0, 0, 0}) {
+	lam2 := scMul(scLambda, scLambda)
+	lam3 := scMul(lam2, scLambda)
+	if lam3 != (sc{1, 0, 0, 0}) || scLambda == (sc{1, 0, 0, 0}) {
 		t.Fatal("lambda is not a primitive cube root of unity mod n")
 	}
-	lamPt := fastScalarBaseMultCT(secpLambda)
+	lamPt := fastScalarBaseMultCT(scLambda)
 	lx, ly, ok := lamPt.toAffine()
 	if !ok || lx != feMul(feGx, feBeta) || ly != feGy {
 		t.Fatal("[lambda]G != (beta*Gx, Gy)")
 	}
 
 	// 2. feMulPow2 (k=1,2,3) boundary agreement against repeated feAdd.
-	pMinus1 := fe{secpP[0] - 1, secpP[1], secpP[2], secpP[3]}
+	pMinus1 := fe{feP.d0 - 1, feP.d1, feP.d2, feP.d3}
 	feBoundaries := []fe{
 		{},
 		feOne,
@@ -577,7 +629,7 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		feGy,
 		feBeta,
 		pMinus1,
-		{secpP[0] - 2, secpP[1], secpP[2], secpP[3]},
+		{feP.d0 - 2, feP.d1, feP.d2, feP.d3},
 		{^uint64(0), ^uint64(0), ^uint64(0), (uint64(1) << 61) - 1}, // 2^253 - 1
 		{0, 0, 0, uint64(1) << 61},                                  // 2^253
 		{^uint64(0), ^uint64(0), ^uint64(0), (uint64(1) << 62) - 1}, // 2^254 - 1
@@ -608,10 +660,10 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		}
 	}
 
-	// 4. scInvPublic matches constant-time scSecpInv on edge and pseudorandom scalars.
-	nMinus1, _ := sub256(secpN, [4]uint64{1, 0, 0, 0})
-	nMinus2, _ := sub256(secpN, [4]uint64{2, 0, 0, 0})
-	scalars := []scSecp{
+	// 4. scInvPublic matches constant-time scInv on edge and pseudorandom scalars.
+	nMinus1 := scSub(scN, sc{1, 0, 0, 0})
+	nMinus2 := scSub(scN, sc{2, 0, 0, 0})
+	scalars := []sc{
 		{},
 		{1, 0, 0, 0},
 		{2, 0, 0, 0},
@@ -624,40 +676,36 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		{^uint64(0), ^uint64(0), 0, 0}, // 2^128 - 1
 		{0, 0, 1, 0},                   // 2^128
 		{1, 0, 1, 0},                   // 2^128 + 1
-		secpLambda,
-		scSecpAdd(secpLambda, scSecp{1, 0, 0, 0}),
-		scSecpNeg(secpLambda),
+		scLambda,
+		scAdd(scLambda, sc{1, 0, 0, 0}),
+		scNeg(scLambda),
 		lam2,
-		scSecp(nMinus2),
-		scSecp(nMinus1),
+		nMinus2,
+		nMinus1,
 	}
 	for i := 0; i < 48; i++ {
 		h := SHA3256([]byte("secp256k1-glv-test"), []byte{byte(i)})
-		scalars = append(scalars, scSecpReduce256(fromBE32(h[:])))
+		scalars = append(scalars, scReduce256(scFromBE32Raw(h[:])))
 	}
 
 	for i, k := range scalars {
-		// scInvPublic vs scSecpInv
-		if scInvPublic(scFromArr(k)).toArr() != scSecpInv(k) {
+		// scInvPublic vs scInv
+		if scInvPublic(k) != scInv(k) {
 			t.Fatalf("scInvPublic mismatch at scalar[%d]", i)
 		}
 
-		// glvSplit vs glvSplitCT + reconstruction (±k1) + (±k2)*lambda == k (mod n)
-		k1, neg1, k2, neg2 := glvSplit(k)
-		k1CT, neg1CT, k2CT, neg2CT := glvSplitCT(k)
-		if k1 != k1CT || k2 != k2CT || (neg1 != (neg1CT == 1)) || (neg2 != (neg2CT == 1)) {
-			t.Fatalf("glvSplitCT diverged from glvSplit at scalar[%d]", i)
+		// glvSplitCT reconstruction (±k1) + (±k2)*lambda == k (mod n)
+		k1, neg1, k2, neg2 := glvSplitCT(k)
+		s1 := sc{k1[0], k1[1], 0, 0}
+		if neg1 == 1 {
+			s1 = scNeg(s1)
 		}
-		s1 := scSecp{k1[0], k1[1], 0, 0}
-		if neg1 {
-			s1 = scSecpNeg(s1)
+		s2 := sc{k2[0], k2[1], 0, 0}
+		if neg2 == 1 {
+			s2 = scNeg(s2)
 		}
-		s2 := scSecp{k2[0], k2[1], 0, 0}
-		if neg2 {
-			s2 = scSecpNeg(s2)
-		}
-		if got := scSecpAdd(s1, scSecpMul(s2, secpLambda)); got != k {
-			t.Fatalf("glvSplit reconstruction failed at scalar[%d]", i)
+		if got := scAdd(s1, scMul(s2, scLambda)); got != k {
+			t.Fatalf("glvSplitCT reconstruction failed at scalar[%d]", i)
 		}
 
 		// Cross-check ALL 3 scalar mult engines:
@@ -666,8 +714,8 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		// (c) fastMulAddPublic(k, 0, G) and fastMulAddPublic(0, k, G)
 		ap := fastScalarBaseMultCT(k)
 		bp := fastScalarMultAffineCT(k, feGx, feGy)
-		cp := fastMulAddPublic(k, scSecp{}, feGx, feGy)
-		dp := fastMulAddPublic(scSecp{}, k, feGx, feGy)
+		cp := fastMulAddPublic(k, sc{}, feGx, feGy)
+		dp := fastMulAddPublic(sc{}, k, feGx, feGy)
 		ax, ay, aok := ap.toAffine()
 		bx, by, bok := bp.toAffine()
 		cx, cy, cok := cp.toAffinePublic()
@@ -682,7 +730,7 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 
 	// 5. fastMulAddPublic cancellation ([u]G + [n-u]G == O) and doubling ([u]G + [u]G == [2u]G) + general [u1]G + [u2]P.
 	pSeed := SHA3256([]byte("secp256k1-p-point"))
-	pKey := scSecpReduce256(fromBE32(pSeed[:]))
+	pKey := scReduce256(scFromBE32Raw(pSeed[:]))
 	pPt := fastScalarBaseMultCT(pKey)
 	px, py, ok := pPt.toAffine()
 	if !ok {
@@ -692,13 +740,13 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		u1 := scalars[len(scalars)-i]
 		u2 := scalars[len(scalars)-i-1]
 		// Cancellation
-		cancelPt := fastMulAddPublic(u1, scSecpNeg(u1), feGx, feGy)
+		cancelPt := fastMulAddPublic(u1, scNeg(u1), feGx, feGy)
 		if !cancelPt.isInf() {
 			t.Fatalf("fastMulAddPublic cancellation failed at %d", i)
 		}
 		// Doubling
 		gPt := fastMulAddPublic(u1, u1, feGx, feGy)
-		wPt := fastScalarBaseMultCT(scSecpAdd(u1, u1))
+		wPt := fastScalarBaseMultCT(scAdd(u1, u1))
 		gx, gy, gok := gPt.toAffinePublic()
 		wx, wy, wok := wPt.toAffine()
 		if gok != wok || gx != wx || gy != wy {
@@ -706,7 +754,7 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 		}
 		// General [u1]G + [u2]P == [u1 + u2*pKey]G
 		mPt := fastMulAddPublic(u1, u2, px, py)
-		comb := scSecpAdd(u1, scSecpMul(u2, pKey))
+		comb := scAdd(u1, scMul(u2, pKey))
 		ePt := fastScalarBaseMultCT(comb)
 		mx, my, mok := mPt.toAffinePublic()
 		ex, ey, eok := ePt.toAffine()
@@ -716,10 +764,63 @@ func TestSecp256k1FastArithmeticAndGLVRegressions(t *testing.T) {
 	}
 }
 
+func TestSecp256k1AndBIP340ZeroHeapAllocs(t *testing.T) {
+	// Warm up one-time precomputed tables before measuring allocations.
+	privA := SHA3256([]byte("alloc-secp-a"))
+	privB := SHA3256([]byte("alloc-secp-b"))
+	msg := SHA3256([]byte("alloc-secp-msg"))
+	aux := SHA3256([]byte("alloc-secp-aux"))
+
+	pubB, err := ScalarBaseMult(privB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compB, err := CompressPubkey(pubB[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	recSig, err := SignRecoverable(msg[:], privA[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bipPK, err := BIP340Pubkey(privA[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bipSig, err := SignBIP340(privA[:], msg[:], aux[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name string
+		fn   func()
+	}{
+		{"ScalarBaseMult", func() { benchSecpPub65, _ = ScalarBaseMult(privA) }},
+		{"ScalarBaseMultCompressed", func() { benchSecp33, _ = ScalarBaseMultCompressed(privA) }},
+		{"ECDHX", func() { benchSecp32, _ = ECDHX(privA, pubB[:]) }},
+		{"RecoverPubkey", func() { benchSecpPub65, _ = RecoverPubkey(msg[:], recSig[:]) }},
+		{"DecompressPubkey", func() { benchSecpPub65, _ = DecompressPubkey(compB[:]) }},
+		{"CompressPubkey", func() { benchSecp33, _ = CompressPubkey(pubB[:]) }},
+		{"BIP340Pubkey", func() { benchSecp32, _ = BIP340Pubkey(privA[:]) }},
+		{"SignBIP340", func() { benchSecp64, _ = SignBIP340(privA[:], msg[:], aux[:]) }},
+		{"VerifyBIP340", func() { benchSecpBool = VerifyBIP340(bipPK[:], msg[:], bipSig[:]) }},
+		{"VerifyBIP340Strict", func() { benchSecpBool = VerifyBIP340Strict(bipPK[:], msg[:], bipSig[:]) }},
+	}
+
+	for _, tc := range cases {
+		if allocs := testing.AllocsPerRun(20, tc.fn); allocs != 0 {
+			t.Fatalf("%s allocated %.2f times/op, want 0", tc.name, allocs)
+		}
+	}
+}
+
 var (
 	benchSecpPub65 [65]byte
+	benchSecp64    [64]byte
+	benchSecp33    [33]byte
 	benchSecp32    [32]byte
-	benchSecpFE    feSecp
+	benchSecpFE    fe
 	benchSecpBool  bool
 )
 
@@ -758,11 +859,11 @@ func BenchmarkSecp256k1RecoverPubkey(b *testing.B) {
 }
 
 func BenchmarkSecp256k1FieldInv(b *testing.B) {
-	x := secpGx
+	x := feGx
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		x = feSecpInv(x)
+		x = feInv(x)
 	}
 	benchSecpFE = x
 }
@@ -774,14 +875,14 @@ func BenchmarkSecp256k1FieldInvPublic(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		x = feInvPublic(x)
 	}
-	benchSecpFE = x.toArr()
+	benchSecpFE = x
 }
 
 func BenchmarkSecp256k1FieldSqrt(b *testing.B) {
-	rhs := feSecpAdd(feSecpMul(feSecpSqr(secpGx), secpGx), feSecpSeven)
+	rhs := feAdd(feMul(feSqr(feGx), feGx), feSeven)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		benchSecpFE, benchSecpBool = feSecpSqrt(rhs)
+		benchSecpFE, benchSecpBool = feSqrt(rhs)
 	}
 }

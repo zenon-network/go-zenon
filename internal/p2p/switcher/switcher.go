@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/legacy"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/legacy"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Switcher backend mode strings (spec/08 §1.3, §4.1).
@@ -147,10 +147,28 @@ func LegacyEndpointToMultiaddr(id p2p.NodeID, ip net.IP, port uint16) (string, e
 	return "", errors.New("p2p switcher: invalid peer IP")
 }
 
-// BuildCutoverBootstrapPeers converts connected LegacyPeer snapshots, configured
-// legacy enode:// Seeders, and optional Discovery v4 routing-table entries into
-// deduplicated fallback libp2p bootstrap multiaddrs.
-func BuildCutoverBootstrapPeers(
+// BuildCutoverBootstrapPeers converts the operator-configured legacy enode://
+// Seeders into deduplicated libp2p bootstrap multiaddrs. Bootstrap peer IDs are
+// permanently exempt from libp2p's inbound per-origin cap, so only these
+// operator-chosen, key-authenticated identities may be routed here.
+func BuildCutoverBootstrapPeers(selfID p2p.NodeID, seeders []string) []string {
+	return cutoverMultiaddrs(selfID, nil, seeders, nil)
+}
+
+// BuildCutoverDialHints converts connected or recently seen LegacyPeer snapshots
+// and Discovery v4 routing-table entries into deduplicated libp2p dial hints.
+// These identities are dynamic (an inbound legacy peer or a discovery entry may be
+// adversarial), so they are dialed at cutover but are NOT bootstrap peers: they
+// stay subject to libp2p's per-origin caps (LUP-179).
+func BuildCutoverDialHints(selfID p2p.NodeID, peers []p2p.PeerInfo, discNodes []*p2p.Enode) []string {
+	return cutoverMultiaddrs(selfID, peers, nil, discNodes)
+}
+
+// cutoverMultiaddrs converts legacy peer snapshots, enode:// strings and
+// discovery entries into deduplicated libp2p multiaddrs, using each inbound
+// peer's advertised listen port rather than its ephemeral source port (inbound
+// peers that advertise no listen port are skipped).
+func cutoverMultiaddrs(
 	selfID p2p.NodeID,
 	peers []p2p.PeerInfo,
 	seeders []string,
@@ -188,17 +206,16 @@ func BuildCutoverBootstrapPeers(
 		parsedPort, _ := strconv.ParseUint(portStr, 10, 16)
 		var listenPort uint16
 		if pi.Inbound {
-			if pi.ListenPort > 0 {
-				listenPort = pi.ListenPort
-			} else if parsedPort > 0 {
-				listenPort = uint16(parsedPort)
-			}
+			// An inbound peer's RemoteAddr port is its ephemeral source port, never a
+			// listener, so only its advertised listen port is dialable. Skip it without one.
+			listenPort = pi.ListenPort
+		} else if parsedPort > 0 {
+			listenPort = uint16(parsedPort)
 		} else {
-			if parsedPort > 0 {
-				listenPort = uint16(parsedPort)
-			} else {
-				listenPort = pi.ListenPort
-			}
+			listenPort = pi.ListenPort
+		}
+		if listenPort == 0 {
+			continue
 		}
 		add(pi.ID, ip, listenPort)
 	}
@@ -252,6 +269,25 @@ func mergeUniqueStrings(existing, extra []string) []string {
 	return out
 }
 
+// withoutStrings returns the entries of list whose trimmed value is not in exclude.
+func withoutStrings(list, exclude []string) []string {
+	if len(list) == 0 || len(exclude) == 0 {
+		return list
+	}
+	drop := make(map[string]struct{}, len(exclude))
+	for _, s := range exclude {
+		drop[strings.TrimSpace(s)] = struct{}{}
+	}
+	out := make([]string, 0, len(list))
+	for _, s := range list {
+		if _, skip := drop[strings.TrimSpace(s)]; skip {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
 func (s *SwitcherServer) buildLibp2pServer() (p2p.Server, error) {
 	if s.cfg.NewLibp2p != nil {
 		return s.cfg.NewLibp2p()
@@ -259,6 +295,7 @@ func (s *SwitcherServer) buildLibp2pServer() (p2p.Server, error) {
 	s.mu.RLock()
 	lpCfg := s.cfg.Libp2p
 	lpCfg.BootstrapPeers = append([]string(nil), s.cfg.Libp2p.BootstrapPeers...)
+	lpCfg.DialHints = append([]string(nil), s.cfg.Libp2p.DialHints...)
 	s.mu.RUnlock()
 	return libp2p.NewServer(lpCfg)
 }
@@ -298,7 +335,8 @@ func (s *SwitcherServer) Start(ctx context.Context) error {
 	)
 	if startLibp2p {
 		if s.mode == ModeAuto && len(s.cfg.Legacy.Seeders) > 0 {
-			migrated := BuildCutoverBootstrapPeers(s.selfID, nil, s.cfg.Legacy.Seeders, nil)
+			// Configured Seeders are operator-chosen, so they may join the exempt bootstrap set.
+			migrated := BuildCutoverBootstrapPeers(s.selfID, s.cfg.Legacy.Seeders)
 			if len(migrated) > 0 {
 				s.mu.Lock()
 				s.cfg.Libp2p.BootstrapPeers = mergeUniqueStrings(s.cfg.Libp2p.BootstrapPeers, migrated)
@@ -351,9 +389,11 @@ func (s *SwitcherServer) watchSporkLoop(ctx context.Context) {
 	}
 }
 
-// swap snapshots connected LegacyServer peers (and configured Seeders) into fallback
-// Libp2pServer BootstrapPeers, stops legacy.Server OUTSIDE mu, and binds & starts
-// libp2p.Server with exponential retry backoff (1s..60s) (OWNERSHIP.tsv line 11, spec/08 §1.3).
+// swap migrates configured legacy Seeders into exempt Libp2pServer BootstrapPeers and
+// snapshots connected, recently seen and discovery-table LegacyServer peers into
+// non-exempt Libp2pServer DialHints (LUP-179), stops legacy.Server OUTSIDE mu, and binds
+// & starts libp2p.Server with exponential retry backoff (1s..60s) (OWNERSHIP.tsv line 11,
+// spec/08 §1.3).
 func (s *SwitcherServer) swap(ctx context.Context) {
 	s.stopMu.Lock()
 	defer s.stopMu.Unlock()
@@ -368,6 +408,8 @@ func (s *SwitcherServer) swap(ctx context.Context) {
 	seedersSnap := append([]string(nil), s.cfg.Legacy.Seeders...)
 	s.mu.Unlock()
 
+	// Only operator-configured Seeders become (origin-cap exempt) bootstrap peers.
+	migratedSeeders := BuildCutoverBootstrapPeers(s.selfID, seedersSnap)
 	var migratedHints []string
 	if oldSrv != nil {
 		peerSnap := oldSrv.Peers()
@@ -378,19 +420,20 @@ func (s *SwitcherServer) swap(ctx context.Context) {
 				discNodes = disc.Closest(s.selfID.KeccakHash(), legacy.DiscV4BucketSize)
 			}
 		}
-		migratedHints = BuildCutoverBootstrapPeers(s.selfID, peerSnap, seedersSnap, discNodes)
+		// Dynamic legacy peers (including inbound ones) are dialed but never exempt.
+		migratedHints = BuildCutoverDialHints(s.selfID, peerSnap, discNodes)
 		if s.logger != nil {
 			s.logger.Info("p2p switcher: Libp2pSpork active; stopping legacy server before libp2p cutover",
-				"migratedPeers", len(migratedHints))
+				"migratedPeers", len(migratedHints), "migratedSeeders", len(migratedSeeders))
 		}
 		_ = oldSrv.Stop()
-	} else {
-		migratedHints = BuildCutoverBootstrapPeers(s.selfID, nil, seedersSnap, nil)
 	}
 
-	if len(migratedHints) > 0 {
+	if len(migratedSeeders) > 0 || len(migratedHints) > 0 {
 		s.mu.Lock()
-		s.cfg.Libp2p.BootstrapPeers = mergeUniqueStrings(s.cfg.Libp2p.BootstrapPeers, migratedHints)
+		s.cfg.Libp2p.BootstrapPeers = mergeUniqueStrings(s.cfg.Libp2p.BootstrapPeers, migratedSeeders)
+		s.cfg.Libp2p.DialHints = mergeUniqueStrings(s.cfg.Libp2p.DialHints,
+			withoutStrings(migratedHints, s.cfg.Libp2p.BootstrapPeers))
 		s.mu.Unlock()
 	}
 
@@ -536,10 +579,20 @@ func (s *SwitcherServer) AddPeer(raw string) error {
 	return active.AddPeer(raw)
 }
 
-// BootstrapPeers returns a snapshot of the Libp2pServer bootstrap peer multiaddrs
-// (including any legacy peers and seeders migrated during spork cutover).
+// BootstrapPeers returns a snapshot of the Libp2pServer bootstrap peer multiaddrs:
+// operator-configured libp2p bootstrap peers plus configured legacy Seeders migrated
+// during spork cutover. These identities are exempt from per-origin inbound caps.
 func (s *SwitcherServer) BootstrapPeers() []string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]string(nil), s.cfg.Libp2p.BootstrapPeers...)
+}
+
+// DialHints returns a snapshot of the Libp2pServer dial-hint multiaddrs: connected,
+// recently seen and discovery-table legacy peers migrated during spork cutover. They
+// are dialed but remain subject to per-origin inbound caps (LUP-179).
+func (s *SwitcherServer) DialHints() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.cfg.Libp2p.DialHints...)
 }

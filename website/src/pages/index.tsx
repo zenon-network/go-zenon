@@ -15,14 +15,14 @@ const CARDS: DocCard[] = [
   {
     index: '01 · SETUP',
     title: 'Quick Start & Node Operations',
-    desc: 'Build pure-Go znnd, libznn C-ABI, devnet-keygen, and genesishash from source. Sync Alphanet or configure a Pillar validator.',
+    desc: 'Build pure-Go znnd, libznn C-ABI, devnet-keygen, genesishash, and plasma-setvars from source. Sync Alphanet or configure a Pillar validator.',
     to: '/docs/getting-started/installation',
     cta: 'Install & run →',
   },
   {
     index: '02 · DAG',
     title: 'L0–L9 Acyclic Package DAG',
-    desc: 'Explore the strictly acyclic modern Go 1.26 architecture with only 4 direct dependencies and hand-rolled pure-Go cryptography.',
+    desc: 'Explore the strictly acyclic modern Go 1.26 architecture with only 6 direct dependencies and hand-rolled pure-Go consensus cryptography.',
     to: '/docs/architecture/package-dag',
     cta: 'View architecture →',
   },
@@ -36,14 +36,14 @@ const CARDS: DocCard[] = [
   {
     index: '04 · API',
     title: 'JSON-RPC, WebSocket & Contracts',
-    desc: 'Complete HTTP (35997) and WebSocket (35998) API reference across 15 namespaces, 78 methods, and all 12 embedded NoM contracts.',
+    desc: 'Complete HTTP (35997) and WebSocket (35998) API reference across 15 namespaces, 82 methods, and all 12 embedded NoM contracts.',
     to: '/docs/reference/json-rpc-api',
     cta: 'Browse API →',
   },
   {
     index: '05 · PROOFS',
     title: 'Bend 2.0.40 + Lean 4.34.0 Proofs',
-    desc: '11 formal suites: 300 universal laws, 1,662 proofs/lemmas, 195 witnessed mutants, and 48 compile-time Go -overlay fault checks.',
+    desc: '11 formal suites: 163 universal laws, 1,709 proofs/lemmas, 196 witnessed mutants, and 48 compile-time Go -overlay fault checks.',
     to: '/docs/verification/bend-formal-verification',
     cta: 'Explore proofs →',
   },
@@ -60,7 +60,7 @@ export default function Home(): ReactNode {
   return (
     <Layout
       title="go-zenon-v1 · Clean-Room Modern-Go Network of Momentum Node"
-      description="Clean-room modern-Go (Go 1.26) full node and Pillar validator for the Zenon Network of Momentum with Pebble v2, hand-rolled crypto, and Bend 2.0.40 + Lean 4.34.0 formal verification.">
+      description="Clean-room modern-Go (Go 1.26) full node and Pillar validator for the Zenon Network of Momentum with Pebble v2, hand-rolled consensus crypto, and Bend 2.0.40 + Lean 4.34.0 formal verification.">
       <main className={styles.page}>
         {/* Hero Card */}
         <section className={styles.heroCard}>
@@ -70,10 +70,10 @@ export default function Home(): ReactNode {
               EARLY BETA · ALPHANET (CHAIN 1) PARITY
             </span>
             <span className="znn-chip znn-chip-wait">
-              GO 1.26 · PEBBLE V2 · 4 DIRECT DEPS
+              GO 1.26 · PEBBLE V2 · 6 DIRECT DEPS
             </span>
             <span className="znn-chip znn-chip-pink">
-              300 BEND LAWS · LEAN VERIFIED
+              163 BEND LAWS · LEAN VERIFIED
             </span>
           </div>
 
@@ -89,8 +89,8 @@ export default function Home(): ReactNode {
                 <strong>go-zenon-v1</strong> is a ground-up, clean-room Go
                 implementation of the Zenon Network of Momentum—combining
                 crash-durable <code>pebble/v2</code>, a 4-stage parallel sync
-                pipeline, hand-rolled pure-Go cryptography, and machine-checked
-                Bend + Lean proofs.
+                pipeline, hand-rolled pure-Go consensus cryptography, and
+                machine-checked Bend + Lean proofs.
               </p>
               <div className={styles.heroActions}>
                 <Link className={styles.btnPrimary} to="/docs/intro">
@@ -108,7 +108,7 @@ export default function Home(): ReactNode {
                 </Link>
                 <Link
                   className={styles.btnSecondary}
-                  href="https://github.com/0x3639/go-zenon-v1">
+                  href="https://github.com/zenon-network/go-zenon-v1">
                   GitHub ↗
                 </Link>
               </div>
@@ -126,7 +126,7 @@ export default function Home(): ReactNode {
                   </span>
                   {'\n'}
                   <span className={styles.termPrompt}>$ </span>
-                  git clone https://github.com/0x3639/go-zenon-v1.git{'\n'}
+                  git clone https://github.com/zenon-network/go-zenon-v1.git{'\n'}
                   <span className={styles.termPrompt}>$ </span>
                   cd go-zenon-v1 &amp;&amp; CGO_ENABLED=0 go build -o ./bin/znnd
                   ./cmd/znnd{'\n\n'}
@@ -161,13 +161,13 @@ export default function Home(): ReactNode {
           <div className={styles.stat}>
             <span className={styles.statLabel}>Bend Laws</span>
             <span className={`${styles.statValue} ${styles.statQsr}`}>
-              300 / 11
+              163 / 11
             </span>
           </div>
           <div className={styles.stat}>
             <span className={styles.statLabel}>Mutants / Faults</span>
             <span className={`${styles.statValue} ${styles.statZnn}`}>
-              195 / 48
+              196 / 48
             </span>
           </div>
           <div className={styles.stat}>
@@ -180,7 +180,7 @@ export default function Home(): ReactNode {
           </div>
           <div className={styles.stat}>
             <span className={styles.statLabel}>Direct Deps</span>
-            <span className={`${styles.statValue} ${styles.statPink}`}>4</span>
+            <span className={`${styles.statValue} ${styles.statPink}`}>6</span>
           </div>
         </section>
 
@@ -238,7 +238,7 @@ export default function Home(): ReactNode {
                   <code>-overlay</code> faults
                 </td>
                 <td className={styles.mono}>
-                  300 laws · 1,662 proofs · 195 mutants · 48 faults
+                  163 laws · 1,709 proofs · 196 mutants · 48 faults
                 </td>
                 <td>
                   <span className="znn-chip znn-chip-ok">ALL PROOFS CHECK</span>

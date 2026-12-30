@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // Shared ABICommon storage key prefixes inside contract [0x04] storage (spec/06 §1.2).
@@ -145,7 +145,11 @@ func PackTokenBurn() []byte {
 // PackTokenMint packs a canonical Token.Mint(tokenStandard, uint256, address) call
 // (selector 0xcd70f9bc + 96 bytes of ABI-encoded arguments).
 func PackTokenMint(zts types.ZenonTokenStandard, amount common.Uint256, receiveAddr types.Address) ([]byte, error) {
-	return CommonABI().PackMethod("Mint", zts, amount, receiveAddr)
+	packed, err := CommonABI().PackMethod("Mint", zts, amount, receiveAddr)
+	if err != nil {
+		return nil, vmerr.InternalError(err)
+	}
+	return packed, nil
 }
 
 // -----------------------------------------------------------------------------

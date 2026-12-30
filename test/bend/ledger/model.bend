@@ -95,6 +95,16 @@ type LedgerStep is Data:
   StepSend{from: Nat, to: Nat, amount: Nat, height: Nat}
   StepConfirm{ids: List<&2, Nat>}
   StepReceive{receiver: Nat, send_id: Nat, height: Nat, strict: Bool}
+  StepEmbReceive{
+    receiver: Nat,
+    send_id: Nat,
+    height: Nat,
+    strict: Bool,
+    refund_spork: Bool,
+    sender_is_emb: Bool,
+    data_empty: Bool,
+    method_ok: Bool
+  }
 
 def lsr_status(r: LStepRes) -> LedgerStatus:
   match r:
@@ -530,21 +540,31 @@ def ledger_receive(l: Ledger, +recv: Nat, sid: Nat, h: Nat, strict: Bool) -> LSt
     case Led{+accts, sends, nid}:
       ledger_recv_ht(recv_height_ok(h, accts_get_height(accts, recv)), accts, sends, nid, recv, sid, strict)
 
-def apply_step(step: LedgerStep, l: Ledger) -> Ledger:
-  match step:
-    case StepSend{fr, to, amt, h}:
-      lsr_ledger(ledger_send(l, fr, to, amt, h))
-    case StepConfirm{ids}:
-      confirm_momentum(l, ids)
-    case StepReceive{recv, sid, h, strict}:
-      lsr_ledger(ledger_receive(l, recv, sid, h, strict))
+def ledger_sends(l: Ledger) -> List<&2, SendRec>:
+  match l:
+    case Led{_, sends, _}:
+      sends
 
-def apply_steps(steps: List<&2, LedgerStep>, l: Ledger) -> Ledger:
-  match steps:
-    case Nil{}:
-      l
-    case st <> rest:
-      apply_steps(rest, apply_step(st, l))
+def maybe_send_amount(ms: Maybe<&2, SendRec>) -> Nat:
+  match ms:
+    case None{}:
+      0n
+    case Some{SRec{_, _, _, amt, _, _}}:
+      amt
+
+def maybe_send_admissible(ms: Maybe<&2, SendRec>, recv: Nat, strict: Bool) -> Bool:
+  match ms:
+    case None{}:
+      False{}
+    case Some{SRec{_, _, to, _, conf, rcvd}}:
+      Bool.and(conf, Bool.and(Bool.not(rcvd), Bool.or(Bool.not(strict), Nat.is_eq(recv, to))))
+
+def recv_admitted_spec(l: Ledger, +recv: Nat, sid: Nat, h: Nat, strict: Bool) -> Bool:
+  match l:
+    case Led{accts, sends, _}:
+      Bool.and(
+        Nat.is_eq(h, 1n+accts_get_height(accts, recv)),
+        maybe_send_admissible(sends_find(sends, sid), recv, strict))
 
 # =============================================================================
 # 4. EmbeddedRefundSpork Deposit & Rollback Refund (spec/05 §4 Steps 2-5)
@@ -632,6 +652,213 @@ def embedded_receive_outcome(
 ) -> EmbOutcome:
   is_dep = Bool.and(emb_empty_deposit_enabled(refund_spork), Bool.and(sender_is_emb, data_empty))
   emb_recv_after_deposit(is_dep, refund_spork, sender_is_emb, data_empty, method_ok, amt)
+
+# =============================================================================
+# 4B. Embedded Receive Ledger Transition & Unified LedgerStep Application
+# =============================================================================
+
+def emb_refund_amount(+a: Nat) -> Nat:
+  a
+
+# Descendant-inclusive account-chain height advance for embedded ContractReceive
+# (internal/vm/supervisor/vm.go:808-837, :858-902):
+#   - EmbDeposited / EmbMethodOk / EmbRollbackNoRefund: 0 descendants -> parent height cur_h + 1
+#   - EmbRefundUser / EmbRefundContract: 1 refund ContractSend (cur_h + 1) + parent ContractReceive (cur_h + 2)
+#   - EmbStalled: fatal error, no block committed -> height unchanged (delta 0)
+def emb_outcome_height_delta(out: EmbOutcome) -> Nat:
+  match out:
+    case EmbDeposited{_}:
+      1n
+    case EmbMethodOk{_}:
+      1n
+    case EmbRefundUser{_}:
+      2n
+    case EmbRefundContract{_}:
+      2n
+    case EmbRollbackNoRefund{}:
+      1n
+    case EmbStalled{}:
+      0n
+
+def emb_parent_height_ok(h: Nat, cur_h: Nat, delta: Nat) -> Bool:
+  Nat.is_eq(h, Nat.add(delta, cur_h))
+
+# Two sequential account-chain blocks for refunding ContractReceive:
+# height cur_h + 1 for the refund ContractSend descendant, height cur_h + 2 for the parent ContractReceive.
+def accts_advance_refund_height(accts: List<&2, Acct>, +recv: Nat) -> List<&2, Acct>:
+  accts_credit_go(accts_credit_go(accts, recv, 0n, True{}), recv, 0n, True{})
+
+def ledger_emb_apply_outcome(
+  out: EmbOutcome,
+  accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  +nid: Nat,
+  +recv: Nat,
+  fr: Nat,
+  sid: Nat
+) -> Ledger:
+  match out:
+    case EmbDeposited{a}:
+      Led{accts_credit_go(accts, recv, a, True{}), sends_mark_received(sends, sid), nid}
+    case EmbMethodOk{a}:
+      Led{accts_credit_go(accts, recv, a, True{}), sends_mark_received(sends, sid), nid}
+    case EmbRefundUser{a}:
+      Led{
+        accts_advance_refund_height(accts, recv),
+        SRec{nid, recv, fr, emb_refund_amount(a), False{}, False{}} <> sends_mark_received(sends, sid),
+        1n+nid}
+    case EmbRefundContract{a}:
+      Led{
+        accts_advance_refund_height(accts, recv),
+        SRec{nid, recv, fr, emb_refund_amount(a), False{}, False{}} <> sends_mark_received(sends, sid),
+        1n+nid}
+    case EmbRollbackNoRefund{}:
+      accts1 = accts_credit_go(accts, recv, 0n, True{})
+      sends1 = sends_mark_received(sends, sid)
+      Led{accts1, sends1, nid}
+    case EmbStalled{}:
+      Led{accts, sends, nid}
+
+def ledger_emb_apply_ht(
+  ht_ok: Bool,
+  out: EmbOutcome,
+  accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  nid: Nat,
+  recv: Nat,
+  fr: Nat,
+  sid: Nat
+) -> Ledger:
+  match ht_ok:
+    case False{}:
+      Led{accts, sends, nid}
+    case True{}:
+      ledger_emb_apply_outcome(out, accts, sends, nid, recv, fr, sid)
+
+def ledger_emb_recv_already(
+  already: Bool,
+  +accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  nid: Nat,
+  +recv: Nat,
+  fr: Nat,
+  sid: Nat,
+  h: Nat,
+  amt: Nat,
+  refund_spork: Bool,
+  sender_is_emb: Bool,
+  data_empty: Bool,
+  method_ok: Bool
+) -> Ledger:
+  match already:
+    case True{}:
+      Led{accts, sends, nid}
+    case False{}:
+      +out = embedded_receive_outcome(refund_spork, sender_is_emb, data_empty, method_ok, amt)
+      ht_ok = emb_parent_height_ok(h, accts_get_height(accts, recv), emb_outcome_height_delta(out))
+      ledger_emb_apply_ht(ht_ok, out, accts, sends, nid, recv, fr, sid)
+
+def ledger_emb_recv_addr(
+  addr_ok: Bool,
+  accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  nid: Nat,
+  recv: Nat,
+  fr: Nat,
+  sid: Nat,
+  h: Nat,
+  amt: Nat,
+  rcvd: Bool,
+  refund_spork: Bool,
+  sender_is_emb: Bool,
+  data_empty: Bool,
+  method_ok: Bool
+) -> Ledger:
+  match addr_ok:
+    case False{}:
+      Led{accts, sends, nid}
+    case True{}:
+      ledger_emb_recv_already(rcvd, accts, sends, nid, recv, fr, sid, h, amt, refund_spork, sender_is_emb, data_empty, method_ok)
+
+def ledger_emb_recv_conf(
+  conf_ok: Bool,
+  accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  nid: Nat,
+  +recv: Nat,
+  fr: Nat,
+  sid: Nat,
+  h: Nat,
+  to: Nat,
+  amt: Nat,
+  rcvd: Bool,
+  strict: Bool,
+  refund_spork: Bool,
+  sender_is_emb: Bool,
+  data_empty: Bool,
+  method_ok: Bool
+) -> Ledger:
+  match conf_ok:
+    case False{}:
+      Led{accts, sends, nid}
+    case True{}:
+      ledger_emb_recv_addr(recv_addressee_ok(strict, recv, to), accts, sends, nid, recv, fr, sid, h, amt, rcvd, refund_spork, sender_is_emb, data_empty, method_ok)
+
+def ledger_emb_recv_found(
+  ms: Maybe<&2, SendRec>,
+  accts: List<&2, Acct>,
+  sends: List<&2, SendRec>,
+  nid: Nat,
+  recv: Nat,
+  sid: Nat,
+  h: Nat,
+  strict: Bool,
+  refund_spork: Bool,
+  sender_is_emb: Bool,
+  data_empty: Bool,
+  method_ok: Bool
+) -> Ledger:
+  match ms:
+    case None{}:
+      Led{accts, sends, nid}
+    case Some{SRec{_, fr, to, amt, conf, rcvd}}:
+      ledger_emb_recv_conf(recv_check_confirmed(conf), accts, sends, nid, recv, fr, sid, h, to, amt, rcvd, strict, refund_spork, sender_is_emb, data_empty, method_ok)
+
+def ledger_emb_receive(
+  l: Ledger,
+  recv: Nat,
+  +sid: Nat,
+  h: Nat,
+  strict: Bool,
+  refund_spork: Bool,
+  sender_is_emb: Bool,
+  data_empty: Bool,
+  method_ok: Bool
+) -> Ledger:
+  match l:
+    case Led{accts, +sends, nid}:
+      ledger_emb_recv_found(
+        sends_find(sends, sid),
+        accts, sends, nid, recv, sid, h, strict,
+        refund_spork, sender_is_emb, data_empty, method_ok)
+
+def apply_step(step: LedgerStep, l: Ledger) -> Ledger:
+  match step:
+    case StepSend{fr, to, amt, h}:
+      lsr_ledger(ledger_send(l, fr, to, amt, h))
+    case StepConfirm{ids}:
+      confirm_momentum(l, ids)
+    case StepReceive{recv, sid, h, strict}:
+      lsr_ledger(ledger_receive(l, recv, sid, h, strict))
+    case StepEmbReceive{recv, sid, h, strict, rsp, semb, demp, mok}:
+      ledger_emb_receive(l, recv, sid, h, strict, rsp, semb, demp, mok)
+
+def apply_steps(steps: List<&2, LedgerStep>, l: Ledger) -> Ledger:
+  match steps:
+    case Nil{}:
+      l
+    case st <> rest:
+      apply_steps(rest, apply_step(st, l))
 
 # =============================================================================
 # 5. Token.Burn() Recovery Height Binary Search (spec/05 §3.1 #7)
@@ -805,3 +1032,451 @@ def story_ledger_pipeline() -> Bool:
       contract_receive_ma_valid(sp, True{}, True{}, 5n, 20n, 12n),
       Bool.not(contract_receive_ma_valid(sp, True{}, False{}, 5n, 20n, 12n))))
   Bool.and(dl_ok, Bool.and(gate_ok, Bool.and(emb_ok, rec_ok)))
+
+# =============================================================================
+# 7. Hardening-Off Legacy Equivalence (v0.0.10 Compatibility Across 7 Spork Rules)
+# =============================================================================
+
+type HardeningRule is Data:
+  RuleEmbeddedRefund{is_emb_sender: Bool, data_empty: Bool, method_ok: Bool, amt: Nat}
+  RulePowTarget{half_w: Nat, d: Nat, v: Nat}
+  RuleRecency{is_emb: Bool, canon_ok: Bool, stale: Bool}
+  RuleHtlcSendLen{plen: Nat}
+  RuleStakeCancelRepeat{now: Nat}
+  RuleEpochTerms{settled_terms: Nat, live_terms: Nat}
+  RuleBridgeRedeemPair{zts_match: Bool, addr_match: Bool, redeemable: Bool}
+
+type RuleOutcome is Data:
+  ROEmb{out: EmbOutcome}
+  ROBool{ok: Bool}
+  RONat{val: Nat}
+  ROStakeOverwrite{revoke_time: Nat}
+  ROStakeErrAlreadyRevoked{}
+  ROBridgeUnavailable{}
+  ROBridgeRedeem{ok: Bool}
+
+def rule_outcome_eq(a: RuleOutcome, b: RuleOutcome) -> Bool:
+  match a b:
+    case ROEmb{x} ROEmb{y}:
+      emb_outcome_eq(x, y)
+    case ROBool{x} ROBool{y}:
+      bool_eq(x, y)
+    case RONat{x} RONat{y}:
+      Nat.is_eq(x, y)
+    case ROStakeOverwrite{x} ROStakeOverwrite{y}:
+      Nat.is_eq(x, y)
+    case ROStakeErrAlreadyRevoked{} ROStakeErrAlreadyRevoked{}:
+      True{}
+    case ROBridgeUnavailable{} ROBridgeUnavailable{}:
+      True{}
+    case ROBridgeRedeem{x} ROBridgeRedeem{y}:
+      bool_eq(x, y)
+    case _ _:
+      False{}
+
+# PoW target helpers (PR #346 signed legacy wrap vs post-DP unsigned target)
+def h_pow_target_unsigned(+mod_w: Nat, d: Nat) -> Nat:
+  match d:
+    case 0n:
+      0n
+    case 1n+0n:
+      0n
+    case 1n+1n+dp:
+      Nat.sub(mod_w, Nat.div(mod_w, 2n+dp))
+
+def h_pow_legacy_neg(mod_w: Nat, m: Nat) -> Nat:
+  match m:
+    case 0n:
+      0n
+    case 1n+0n:
+      0n
+    case 1n+1n+mp:
+      Nat.div(mod_w, 2n+mp)
+
+def h_pow_legacy_dispatch(is_low: Bool, +mod_w: Nat, +d: Nat) -> Nat:
+  match is_low:
+    case True{}:
+      h_pow_target_unsigned(mod_w, d)
+    case False{}:
+      h_pow_legacy_neg(mod_w, Nat.sub(mod_w, d))
+
+def h_pow_target_legacy(+half_w: Nat, +d: Nat) -> Nat:
+  mod_w = Nat.add(half_w, half_w)
+  h_pow_legacy_dispatch(Nat.is_lt(d, half_w), mod_w, d)
+
+def h_pow_select(spork_on: Bool, +half_w: Nat, d: Nat) -> Nat:
+  match spork_on:
+    case False{}:
+      h_pow_target_legacy(half_w, d)
+    case True{}:
+      h_pow_target_unsigned(Nat.add(half_w, half_w), d)
+
+def h_pow_check(spork_on: Bool, half_w: Nat, d: Nat, v: Nat) -> Bool:
+  match d:
+    case 0n:
+      True{}
+    case 1n+dp:
+      Nat.is_le(h_pow_select(spork_on, half_w, 1n+dp), v)
+
+# Independent frozen v0.0.10 PoW target & check (never delegates to gated h_pow_* helpers)
+def legacy_v0010_pow_pos(+mod_w: Nat, d: Nat) -> Nat:
+  match d:
+    case 0n:
+      0n
+    case 1n+0n:
+      0n
+    case 1n+1n+dp:
+      Nat.sub(mod_w, Nat.div(mod_w, 2n+dp))
+
+def legacy_v0010_pow_neg(mod_w: Nat, m: Nat) -> Nat:
+  match m:
+    case 0n:
+      0n
+    case 1n+0n:
+      0n
+    case 1n+1n+mp:
+      Nat.div(mod_w, 2n+mp)
+
+def legacy_v0010_pow_target_branch(is_low: Bool, +mod_w: Nat, +d: Nat) -> Nat:
+  match is_low:
+    case True{}:
+      legacy_v0010_pow_pos(mod_w, d)
+    case False{}:
+      legacy_v0010_pow_neg(mod_w, Nat.sub(mod_w, d))
+
+def legacy_v0010_pow_target(+half_w: Nat, +d: Nat) -> Nat:
+  mod_w = Nat.add(half_w, half_w)
+  legacy_v0010_pow_target_branch(Nat.is_lt(d, half_w), mod_w, d)
+
+def legacy_v0010_pow_check(half_w: Nat, d: Nat, v: Nat) -> Bool:
+  match d:
+    case 0n:
+      True{}
+    case 1n+dp:
+      Nat.is_le(legacy_v0010_pow_target(half_w, 1n+dp), v)
+
+# Independent frozen v0.0.10 embedded receive model
+def legacy_v0010_rollback(sender_is_emb: Bool, amt: Nat) -> EmbOutcome:
+  match sender_is_emb amt:
+    case _ 0n:
+      EmbRollbackNoRefund{}
+    case False{} 1n+ap:
+      EmbRefundUser{1n+ap}
+    case True{} 1n+ap:
+      EmbStalled{}
+
+def legacy_v0010_emb_recv(sender_is_emb: Bool, data_empty: Bool, method_ok: Bool, amt: Nat) -> EmbOutcome:
+  match data_empty method_ok:
+    case True{} _:
+      legacy_v0010_rollback(sender_is_emb, amt)
+    case False{} True{}:
+      EmbMethodOk{amt}
+    case False{} False{}:
+      legacy_v0010_rollback(sender_is_emb, amt)
+
+# Spork-gate hooks (clean mutant targets for hardening-leak checks)
+def hardening_recency_gate(spork_on: Bool) -> Bool:
+  spork_on
+
+# BridgeAndLiquiditySpork method availability gate (internal/vm/supervisor/registry_all.go:49-51)
+def hardening_bridge_gate(spork_on: Bool) -> Bool:
+  spork_on
+
+def h_recency_eval(enforced: Bool, is_emb: Bool, canon_ok: Bool, stale: Bool) -> Bool:
+  match enforced is_emb:
+    case False{} _:
+      True{}
+    case True{} True{}:
+      True{}
+    case True{} False{}:
+      Bool.and(canon_ok, Bool.not(stale))
+
+def h_htlc_len_eval(spork_on: Bool, plen: Nat) -> Bool:
+  match spork_on:
+    case False{}:
+      True{}
+    case True{}:
+      Nat.is_le(plen, 255n)
+
+def h_stake_repeat_eval(spork_on: Bool, now: Nat) -> RuleOutcome:
+  match spork_on:
+    case False{}:
+      ROStakeOverwrite{now}
+    case True{}:
+      ROStakeErrAlreadyRevoked{}
+
+def h_epoch_terms_eval(spork_on: Bool, settled_terms: Nat, live_terms: Nat) -> Nat:
+  match spork_on:
+    case False{}:
+      live_terms
+    case True{}:
+      settled_terms
+
+# Active Bridge.Redeem strict (TokenStandard, TokenAddress) + Redeemable validation
+# (internal/vm/contracts/bridge/methods.go:541-559) — independent of method availability.
+def h_bridge_redeem_pair_ok(zts_match: Bool, addr_match: Bool, redeemable: Bool) -> Bool:
+  Bool.and(zts_match, Bool.and(addr_match, redeemable))
+
+# Bridge.Redeem dispatch: unavailable pre-BridgeAndLiquiditySpork (ErrContractDoesntExist);
+# when active, strictly validates pair + redeemable (no permissive partial-match path).
+def h_bridge_redeem_eval(dispatched: Bool, zts_match: Bool, addr_match: Bool, redeemable: Bool) -> RuleOutcome:
+  match dispatched:
+    case False{}:
+      ROBridgeUnavailable{}
+    case True{}:
+      ROBridgeRedeem{h_bridge_redeem_pair_ok(zts_match, addr_match, redeemable)}
+
+# Spork-gated step across all 7 spork-gated rules on dev
+def gated_step(spork_on: Bool, rule: HardeningRule) -> RuleOutcome:
+  match rule:
+    case RuleEmbeddedRefund{is_emb, data_empty, method_ok, amt}:
+      ROEmb{embedded_receive_outcome(spork_on, is_emb, data_empty, method_ok, amt)}
+    case RulePowTarget{half_w, d, v}:
+      ROBool{h_pow_check(spork_on, half_w, d, v)}
+    case RuleRecency{is_emb, canon_ok, stale}:
+      ROBool{h_recency_eval(hardening_recency_gate(spork_on), is_emb, canon_ok, stale)}
+    case RuleHtlcSendLen{plen}:
+      ROBool{h_htlc_len_eval(spork_on, plen)}
+    case RuleStakeCancelRepeat{now}:
+      h_stake_repeat_eval(spork_on, now)
+    case RuleEpochTerms{settled_terms, live_terms}:
+      RONat{h_epoch_terms_eval(spork_on, settled_terms, live_terms)}
+    case RuleBridgeRedeemPair{zts_match, addr_match, redeemable}:
+      h_bridge_redeem_eval(hardening_bridge_gate(spork_on), zts_match, addr_match, redeemable)
+
+# Independent frozen v0.0.10 legacy step across all 7 spork-gated rules
+def frozen_legacy_v0010_step(rule: HardeningRule) -> RuleOutcome:
+  match rule:
+    case RuleEmbeddedRefund{is_emb, data_empty, method_ok, amt}:
+      ROEmb{legacy_v0010_emb_recv(is_emb, data_empty, method_ok, amt)}
+    case RulePowTarget{half_w, d, v}:
+      ROBool{legacy_v0010_pow_check(half_w, d, v)}
+    case RuleRecency{_, _, _}:
+      ROBool{True{}}
+    case RuleHtlcSendLen{_}:
+      ROBool{True{}}
+    case RuleStakeCancelRepeat{now}:
+      ROStakeOverwrite{now}
+    case RuleEpochTerms{_, live_terms}:
+      RONat{live_terms}
+    case RuleBridgeRedeemPair{_, _, _}:
+      ROBridgeUnavailable{}
+
+# =============================================================================
+# 8. Composed Block Verifier Soundness (spec/05 §3.1)
+# =============================================================================
+
+type VerifierBlock is Data:
+  VSend{
+    signer: Nat,
+    to: Nat,
+    amount: Nat,
+    height: Nat,
+    is_emb: Bool,
+    used_plasma: Nat,
+    pow_val: Nat
+  }
+  VRecv{
+    signer: Nat,
+    send_id: Nat,
+    height: Nat,
+    strict: Bool,
+    is_emb: Bool,
+    used_plasma: Nat,
+    pow_val: Nat
+  }
+
+type VerifyRes is Data:
+  VAccept{next: Ledger}
+  VReject{}
+
+def vblk_signer(blk: VerifierBlock) -> Nat:
+  match blk:
+    case VSend{s, _, _, _, _, _, _}:
+      s
+    case VRecv{s, _, _, _, _, _, _}:
+      s
+
+def vblk_is_emb(blk: VerifierBlock) -> Bool:
+  match blk:
+    case VSend{_, _, _, _, e, _, _}:
+      e
+    case VRecv{_, _, _, _, e, _, _}:
+      e
+
+def vblk_plasma(blk: VerifierBlock) -> Nat:
+  match blk:
+    case VSend{_, _, _, _, _, p, _}:
+      p
+    case VRecv{_, _, _, _, _, p, _}:
+      p
+
+def vblk_pow_val(blk: VerifierBlock) -> Nat:
+  match blk:
+    case VSend{_, _, _, _, _, _, pv}:
+      pv
+    case VRecv{_, _, _, _, _, _, pv}:
+      pv
+
+def verify_res_accepted(r: VerifyRes) -> Bool:
+  match r:
+    case VAccept{_}:
+      True{}
+    case VReject{}:
+      False{}
+
+def verify_plasma_ok(used_plasma: Nat, plasma_cap: Nat) -> Bool:
+  Nat.is_le(used_plasma, plasma_cap)
+
+def verify_pow_cmp(pow_target: Nat, pow_val: Nat) -> Bool:
+  Nat.is_le(pow_target, pow_val)
+
+def verify_pow_ok(pow_req: Bool, pow_target: Nat, pow_val: Nat) -> Bool:
+  match pow_req:
+    case False{}:
+      True{}
+    case True{}:
+      verify_pow_cmp(pow_target, pow_val)
+
+# Step 7 (internal/vm/verifier/account_block.go:337-345): canonical MA is ALWAYS
+# required regardless of DynamicPlasmaSpork or whether the block is embedded.
+def verify_canon_ok(canon_ok: Bool) -> Bool:
+  canon_ok
+
+# Step 9 (internal/vm/verifier/account_block.go:451-470, internal/chain/recency.go:132-189):
+# post-DP user acknowledgement recency check (exempts pre-DP and embedded blocks).
+def verify_recency_user_ok(canon_ok: Bool, ma_recent: Bool) -> Bool:
+  Bool.and(canon_ok, ma_recent)
+
+def verify_recency_ok(dp_on: Bool, is_emb: Bool, canon_ok: Bool, ma_recent: Bool) -> Bool:
+  match dp_on is_emb:
+    case False{} _:
+      True{}
+    case True{} True{}:
+      True{}
+    case True{} False{}:
+      verify_recency_user_ok(canon_ok, ma_recent)
+
+def verify_ledger_step(l: Ledger, blk: VerifierBlock) -> LStepRes:
+  match blk:
+    case VSend{signer, to, amt, h, _, _, _}:
+      ledger_send(l, signer, to, amt, h)
+    case VRecv{signer, sid, h, strict, _, _, _}:
+      ledger_receive(l, signer, sid, h, strict)
+
+def verify_dispatch_ledger(res: LStepRes) -> VerifyRes:
+  match res:
+    case LRes{LOk{}, l_next}:
+      VAccept{l_next}
+    case LRes{_, _}:
+      VReject{}
+
+def verify_dispatch_checks(checks_ok: Bool, l: Ledger, blk: VerifierBlock) -> VerifyRes:
+  match checks_ok:
+    case False{}:
+      VReject{}
+    case True{}:
+      verify_dispatch_ledger(verify_ledger_step(l, blk))
+
+def verify_block(
+  l: Ledger,
+  +blk: VerifierBlock,
+  plasma_cap: Nat,
+  pow_req: Bool,
+  pow_target: Nat,
+  dp_on: Bool,
+  +canon_ok: Bool,
+  ma_recent: Bool
+) -> VerifyRes:
+  p_ok = verify_plasma_ok(vblk_plasma(blk), plasma_cap)
+  w_ok = verify_pow_ok(pow_req, pow_target, vblk_pow_val(blk))
+  c_ok = verify_canon_ok(canon_ok)
+  r_ok = verify_recency_ok(dp_on, vblk_is_emb(blk), canon_ok, ma_recent)
+  verify_dispatch_checks(Bool.and(p_ok, Bool.and(w_ok, Bool.and(c_ok, r_ok))), l, blk)
+
+# =============================================================================
+# 9. Token.Burn() Supply Underflow Guard (PR #359, internal/vm/contracts/token)
+# =============================================================================
+
+type TokenBurnStatus is Data:
+  TBOk{}
+  TBErrUnderflow{}
+
+type TokenBurnRes is Data:
+  TBRes{status: TokenBurnStatus, total_supply: Nat, max_supply: Nat}
+
+def tb_status(r: TokenBurnRes) -> TokenBurnStatus:
+  match r:
+    case TBRes{st, _, _}:
+      st
+
+def tb_total_supply(r: TokenBurnRes) -> Nat:
+  match r:
+    case TBRes{_, ts, _}:
+      ts
+
+def tb_max_supply(r: TokenBurnRes) -> Nat:
+  match r:
+    case TBRes{_, _, ms}:
+      ms
+
+def token_burn_status_eq(a: TokenBurnStatus, b: TokenBurnStatus) -> Bool:
+  match a b:
+    case TBOk{} TBOk{}:
+      True{}
+    case TBErrUnderflow{} TBErrUnderflow{}:
+      True{}
+    case _ _:
+      False{}
+
+def token_burn_total_ok(total_supply: Nat, burn_amt: Nat) -> Bool:
+  Nat.is_le(burn_amt, total_supply)
+
+def token_burn_max_ok(max_supply: Nat, burn_amt: Nat) -> Bool:
+  Nat.is_le(burn_amt, max_supply)
+
+def token_burn_max_step(
+  max_ok: Bool,
+  total_supply: Nat,
+  new_total: Nat,
+  max_supply: Nat,
+  burn_amt: Nat
+) -> TokenBurnRes:
+  match max_ok:
+    case False{}:
+      TBRes{TBErrUnderflow{}, total_supply, max_supply}
+    case True{}:
+      TBRes{TBOk{}, new_total, Nat.sub(max_supply, burn_amt)}
+
+def token_burn_mintable_step(
+  is_mintable: Bool,
+  +total_supply: Nat,
+  +max_supply: Nat,
+  +burn_amt: Nat
+) -> TokenBurnRes:
+  match is_mintable:
+    case True{}:
+      TBRes{TBOk{}, Nat.sub(total_supply, burn_amt), max_supply}
+    case False{}:
+      token_burn_max_step(
+        token_burn_max_ok(max_supply, burn_amt),
+        total_supply,
+        Nat.sub(total_supply, burn_amt),
+        max_supply,
+        burn_amt)
+
+def token_burn_total_step(
+  tot_ok: Bool,
+  total_supply: Nat,
+  max_supply: Nat,
+  is_mintable: Bool,
+  burn_amt: Nat
+) -> TokenBurnRes:
+  match tot_ok:
+    case False{}:
+      TBRes{TBErrUnderflow{}, total_supply, max_supply}
+    case True{}:
+      token_burn_mintable_step(is_mintable, total_supply, max_supply, burn_amt)
+
+def token_burn(+total_supply: Nat, max_supply: Nat, is_mintable: Bool, +burn_amt: Nat) -> TokenBurnRes:
+  token_burn_total_step(token_burn_total_ok(total_supply, burn_amt), total_supply, max_supply, is_mintable, burn_amt)

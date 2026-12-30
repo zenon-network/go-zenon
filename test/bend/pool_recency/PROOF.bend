@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 20 Phase 2B laws in test/bend/pool_recency/LAWS.bend.
+# Constructive proofs for all 8 consolidated Phase 2B laws in test/bend/pool_recency/LAWS.bend.
 # Zero @unsafe, zero ?TODO, zero mutual recursion, strict left-to-right structural termination.
 
 # =============================================================================
@@ -420,7 +420,7 @@ def equal_to_cmp_eq(a, b, e):
     Arith.cmp_refl(b))
 
 # =============================================================================
-# Section 1: Subsystem 1 — Mailbox & Embedded FIFO Sequencer (Laws 1, 2, 3, 4, 17)
+# Section 1: Subsystem 1 — Mailbox & Embedded FIFO Sequencer (Laws 1-2)
 # =============================================================================
 
 law ac_get_set_same:
@@ -788,7 +788,14 @@ def drain_after_enqueue_go(hs, ms, addr, hsync):
                 h <> M.sequencer_drain_go(len_r, M.sequencer_pop(ms2, addr), addr),
                 h <> rest, e_step1, e_step2))))
 
-def Laws.sequencer_fifo_strict_order(hs, ms, addr, hsync):
+law sequencer_fifo_strict_order_pf:
+  for +hs: List<&2, Nat>
+  for +ms: M.MailboxState
+  for +addr: Nat
+  for hsync: {M.mbox_seq_cursor(ms, addr) == M.mbox_num_inserted(ms, addr) : Nat}
+  {M.sequencer_drain(M.enqueue_embedded_sends(hs, ms, addr), addr) == hs : List<&2, Nat>}
+
+def sequencer_fifo_strict_order_pf(hs, ms, addr, hsync):
   +ms_end = M.enqueue_embedded_sends(hs, ms, addr)
   +k = M.mbox_num_inserted(ms, addr)
   +len_hs = List.length(&2, Nat, hs)
@@ -882,14 +889,15 @@ def seq_pop_empty_noop(unrec, pend, rhs, nums, entries, curs, addr, hge):
      M.MBox{unrec, pend, rhs, nums, entries, curs} : M.MailboxState}
   {==}
 
-def Laws.sequencer_pop_advances_cursor_by_one(ms, addr, other):
+def Laws.sequencer_fifo_spec(hs, ms, addr, other):
   match ms:
     case M.MBox{+unrec, +pend, +rhs, +nums, +entries, +curs}:
       +cur = M.ac_get(curs, addr)
       +num = M.ac_get(nums, addr)
-      (hlt => seq_pop_nonempty_ok(unrec, pend, rhs, nums, entries, curs, addr, hlt),
-        (hge => seq_pop_empty_noop(unrec, pend, rhs, nums, entries, curs, addr, hge),
-         hne => seq_pop_other_go(Nat.is_lt(cur, num), unrec, pend, rhs, nums, entries, curs, addr, other, cur, hne)))
+      (hsync => sequencer_fifo_strict_order_pf(hs, M.MBox{unrec, pend, rhs, nums, entries, curs}, addr, hsync),
+        (hlt => seq_pop_nonempty_ok(unrec, pend, rhs, nums, entries, curs, addr, hlt),
+          (hge => seq_pop_empty_noop(unrec, pend, rhs, nums, entries, curs, addr, hge),
+           hne => seq_pop_other_go(Nat.is_lt(cur, num), unrec, pend, rhs, nums, entries, curs, addr, other, cur, hne))))
 
 # Law 3: receive_deletes_pending_keeps_unreceived
 law ah_has_remove_self_step:
@@ -1005,33 +1013,7 @@ def ah_has_remove_other(xs, a1, h1, a2, h2, hne):
           ah_has_remove_other_step(Bool.and(Nat.is_eq(ea, a1), Nat.is_eq(eh, h1)), ea, eh, a1, h1, a2, h2, rest, hn1, {==},
             ah_has_remove_other(rest, a1, h1, a2, h2, hn2)))
 
-law confirm_send_unrec_pend:
-  for ms: M.MailboxState
-  for +recipient: Nat
-  for +h1: Nat
-  for emb: Bool
-  {M.mbox_is_unreceived(M.confirm_send(ms, recipient, h1, emb), recipient, h1) == True{} : Bool}
-  & {M.mbox_is_pending(M.confirm_send(ms, recipient, h1, emb), recipient, h1) == True{} : Bool}
-
-def confirm_send_unrec_pend(ms, recipient, h1, emb):
-  match ms emb:
-    case M.MBox{unrec, pend, _, _, _, _} False{}:
-      (ah_has_add_self(unrec, recipient, h1), ah_has_add_self(pend, recipient, h1))
-    case M.MBox{unrec, pend, _, _, _, _} True{}:
-      (ah_has_add_self(unrec, recipient, h1), ah_has_add_self(pend, recipient, h1))
-
-def Laws.receive_deletes_pending_keeps_unreceived(ms, sender, recipient, h1, r1, emb, other_a, other_h):
-  match ms emb:
-    case M.MBox{+unrec, +pend, _, _, _, _} False{}:
-      (ah_has_remove_self(M.ah_add(pend, recipient, h1), recipient, h1),
-        (ah_has_add_self(unrec, recipient, h1),
-         hne => ah_has_remove_other(M.ah_add(pend, recipient, h1), recipient, h1, other_a, other_h, hne)))
-    case M.MBox{+unrec, +pend, _, _, _, _} True{}:
-      (ah_has_remove_self(M.ah_add(pend, recipient, h1), recipient, h1),
-        (ah_has_add_self(unrec, recipient, h1),
-         hne => ah_has_remove_other(M.ah_add(pend, recipient, h1), recipient, h1, other_a, other_h, hne)))
-
-# Law 4: sender_mailbox_records_receiving_header
+# Law 2: mailbox_send_receive_bookkeeping — receiving header helpers
 law rh_get_put_same:
   for rhs: List<&2, M.RecvHdr>
   for +sender: Nat
@@ -1074,59 +1056,96 @@ def rh_get_put_other(rhs, sender, send_hash, recv_hash, other_a, other_h, hne):
     {M.pick_maybe_nat(_, recv_hash, M.rh_get(rhs, other_a, other_h)) == M.rh_get(rhs, other_a, other_h) : Maybe<&2, Nat>}
   {==}
 
-def Laws.sender_mailbox_records_receiving_header(ms, sender, recipient, send_hash, recv_hash, other_a, other_h):
-  match ms:
-    case M.MBox{_, _, +rhs, _, _, _}:
-      (rh_get_put_same(rhs, sender, send_hash, recv_hash),
-        hne => rh_get_put_other(rhs, sender, send_hash, recv_hash, other_a, other_h, hne))
-
-# Law 17: user_send_never_enqueues_sequencer
-def Laws.user_send_never_enqueues_sequencer(ms, recipient, send_hash, any_addr):
-  match ms:
-    case M.MBox{unrec, pend, _, _, _, _}:
-      (ah_has_add_self(unrec, recipient, send_hash),
-        (ah_has_add_self(pend, recipient, send_hash), ({==}, {==})))
+def Laws.mailbox_send_receive_bookkeeping(ms, sender, recipient, send_hash, recv_hash, emb, other_a, other_h):
+  match ms emb:
+    case M.MBox{+unrec, +pend, +rhs, _, _, _} False{}:
+      (ah_has_remove_self(M.ah_add(pend, recipient, send_hash), recipient, send_hash),
+        (ah_has_add_self(unrec, recipient, send_hash),
+          (hne => ah_has_remove_other(M.ah_add(pend, recipient, send_hash), recipient, send_hash, other_a, other_h, hne),
+            (rh_get_put_same(rhs, sender, send_hash, recv_hash),
+              (hne => rh_get_put_other(rhs, sender, send_hash, recv_hash, other_a, other_h, hne),
+                (ah_has_add_self(unrec, recipient, send_hash),
+                  (ah_has_add_self(pend, recipient, send_hash),
+                    ({==}, {==}))))))))
+    case M.MBox{+unrec, +pend, +rhs, _, _, _} True{}:
+      (ah_has_remove_self(M.ah_add(pend, recipient, send_hash), recipient, send_hash),
+        (ah_has_add_self(unrec, recipient, send_hash),
+          (hne => ah_has_remove_other(M.ah_add(pend, recipient, send_hash), recipient, send_hash, other_a, other_h, hne),
+            (rh_get_put_same(rhs, sender, send_hash, recv_hash),
+              (hne => rh_get_put_other(rhs, sender, send_hash, recv_hash, other_a, other_h, hne),
+                (ah_has_add_self(unrec, recipient, send_hash),
+                  (ah_has_add_self(pend, recipient, send_hash),
+                    ({==}, {==}))))))))
 
 # =============================================================================
-# Section 2: Subsystem 2 — Acknowledgement Recency (Laws 5, 6, 7, 8, 9, 10, 18)
+# Section 2: Subsystem 2 — Acknowledgement Recency (Laws 3-4)
 # =============================================================================
 
-# Law 5: recency_inactive_before_dp_spork
-def Laws.recency_inactive_before_dp_spork(frontier, canon, sporks, is_emb, ma):
-  {==}
+# Law 3: recency_check_iff_spec
+law recency_iff_spork:
+  for -R: Type
+  for +s: Bool
+  for d: R
+  {Bool.not(M.recency_is_ok(M.recency_check_spork(s))) == s : Bool}
+  & {M.recency_verdict_eq(M.recency_check_spork(s), M.RecencyErrMissing{}) == False{} : Bool}
+  & {M.recency_verdict_eq(M.recency_check_spork(s), M.RecencyErrStale{}) == s : Bool}
+  & R
 
-# Law 6: recency_exempts_embedded_blocks
-def Laws.recency_exempts_embedded_blocks(req, ma):
-  match req:
-    case M.RecReq{False{}, _, _, _}:
-      {==}
-    case M.RecReq{True{}, _, _, _}:
-      {==}
+def recency_iff_spork(R, s, d):
+  match s:
+    case True{}:
+      ({==}, ({==}, ({==}, d)))
+    case False{}:
+      ({==}, ({==}, ({==}, d)))
 
-# Law 7: recency_parent_always_passes
-def Laws.recency_parent_always_passes(dp, frontier, canon, sporks, is_emb):
-  match dp frontier is_emb:
-    case False{} _ _:
-      {==}
-    case True{} _ True{}:
-      {==}
-    case True{} M.HH{+fh, +fht} False{}:
-      hself = Arith.bool_and_intro(Nat.is_eq(fh, fh), Nat.is_eq(fht, fht), Arith.nat_eq_refl(fh), Arith.nat_eq_refl(fht))
-      %sym_t(Bool.and(Nat.is_eq(fh, fh), Nat.is_eq(fht, fht)), hself) :
-        {M.recency_check_parent(_, canon, sporks, fht, M.HH{fh, fht}) == M.RecencyOk{} : M.RecencyVerdict}
-      {==}
+law recency_iff_canon:
+  for -R: Type
+  for +c: Bool
+  for +ma_h: Nat
+  for +min_h: Nat
+  for d: R
+  {Bool.not(M.recency_is_ok(M.recency_check_canon(c, ma_h, min_h))) ==
+   Bool.or(Bool.not(c), Nat.is_lt(ma_h, min_h)) : Bool}
+  & {M.recency_verdict_eq(M.recency_check_canon(c, ma_h, min_h), M.RecencyErrMissing{}) ==
+     Bool.not(c) : Bool}
+  & {M.recency_verdict_eq(M.recency_check_canon(c, ma_h, min_h), M.RecencyErrStale{}) ==
+     Bool.and(c, Nat.is_lt(ma_h, min_h)) : Bool}
+  & R
 
-# Law 8: recency_rejects_noncanonical_ack
-def Laws.recency_rejects_noncanonical_ack(frontier, canon, sporks, ma, hne, hnc):
-  match frontier:
-    case M.HH{+fh, +fht}:
-      %sym_f(M.hh_eq(ma, M.HH{fh, fht}), hne) :
-        {M.recency_check_parent(_, canon, sporks, fht, ma) == M.RecencyErrMissing{} : M.RecencyVerdict}
-      %sym_f(M.hh_mem(canon, ma), hnc) :
-        {M.recency_check_canon(_, M.hh_height(ma), M.min_ack_height(sporks, fht)) == M.RecencyErrMissing{} : M.RecencyVerdict}
-      {==}
+def recency_iff_canon(R, c, ma_h, min_h, d):
+  match c:
+    case False{}:
+      ({==}, ({==}, ({==}, d)))
+    case True{}:
+      recency_iff_spork(R, Nat.is_lt(ma_h, min_h), d)
 
-# Law 9: recency_rejects_ack_predating_enforced_spork
+law recency_iff_parent:
+  for -R: Type
+  for +p: Bool
+  for +canon: List<&2, M.HashHeight>
+  for +sporks: List<&2, M.SporkRec>
+  for +fht: Nat
+  for +ma: M.HashHeight
+  for d: R
+  {Bool.not(M.recency_is_ok(M.recency_check_parent(p, canon, sporks, fht, ma))) ==
+   Bool.and(Bool.not(p),
+     Bool.or(Bool.not(M.hh_mem(canon, ma)),
+             Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, fht)))) : Bool}
+  & {M.recency_verdict_eq(M.recency_check_parent(p, canon, sporks, fht, ma), M.RecencyErrMissing{}) ==
+     Bool.and(Bool.not(p), Bool.not(M.hh_mem(canon, ma))) : Bool}
+  & {M.recency_verdict_eq(M.recency_check_parent(p, canon, sporks, fht, ma), M.RecencyErrStale{}) ==
+     Bool.and(Bool.not(p),
+       Bool.and(M.hh_mem(canon, ma),
+         Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, fht)))) : Bool}
+  & R
+
+def recency_iff_parent(R, p, canon, sporks, fht, ma, d):
+  match p:
+    case True{}:
+      ({==}, ({==}, ({==}, d)))
+    case False{}:
+      recency_iff_canon(R, M.hh_mem(canon, ma), M.hh_height(ma), M.min_ack_height(sporks, fht), d)
+
 law spork_mem_le_min_ack_step:
   for enforced: Bool
   for +eh: Nat
@@ -1193,20 +1212,42 @@ def spork_mem_le_min_ack(sporks, enf_h, fh, hmem, henf):
               spork_mem_le_min_ack_step(Bool.and(act, Nat.is_le(eh, fh)), eh, M.min_ack_height(rest, fh), enf_h,
                 spork_mem_le_min_ack(rest, enf_h, fh, h_rest, he2))))
 
-def Laws.recency_rejects_ack_predating_enforced_spork(frontier, canon, sporks, ma, enf_h, hne, hcan, hsp, henf, hpre):
-  match frontier:
-    case M.HH{+fh, +fht}:
-      %sym_f(M.hh_eq(ma, M.HH{fh, fht}), hne) :
-        {M.recency_check_parent(_, canon, sporks, fht, ma) == M.RecencyErrStale{} : M.RecencyVerdict}
-      %sym_t(M.hh_mem(canon, ma), hcan) :
-        {M.recency_check_canon(_, M.hh_height(ma), M.min_ack_height(sporks, fht)) == M.RecencyErrStale{} : M.RecencyVerdict}
-      h_min = spork_mem_le_min_ack(sporks, enf_h, fht, hsp, henf)
-      h_stale = Arith.nat_lt_trans_le(M.hh_height(ma), enf_h, M.min_ack_height(sporks, fht), hpre, h_min)
-      %sym_t(Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, fht)), h_stale) :
-        {M.recency_check_spork(_) == M.RecencyErrStale{} : M.RecencyVerdict}
-      {==}
+law min_ack_future_spork:
+  for sporks: List<&2, M.SporkRec>
+  for +fht: Nat
+  for +eh: Nat
+  for hlt: {Nat.is_lt(fht, eh) == True{} : Bool}
+  {M.min_ack_height(M.Spork{True{}, eh} <> sporks, fht) == M.min_ack_height(sporks, fht) : Nat}
 
-# Law 10: recency_evicts_failing_block_and_descendants
+def min_ack_future_spork(sporks, fht, eh, hlt):
+  h_not_le = Arith.nat_le_false_of_lt(fht, eh, hlt)
+  %sym_f(Nat.is_le(eh, fht), h_not_le) :
+    {M.min_ack_step(_, eh, M.min_ack_height(sporks, fht)) == M.min_ack_height(sporks, fht) : Nat}
+  {==}
+
+def Laws.recency_check_iff_spec(dp, frontier, canon, sporks, is_emb, ma, eh):
+  match dp frontier is_emb:
+    case False{} M.HH{+fh, +fht} _:
+      ({==}, ({==}, ({==},
+        (hsp => henf => spork_mem_le_min_ack(sporks, eh, fht, hsp, henf),
+          ({==}, hlt => min_ack_future_spork(sporks, fht, eh, hlt))))))
+    case True{} M.HH{+fh, +fht} True{}:
+      ({==}, ({==}, ({==},
+        (hsp => henf => spork_mem_le_min_ack(sporks, eh, fht, hsp, henf),
+          ({==}, hlt => min_ack_future_spork(sporks, fht, eh, hlt))))))
+    case True{} M.HH{+fh, +fht} False{}:
+      recency_iff_parent(
+        ({M.spork_mem(sporks, M.Spork{True{}, eh}) == True{} : Bool} ->
+         {Nat.is_le(eh, fht) == True{} : Bool} ->
+         {Nat.is_le(eh, M.min_ack_height(sporks, fht)) == True{} : Bool})
+        & {M.min_ack_height(M.Spork{False{}, eh} <> sporks, fht) == M.min_ack_height(sporks, fht) : Nat}
+        & ({Nat.is_lt(fht, eh) == True{} : Bool} ->
+           {M.min_ack_height(M.Spork{True{}, eh} <> sporks, fht) == M.min_ack_height(sporks, fht) : Nat}),
+        M.hh_eq(ma, M.HH{fh, fht}), canon, sporks, fht, ma,
+        (hsp => henf => spork_mem_le_min_ack(sporks, eh, fht, hsp, henf),
+          ({==}, hlt => min_ack_future_spork(sporks, fht, eh, hlt))))
+
+# Law 4: recency_evicts_failing_block_and_descendants
 law evict_partition_step:
   for ok: Bool
   for b: M.PoolBlock
@@ -1310,59 +1351,11 @@ def Laws.recency_evicts_failing_block_and_descendants(req, blocks, prefix, bad, 
     (evict_kept_all_ok(blocks, req),
       (hpre => hbad => evict_prefix_fail(prefix, bad, desc, req, hpre, hbad))))
 
-# Law 18: recency_unactivated_or_future_spork_does_not_reject
-law recency_pass_parent_or_canon:
-  for is_parent: Bool
-  for +canon: List<&2, M.HashHeight>
-  for +sporks: List<&2, M.SporkRec>
-  for +fht: Nat
-  for +ma: M.HashHeight
-  for hcan: {M.hh_mem(canon, ma) == True{} : Bool}
-  for hge: {Nat.is_le(M.min_ack_height(sporks, fht), M.hh_height(ma)) == True{} : Bool}
-  {M.recency_check_parent(is_parent, canon, sporks, fht, ma) == M.RecencyOk{} : M.RecencyVerdict}
-
-def recency_pass_parent_or_canon(is_parent, canon, sporks, fht, ma, hcan, hge):
-  match is_parent:
-    case True{}:
-      {==}
-    case False{}:
-      %sym_t(M.hh_mem(canon, ma), hcan) :
-        {M.recency_check_canon(_, M.hh_height(ma), M.min_ack_height(sporks, fht)) == M.RecencyOk{} : M.RecencyVerdict}
-      hnot_stale = Arith.nat_lt_false_of_le(M.hh_height(ma), M.min_ack_height(sporks, fht), hge)
-      %sym_f(Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, fht)), hnot_stale) :
-        {M.recency_check_spork(_) == M.RecencyOk{} : M.RecencyVerdict}
-      {==}
-
-law min_ack_future_spork:
-  for sporks: List<&2, M.SporkRec>
-  for +fht: Nat
-  for +eh: Nat
-  for hlt: {Nat.is_lt(fht, eh) == True{} : Bool}
-  {M.min_ack_height(M.Spork{True{}, eh} <> sporks, fht) == M.min_ack_height(sporks, fht) : Nat}
-
-def min_ack_future_spork(sporks, fht, eh, hlt):
-  h_not_le = Arith.nat_le_false_of_lt(fht, eh, hlt)
-  %sym_f(Nat.is_le(eh, fht), h_not_le) :
-    {M.min_ack_step(_, eh, M.min_ack_height(sporks, fht)) == M.min_ack_height(sporks, fht) : Nat}
-  {==}
-
-def Laws.recency_unactivated_or_future_spork_does_not_reject(frontier, canon, sporks, ma, eh):
-  match frontier:
-    case M.HH{+fh, +fht}:
-      ({==},
-        (hlt => min_ack_future_spork(sporks, fht, eh, hlt),
-         hcan => hge => recency_pass_parent_or_canon(M.hh_eq(ma, M.HH{fh, fht}), canon, sporks, fht, ma, hcan, hge)))
-
 # =============================================================================
-# Section 3: Subsystem 3 — AccountPool (Laws 11, 12, 13, 14, 15, 19)
+# Section 3: Subsystem 3 — AccountPool (Laws 5-8)
 # =============================================================================
 
-# Law 11: pool_depth_500_cap_user_only
-def Laws.pool_depth_500_cap_user_only(depth):
-  (hge => Arith.nat_lt_false_of_le(depth, 500n, hge),
-    (hlt => hlt, ({==}, {==})))
-
-# Law 12: pool_priority_strict_total_order
+# Law 5: pool_priority_order_and_tiebreak
 law fork_beats_pri_irrefl:
   for +p: Nat
   for +bp: Nat
@@ -1588,18 +1581,6 @@ def fork_beats_pri_total_step(c12, p1, b1p, h1, p2, b2p, h2, ec12, hne):
         {Bool.or(Nat.is_lt(h1, h2), M.fork_beats_cmp(_, h2, h1)) == True{} : Bool}
       nat_lt_or_gt_of_neq(h1, h2, hne)
 
-def Laws.pool_priority_strict_total_order(a, b, c):
-  match a b c:
-    case M.PBlock{_, +h1, _, _, _, _, +p1, +b1p, _} M.PBlock{_, +h2, _, _, _, _, +p2, +b2p, _} M.PBlock{_, +h3, _, _, _, _, +p3, +b3p, _}:
-      (fork_beats_pri_irrefl(p1, b1p, h1),
-        (hab => fork_beats_pri_asym_step(Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)), p1, b1p, h1, p2, b2p, h2, {==}, hab),
-         (hab => hbc => fork_beats_pri_trans_step(
-            Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)),
-            Nat.cmp(Nat.mul(p2, 1n+b3p), Nat.mul(p3, 1n+b2p)),
-            p1, b1p, h1, p2, b2p, h2, p3, b3p, h3, {==}, {==}, hab, hbc),
-          hne => fork_beats_pri_total_step(Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)), p1, b1p, h1, p2, b2p, h2, {==}, hne))))
-
-# Law 13: pool_tiebreak_prefers_smaller_hash
 law tiebreak_wins:
   for +p1: Nat
   for +b1p: Nat
@@ -1635,19 +1616,27 @@ def tiebreak_loses(p1, b1p, h1, p2, b2p, h2, heq, hlt):
     {M.fork_beats_cmp(_, h2, h1) == False{} : Bool}
   Arith.nat_lt_false_of_le(h2, h1, Arith.nat_lt_implies_le(h1, h2, hlt))
 
-def Laws.pool_tiebreak_prefers_smaller_hash(a, b, heq, hlt):
-  match a b:
-    case M.PBlock{_, +h1, _, _, _, _, +p1, +b1p, _} M.PBlock{_, +h2, _, _, _, _, +p2, +b2p, _}:
-      dup_k(Nat, Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p),
-        {M.fork_beats_pri(p1, b1p, h1, p2, b2p, h2) == True{} : Bool}
-        & {M.fork_beats_pri(p2, b2p, h2, p1, b1p, h1) == False{} : Bool}, heq)(eq1 => eq2 =>
-          dup_k(Bool, Nat.is_lt(h1, h2), True{},
-            {M.fork_beats_pri(p1, b1p, h1, p2, b2p, h2) == True{} : Bool}
-            & {M.fork_beats_pri(p2, b2p, h2, p1, b1p, h1) == False{} : Bool}, hlt)(hl1 => hl2 =>
-              (tiebreak_wins(p1, b1p, h1, p2, b2p, h2, eq1, hl1),
-               tiebreak_loses(p1, b1p, h1, p2, b2p, h2, eq2, hl2))))
+def Laws.pool_priority_order_and_tiebreak(a, b, c):
+  match a b c:
+    case M.PBlock{_, +h1, _, _, _, _, +p1, +b1p, _} M.PBlock{_, +h2, _, _, _, _, +p2, +b2p, _} M.PBlock{_, +h3, _, _, _, _, +p3, +b3p, _}:
+      (fork_beats_pri_irrefl(p1, b1p, h1),
+        (hab => fork_beats_pri_asym_step(Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)), p1, b1p, h1, p2, b2p, h2, {==}, hab),
+          (hab => hbc => fork_beats_pri_trans_step(
+             Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)),
+             Nat.cmp(Nat.mul(p2, 1n+b3p), Nat.mul(p3, 1n+b2p)),
+             p1, b1p, h1, p2, b2p, h2, p3, b3p, h3, {==}, {==}, hab, hbc),
+            (hne => fork_beats_pri_total_step(Nat.cmp(Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p)), p1, b1p, h1, p2, b2p, h2, {==}, hne),
+              heq => hlt =>
+                dup_k(Nat, Nat.mul(p1, 1n+b2p), Nat.mul(p2, 1n+b1p),
+                  {M.fork_beats_pri(p1, b1p, h1, p2, b2p, h2) == True{} : Bool}
+                  & {M.fork_beats_pri(p2, b2p, h2, p1, b1p, h1) == False{} : Bool}, heq)(eq1 => eq2 =>
+                    dup_k(Bool, Nat.is_lt(h1, h2), True{},
+                      {M.fork_beats_pri(p1, b1p, h1, p2, b2p, h2) == True{} : Bool}
+                      & {M.fork_beats_pri(p2, b2p, h2, p1, b1p, h1) == False{} : Bool}, hlt)(hl1 => hl2 =>
+                        (tiebreak_wins(p1, b1p, h1, p2, b2p, h2, eq1, hl1),
+                         tiebreak_loses(p1, b1p, h1, p2, b2p, h2, eq2, hl2))))))))
 
-# Shared AccountPool prefix-traversal lemmas for Laws 14, 15, 19
+# Shared AccountPool prefix-traversal lemmas for Laws 6, 7, 8
 def pool_walk_prepend(prefix: List<&2, M.PoolBlock>, res: M.PoolWalkRes) -> M.PoolWalkRes:
   match res:
     case M.PWalk{st, bs1}:
@@ -1850,7 +1839,7 @@ def replay_higher_contiguous(higher, prev_h, prev_hash, hc):
             M.replay_higher_blocks(rest, bh, bhash), rest, tl => b <> tl,
             replay_higher_contiguous(rest, bh, bhash, h_tl)))
 
-# Law 14: pool_embedded_changes_hash_immutable
+# Law 6: pool_embedded_changes_hash_immutable
 law pool_can_replace_protected_false:
   for +existing: M.PoolBlock
   for incoming: M.PoolBlock
@@ -1944,7 +1933,7 @@ def Laws.pool_embedded_changes_hash_immutable(ch, chash, prefix, existing, highe
                 M.PWalk{M.PoolRejectedFork{}, bs},
                 r => M.pool_finish_walk(ch, chash, r), e_walk))))
 
-# Law 15: force_add_replaces_unequal_bytes_and_replays_higher
+# Law 7: force_add_replaces_unequal_bytes_and_replays_higher
 law pool_force_tail_replace:
   for +existing: M.PoolBlock
   for +higher: List<&2, M.PoolBlock>
@@ -2095,7 +2084,7 @@ def Laws.force_add_replaces_unequal_bytes_and_replays_higher(ch, chash, prefix, 
                             e_get3)
                           (er1, e_get))))))))
 
-# Law 19: pool_fork_higher_ratio_replaces_and_truncates_higher
+# Law 8: pool_fork_higher_ratio_replaces_and_truncates_higher
 law fork_beats_of_gt:
   for incoming: M.PoolBlock
   for existing: M.PoolBlock
@@ -2323,138 +2312,3 @@ def Laws.pool_fork_higher_ratio_replaces_and_truncates_higher(ch, chash, prefix,
                                       M.pool_add_go(existing <> higher, tip_h, tip_hash, td, incoming),
                                       M.PWalk{M.PoolRejectedFork{}, existing <> higher},
                                       r => pool_walk_prepend(prefix, r), e_tail)))))))))))
-
-# =============================================================================
-# Section 4: Subsystem 4 — Genesis Conservation (Laws 16, 20)
-# =============================================================================
-
-law check_token_supplies_sound:
-  for ts: List<&2, M.TokenSupply>
-  for +bs: List<&2, M.GenBalance>
-  for +zts: Nat
-  for +supply: Nat
-  for hchk: {M.check_token_supplies(ts, bs) == True{} : Bool}
-  for hlist: {M.token_listed(ts, zts, supply) == True{} : Bool}
-  {M.sum_token_balances(bs, zts) == supply : Nat}
-
-def check_token_supplies_sound(ts, bs, zts, supply, hchk, hlist):
-  match ts:
-    case Nil{}:
-      Arith.absurd({M.sum_token_balances(bs, zts) == supply : Nat}, Arith.bool_false_ne_true(hlist))
-    case M.TSupply{+ez, +es} <> +rest:
-      and_k(Nat.is_eq(M.sum_token_balances(bs, ez), es), M.check_token_supplies(rest, bs),
-        {M.sum_token_balances(bs, zts) == supply : Nat}, hchk)(h_hd => h_tl =>
-          or_true_k(Bool.and(Nat.is_eq(ez, zts), Nat.is_eq(es, supply)), M.token_listed(rest, zts, supply),
-            {M.sum_token_balances(bs, zts) == supply : Nat}, hlist)(
-            h_here =>
-              and_k(Nat.is_eq(ez, zts), Nat.is_eq(es, supply),
-                {M.sum_token_balances(bs, zts) == supply : Nat}, h_here)(eq_z => eq_s =>
-                  ez_zts = Arith.nat_eq_to_equal(ez, zts, eq_z)
-                  es_sup = Arith.nat_eq_to_equal(es, supply, eq_s)
-                  e_sum = Arith.nat_eq_to_equal(M.sum_token_balances(bs, ez), es, h_hd)
-                  Equal.trans(Nat, M.sum_token_balances(bs, zts), M.sum_token_balances(bs, ez), supply,
-                    cong(Nat, Nat, zts, ez, x => M.sum_token_balances(bs, x), Equal.sym(Nat, ez, zts, ez_zts)),
-                    Equal.trans(Nat, M.sum_token_balances(bs, ez), es, supply, e_sum, es_sup))),
-            h_rest =>
-              check_token_supplies_sound(rest, bs, zts, supply, h_tl, h_rest)))
-
-def Laws.genesis_supply_equals_distributed_balances(cfg, zts, supply, hok):
-  match cfg:
-    case M.GConfig{+ts, +bs, +fs, +ps, fmin, fup, pstake}:
-      and_k(M.genesis_check_supplies_gate(ts, bs),
-        Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()), M.sum_fusions(fs)),
-          Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-            Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-              Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-                Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake)))))),
-        ({M.token_listed(ts, zts, supply) == True{} : Bool} -> {M.sum_token_balances(bs, zts) == supply : Nat})
-        & {M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()) == M.sum_fusions(fs) : Nat}
-        & {M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()) == M.sum_pillars(ps) : Nat},
-        hok)(h_sup => h_r1 =>
-          and_k(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()), M.sum_fusions(fs)),
-            Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-              Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-                Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-                  Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake))))),
-            ({M.token_listed(ts, zts, supply) == True{} : Bool} -> {M.sum_token_balances(bs, zts) == supply : Nat})
-            & {M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()) == M.sum_fusions(fs) : Nat}
-            & {M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()) == M.sum_pillars(ps) : Nat},
-            h_r1)(h_pl => h_r2 =>
-              h_pil = Arith.bool_and_elim_l(
-                Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-                Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-                  Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-                    Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake)))),
-                h_r2)
-              (hlist => check_token_supplies_sound(ts, bs, zts, supply, h_sup, hlist),
-                (Arith.nat_eq_to_equal(M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()), M.sum_fusions(fs), h_pl),
-                 Arith.nat_eq_to_equal(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps), h_pil)))))
-
-law check_pillars_sum:
-  for ps: List<&2, M.GenPillar>
-  for +pstake: Nat
-  for hchk: {M.check_pillars(ps, pstake) == True{} : Bool}
-  {M.sum_pillars(ps) == Nat.mul(List.length(&2, M.GenPillar, ps), pstake) : Nat}
-
-def check_pillars_sum(ps, pstake, hchk):
-  match ps:
-    case Nil{}:
-      {==}
-    case M.GPillar{_, +st} <> +rest:
-      and_k(Nat.is_eq(st, pstake), M.check_pillars(rest, pstake),
-        {Nat.add(st, M.sum_pillars(rest)) == Nat.add(pstake, Nat.mul(List.length(&2, M.GenPillar, rest), pstake)) : Nat},
-        hchk)(h_st => h_tl =>
-          e1 = cong(Nat, Nat, st, pstake, x => Nat.add(x, M.sum_pillars(rest)), Arith.nat_eq_to_equal(st, pstake, h_st))
-          e2 = cong(Nat, Nat, M.sum_pillars(rest), Nat.mul(List.length(&2, M.GenPillar, rest), pstake),
-                 x => Nat.add(pstake, x), check_pillars_sum(rest, pstake, h_tl))
-          Equal.trans(Nat, Nat.add(st, M.sum_pillars(rest)), Nat.add(pstake, M.sum_pillars(rest)),
-            Nat.add(pstake, Nat.mul(List.length(&2, M.GenPillar, rest), pstake)), e1, e2))
-
-law genesis_swap_and_pillars_ok:
-  for cfg: M.GenesisConfig
-  for hok: {M.check_genesis(cfg) == True{} : Bool}
-  {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_swap(), M.zts_znn()) == 0n : Nat}
-  & {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_swap(), M.zts_qsr()) == 0n : Nat}
-  & {M.sum_pillars(M.gc_pillars(cfg)) ==
-     Nat.mul(List.length(&2, M.GenPillar, M.gc_pillars(cfg)), M.gc_pillar_stake(cfg)) : Nat}
-
-def genesis_swap_and_pillars_ok(cfg, hok):
-  match cfg:
-    case M.GConfig{ts, +bs, +fs, +ps, +fmin, +fup, +pstake}:
-      h_r1 = Arith.bool_and_elim_r(M.genesis_check_supplies_gate(ts, bs),
-        Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()), M.sum_fusions(fs)),
-          Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-            Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-              Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-                Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake)))))), hok)
-      h_r2 = Arith.bool_and_elim_r(
-        Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_plasma(), M.zts_qsr()), M.sum_fusions(fs)),
-        Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-          Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-            Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-              Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake))))), h_r1)
-      h_r3 = Arith.bool_and_elim_r(
-        Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_pillar(), M.zts_znn()), M.sum_pillars(ps)),
-        Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-          Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-            Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake)))), h_r2)
-      and_k(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n),
-        Bool.and(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-          Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake))),
-        {M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()) == 0n : Nat}
-        & {M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()) == 0n : Nat}
-        & {M.sum_pillars(ps) == Nat.mul(List.length(&2, M.GenPillar, ps), pstake) : Nat},
-        h_r3)(h_sz => h_r4 =>
-          and_k(Nat.is_eq(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n),
-            Bool.and(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake)),
-            {M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()) == 0n : Nat}
-            & {M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()) == 0n : Nat}
-            & {M.sum_pillars(ps) == Nat.mul(List.length(&2, M.GenPillar, ps), pstake) : Nat},
-            h_r4)(h_sq => h_r5 =>
-              h_pil = Arith.bool_and_elim_r(M.check_fusions(fs, fmin, fup), M.check_pillars(ps, pstake), h_r5)
-              (Arith.nat_eq_to_equal(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_znn()), 0n, h_sz),
-                (Arith.nat_eq_to_equal(M.sum_addr_token_balance(bs, M.addr_swap(), M.zts_qsr()), 0n, h_sq),
-                 check_pillars_sum(ps, pstake, h_pil)))))
-
-def Laws.genesis_contract_conservation_and_end_to_end_story(cfg):
-  (hok => genesis_swap_and_pillars_ok(cfg, hok), {==})

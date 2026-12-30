@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func TestABIZenonSelectorsAndSchemaValidation(t *testing.T) {
@@ -995,5 +995,37 @@ func TestABIUnpackRejectsNonEmptyInterfaceSliceWithoutPanic(t *testing.T) {
 	var errs []error
 	if err := parsed.UnpackMethod(&errs, "Fuse", data); err == nil {
 		t.Fatal("expected error when unpacking into *[]error")
+	}
+}
+
+func TestABIVariableErrorsWrapErrInvalidVariableData(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := ParseJSON([]byte(`[
+		{"type":"function","name":"Fuse","inputs":[{"name":"beneficiary","type":"address"}]},
+		{"type":"variable","name":"fusedAmount","inputs":[{"name":"amount","type":"uint256"}]}
+	]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var amt common.Uint256
+	if err := parsed.UnpackVariable(&amt, "fusedAmount", []byte{0xde, 0xad, 0xbe, 0xef}); !errors.Is(err, ErrInvalidVariableData) {
+		t.Fatalf("UnpackVariable(corrupt) = %v, want ErrInvalidVariableData", err)
+	}
+	if _, err := parsed.PackVariable("fusedAmount", "not-a-uint256"); !errors.Is(err, ErrInvalidVariableData) {
+		t.Fatalf("PackVariable(bad arg) = %v, want ErrInvalidVariableData", err)
+	}
+	if err := parsed.UnpackVariable(&amt, "doesNotExist", []byte{0x01}); !errors.Is(err, ErrVariableNotFound) {
+		t.Fatalf("UnpackVariable(missing) = %v, want ErrVariableNotFound", err)
+	}
+
+	// Method unpack failures MUST NOT wrap ErrInvalidVariableData (user calldata != corrupt DB).
+	var addr types.Address
+	fuseID := parsed.Methods["Fuse"].id
+	badCall := append([]byte(nil), fuseID[:]...)
+	badCall = append(badCall, 0x01, 0x02)
+	if err := parsed.UnpackMethod(&addr, "Fuse", badCall); err == nil || errors.Is(err, ErrInvalidVariableData) {
+		t.Fatalf("UnpackMethod(corrupt) = %v, must fail without ErrInvalidVariableData", err)
 	}
 }

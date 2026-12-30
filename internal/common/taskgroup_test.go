@@ -16,6 +16,7 @@ func TestTaskGroupLifecycleAndZeroLeaks(t *testing.T) {
 	time.Sleep(10 * time.Millisecond)
 	before := runtime.NumGoroutine()
 
+	//lint:ignore SA1012 intentionally tests NewTaskGroup(nil) fallback to context.Background()
 	tg := NewTaskGroup(nil)
 	if tg.Go(nil) {
 		t.Fatalf("Go(nil) should return false")

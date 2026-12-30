@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
 )
 
 const osMemStatsCacheTTL = time.Second
@@ -186,99 +186,105 @@ type SyncInfoResponse struct {
 	TargetHeight  uint64 `json:"targetHeight"`
 }
 
+type statsAPI struct {
+	b            *Backend
+	memMu        sync.Mutex
+	cachedTotal  uint64
+	cachedFree   uint64
+	cachedAt     time.Time
+	hasCachedMem bool
+}
+
 func registerStatsAPI(d *Dispatcher, b *Backend) {
 	d.RegisterModule("stats")
+	api := &statsAPI{b: b}
+	d.RegisterMethod("stats.osInfo", api.osInfo)
+	d.RegisterMethod("stats.processInfo", api.processInfo)
+	d.RegisterMethod("stats.networkInfo", api.networkInfo)
+	d.RegisterMethod("stats.syncInfo", api.syncInfo)
+}
 
-	var (
-		memMu        sync.Mutex
-		cachedTotal  uint64
-		cachedFree   uint64
-		cachedAt     time.Time
-		hasCachedMem bool
-	)
+func (api *statsAPI) osInfo(_ context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeParams(raw, 0, 0); err != nil {
+		return nil, err
+	}
+	now := api.b.clock().Now()
+	api.memMu.Lock()
+	if !api.hasCachedMem || now.Before(api.cachedAt) || now.Sub(api.cachedAt) >= osMemStatsCacheTTL {
+		api.cachedTotal, api.cachedFree = readSystemMemory()
+		api.cachedAt = now
+		api.hasCachedMem = true
+	}
+	memTotal := api.cachedTotal
+	memFree := api.cachedFree
+	api.memMu.Unlock()
 
-	d.RegisterMethod("stats.osInfo", func(_ context.Context, raw json.RawMessage) (any, error) {
-		if _, err := decodeParams(raw, 0, 0); err != nil {
-			return nil, err
-		}
-		now := b.clock().Now()
-		memMu.Lock()
-		if !hasCachedMem || now.Before(cachedAt) || now.Sub(cachedAt) >= osMemStatsCacheTTL {
-			cachedTotal, cachedFree = readSystemMemory()
-			cachedAt = now
-			hasCachedMem = true
-		}
-		memTotal := cachedTotal
-		memFree := cachedFree
-		memMu.Unlock()
+	host := getOSHostInfo()
+	return OSInfoResponse{
+		OS:              host.OS,
+		Platform:        host.Platform,
+		PlatformFamily:  host.PlatformFamily,
+		PlatformVersion: host.PlatformVersion,
+		KernelVersion:   host.KernelVersion,
+		MemoryTotal:     memTotal,
+		MemoryFree:      memFree,
+		NumCPU:          runtime.NumCPU(),
+		NumGoroutine:    runtime.NumGoroutine(),
+	}, nil
+}
 
-		host := getOSHostInfo()
-		return OSInfoResponse{
-			OS:              host.OS,
-			Platform:        host.Platform,
-			PlatformFamily:  host.PlatformFamily,
-			PlatformVersion: host.PlatformVersion,
-			KernelVersion:   host.KernelVersion,
-			MemoryTotal:     memTotal,
-			MemoryFree:      memFree,
-			NumCPU:          runtime.NumCPU(),
-			NumGoroutine:    runtime.NumGoroutine(),
-		}, nil
-	})
+func (api *statsAPI) processInfo(_ context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeParams(raw, 0, 0); err != nil {
+		return nil, err
+	}
+	info := api.b.Process
+	if info.Version == "" {
+		info.Version = "v1.0.0"
+	}
+	return info, nil
+}
 
-	d.RegisterMethod("stats.processInfo", func(_ context.Context, raw json.RawMessage) (any, error) {
-		if _, err := decodeParams(raw, 0, 0); err != nil {
-			return nil, err
-		}
-		info := b.Process
-		if info.Version == "" {
-			info.Version = "v1.0.0"
+func (api *statsAPI) networkInfo(_ context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeParams(raw, 0, 0); err != nil {
+		return nil, err
+	}
+	if api.b.Network != nil {
+		info := api.b.Network.NetworkInfo()
+		if info.Peers == nil {
+			info.Peers = []PeerNetworkInfo{}
 		}
 		return info, nil
-	})
+	}
+	return NetworkInfoResponse{
+		NumPeers: 0,
+		Peers:    []PeerNetworkInfo{},
+		Self: PeerNetworkInfo{
+			PublicKey: "",
+			IP:        "127.0.0.1",
+			Name:      "*self*",
+		},
+	}, nil
+}
 
-	d.RegisterMethod("stats.networkInfo", func(_ context.Context, raw json.RawMessage) (any, error) {
-		if _, err := decodeParams(raw, 0, 0); err != nil {
-			return nil, err
-		}
-		if b.Network != nil {
-			info := b.Network.NetworkInfo()
-			if info.Peers == nil {
-				info.Peers = []PeerNetworkInfo{}
-			}
-			return info, nil
-		}
-		return NetworkInfoResponse{
-			NumPeers: 0,
-			Peers:    []PeerNetworkInfo{},
-			Self: PeerNetworkInfo{
-				PublicKey: "",
-				IP:        "127.0.0.1",
-				Name:      "*self*",
-			},
-		}, nil
-	})
-
-	d.RegisterMethod("stats.syncInfo", func(_ context.Context, raw json.RawMessage) (any, error) {
-		if _, err := decodeParams(raw, 0, 0); err != nil {
-			return nil, err
-		}
-		if b.Sync != nil {
-			si := b.Sync.SyncInfo()
-			return SyncInfoResponse{
-				State:         si.State,
-				CurrentHeight: si.CurrentHeight,
-				TargetHeight:  si.TargetHeight,
-			}, nil
-		}
-		var curH uint64
-		if b.MomentumPool != nil {
-			curH = b.MomentumPool.Height()
-		}
+func (api *statsAPI) syncInfo(_ context.Context, raw json.RawMessage) (any, error) {
+	if _, err := decodeParams(raw, 0, 0); err != nil {
+		return nil, err
+	}
+	if api.b.Sync != nil {
+		si := api.b.Sync.SyncInfo()
 		return SyncInfoResponse{
-			State:         protocol.SyncStateNotEnoughPeers,
-			CurrentHeight: curH,
-			TargetHeight:  curH,
+			State:         si.State,
+			CurrentHeight: si.CurrentHeight,
+			TargetHeight:  si.TargetHeight,
 		}, nil
-	})
+	}
+	var curH uint64
+	if api.b.MomentumPool != nil {
+		curH = api.b.MomentumPool.Height()
+	}
+	return SyncInfoResponse{
+		State:         protocol.SyncStateNotEnoughPeers,
+		CurrentHeight: curH,
+		TargetHeight:  curH,
+	}, nil
 }

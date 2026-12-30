@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 54 Phase 2 laws in test/bend/plasma/LAWS.bend.
+# Constructive proofs for all 24 Phase 2 laws in test/bend/plasma/LAWS.bend.
 # Pure constructive Bend 2.0.40 proofs with strict left-to-right structural termination.
 
 # =============================================================================
@@ -59,58 +59,6 @@ def sym_f(-a: Bool, e: {a == False{} : Bool}) -> {False{} == a : Bool}:
 def cong(-A: Type, -B: Type, -a: A, -b: A, -f: A -> B, e: {a == b : A}) -> {f(a) == f(b) : B}:
   %e : {f(a) == f(_) : B}
   {==}
-
-law bool_and_false_l:
-  for a: Bool
-  for b: Bool
-  for ha: {a == False{} : Bool}
-  {Bool.and(a, b) == False{} : Bool}
-
-def bool_and_false_l(a, b, ha):
-  match a:
-    case True{}:
-      Arith.absurd({Bool.and(True{}, b) == False{} : Bool}, Arith.bool_true_ne_false(ha))
-    case False{}:
-      {==}
-
-law bool_and_false_r:
-  for a: Bool
-  for b: Bool
-  for hb: {b == False{} : Bool}
-  {Bool.and(a, b) == False{} : Bool}
-
-def bool_and_false_r(a, b, hb):
-  match a:
-    case True{}:
-      hb
-    case False{}:
-      {==}
-
-law bool_or_intro_l:
-  for a: Bool
-  for b: Bool
-  for ha: {a == True{} : Bool}
-  {Bool.or(a, b) == True{} : Bool}
-
-def bool_or_intro_l(a, b, ha):
-  match a:
-    case True{}:
-      {==}
-    case False{}:
-      Arith.absurd({Bool.or(False{}, b) == True{} : Bool}, Arith.bool_false_ne_true(ha))
-
-law bool_or_intro_r:
-  for a: Bool
-  for b: Bool
-  for hb: {b == True{} : Bool}
-  {Bool.or(a, b) == True{} : Bool}
-
-def bool_or_intro_r(a, b, hb):
-  match a:
-    case True{}:
-      {==}
-    case False{}:
-      hb
 
 law bool_or_false_intro:
   for a: Bool
@@ -204,38 +152,12 @@ def nat_eq_false_of_gt(a, b, h):
   Equal.trans(Bool, Nat.is_eq(a, b), Nat.is_eq(b, a), False{},
     nat_eq_sym(a, b), nat_eq_false_of_lt(b, a, h))
 
-law nat_eq_false_of_mem_diff_step:
-  for eqb: Bool
-  for +xs: List<&2, Nat>
-  for +a: Nat
-  for +b: Nat
-  for heq: {Nat.is_eq(a, b) == eqb : Bool}
-  for ha: {M.nat_mem(xs, a) == False{} : Bool}
-  for hb: {M.nat_mem(xs, b) == True{} : Bool}
-  {eqb == False{} : Bool}
-
-def nat_eq_false_of_mem_diff_step(eqb, xs, a, b, heq, ha, hb):
-  match eqb:
-    case False{}:
-      {==}
-    case True{}:
-      ab = Arith.nat_eq_to_equal(a, b, heq)
-      hc = Equal.trans(Bool, False{}, M.nat_mem(xs, a), True{},
-        Equal.sym(Bool, M.nat_mem(xs, a), False{}, ha),
-        Equal.trans(Bool, M.nat_mem(xs, a), M.nat_mem(xs, b), True{},
-          cong(Nat, Bool, a, b, x => M.nat_mem(xs, x), ab), hb))
-      Arith.absurd({True{} == False{} : Bool}, Arith.bool_false_ne_true(hc))
-
-law nat_eq_false_of_mem_diff:
-  for +xs: List<&2, Nat>
-  for +a: Nat
-  for +b: Nat
-  for ha: {M.nat_mem(xs, a) == False{} : Bool}
-  for hb: {M.nat_mem(xs, b) == True{} : Bool}
-  {Nat.is_eq(a, b) == False{} : Bool}
-
-def nat_eq_false_of_mem_diff(xs, a, b, ha, hb):
-  nat_eq_false_of_mem_diff_step(Nat.is_eq(a, b), xs, a, b, {==}, ha, hb)
+def nat_lt_zero_absurd(a: Nat, h: {Nat.is_lt(a, 0n) == True{} : Bool}) -> Empty:
+  match a:
+    case 0n:
+      Arith.bool_false_ne_true(h)
+    case 1n+_:
+      Arith.bool_false_ne_true(h)
 
 # Min / Max lemmas
 law nat_min_le_l_step:
@@ -868,24 +790,8 @@ def nat_div_le_of_le_mul(a, m, bp, h):
     nat_div_mono_l(a, Nat.mul(m, 1n+bp), bp, h))
 
 # =============================================================================
-# Section 1: QSR Fusion Conservation, Caps & Expiration (Laws 1-10)
+# Section 1: QSR Fusion Conservation, Preconditions, Expiration & Caps (Laws 1-5)
 # =============================================================================
-
-law wallet_get_absent:
-  for ws: List<&2, M.WalletEntry>
-  for +a: Nat
-  for habs: {M.wallet_has_addr(ws, a) == False{} : Bool}
-  {M.wallet_get(ws, a) == 0n : Nat}
-
-def wallet_get_absent(ws, a, habs):
-  match ws:
-    case Nil{}:
-      {==}
-    case M.WE{+ea, eb} <> +rest:
-      or_false_k(Nat.is_eq(ea, a), M.wallet_has_addr(rest, a),
-        {M.wallet_get(M.WE{ea, eb} <> rest, a) == 0n : Nat}, habs)(hne => hr =>
-          %sym_f(Nat.is_eq(ea, a), hne) : {M.pick_nat(_, eb, M.wallet_get(rest, a)) == 0n : Nat}
-          wallet_get_absent(rest, a, hr))
 
 law wallet_remove_absent:
   for ws: List<&2, M.WalletEntry>
@@ -1233,189 +1139,59 @@ def Laws.cancel_fuse_conserves_total_qsr(cur_h, st, caller, id, hnd):
     case M.FState{vault, ws, +es}:
       cancel_dispatch_conserves(M.entries_get(es, id), cur_h, vault, ws, es, caller, id, hnd)
 
-# Laws 3, 4, 5: Fuse refusal laws
-def Laws.fuse_below_min_amount_refused(uc, min_a, ppu, max_u, exp_d, cur_h, st, id, owner, benef, amt, hlt):
-  match st:
-    case M.FState{vault, +ws, +es}:
-      hmin_f = Arith.nat_le_false_of_lt(amt, min_a, hlt)
-      +c_pos = Nat.is_gt(uc, 0n)
-      +c_mul = M.fuse_mult_check(uc, amt)
-      +c_bal = Nat.is_le(amt, M.wallet_get(ws, owner))
-      +c_id = Bool.not(M.entries_has_id(es, id))
-      hok_f = bool_and_false_r(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id))),
-        bool_and_false_l(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)), hmin_f))
-      dup_k(Bool, Bool.and(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-        {M.fres_ok(M.fuse_step(Bool.and(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == False{} : Bool}
-        & {M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == M.FState{vault, ws, es} : M.FuseState}, hok_f)(h1 => h2 =>
-          (cong(Bool, Bool, Bool.and(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_ok(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h1),
-           cong(Bool, M.FuseState, Bool.and(c_pos, Bool.and(M.fuse_min_check(min_a, amt), Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_state(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h2)))
+# Law 3: fuse_preconditions_iff_and_effects
+law fuse_step_iff_and_effects:
+  for ok: Bool
+  for +cur_h: Nat
+  for +exp_d: Nat
+  for +vault: Nat
+  for +ws: List<&2, M.WalletEntry>
+  for +es: List<&2, M.FusionEntry>
+  for +id: Nat
+  for +owner: Nat
+  for +benef: Nat
+  for +amt: Nat
+  {M.fres_ok(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == ok : Bool}
+  & ({M.fres_ok(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == False{} : Bool} ->
+     {M.fres_state(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == M.FState{vault, ws, es} : M.FuseState})
+  & ({M.fres_ok(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == True{} : Bool} ->
+     ({M.entries_get(M.fs_entries(M.fres_state(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), id) ==
+       Some{M.FE{id, owner, benef, amt, Nat.add(cur_h, exp_d)}} : Maybe<&2, M.FusionEntry>}
+      & {M.beneficiary_fused(M.fs_entries(M.fres_state(M.fuse_step(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), benef) ==
+         Nat.add(amt, M.beneficiary_fused(es, benef)) : Nat}))
 
-def Laws.fuse_non_multiple_of_unit_cost_refused(uc, min_a, ppu, max_u, exp_d, cur_h, st, id, owner, benef, amt, hrem):
-  match st:
-    case M.FState{vault, +ws, +es}:
-      +c_pos = Nat.is_gt(uc, 0n)
-      +c_min = M.fuse_min_check(min_a, amt)
-      +c_bal = Nat.is_le(amt, M.wallet_get(ws, owner))
-      +c_id = Bool.not(M.entries_has_id(es, id))
-      hok_f = bool_and_false_r(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id))),
-        bool_and_false_r(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)),
-          bool_and_false_l(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id), hrem)))
-      dup_k(Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)))), False{},
-        {M.fres_ok(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == False{} : Bool}
-        & {M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == M.FState{vault, ws, es} : M.FuseState}, hok_f)(h1 => h2 =>
-          (cong(Bool, Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_ok(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h1),
-           cong(Bool, M.FuseState, Bool.and(c_pos, Bool.and(c_min, Bool.and(M.fuse_mult_check(uc, amt), Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_state(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h2)))
-
-def Laws.fuse_insufficient_wallet_refused(cfg, cur_h, st, id, owner, benef, amt, hlt):
-  match cfg st:
-    case M.FCfg{+uc, +min_a, _, _, exp_d} M.FState{vault, +ws, +es}:
-      hbal_f = Arith.nat_le_false_of_lt(M.wallet_get(ws, owner), amt, hlt)
-      +c_pos = Nat.is_gt(uc, 0n)
-      +c_min = M.fuse_min_check(min_a, amt)
-      +c_mul = M.fuse_mult_check(uc, amt)
-      +c_bal = Nat.is_le(amt, M.wallet_get(ws, owner))
-      +c_id = Bool.not(M.entries_has_id(es, id))
-      hok_f = bool_and_false_r(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id))),
-        bool_and_false_r(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)),
-          bool_and_false_r(c_mul, Bool.and(c_bal, c_id),
-            bool_and_false_l(c_bal, c_id, hbal_f))))
-      dup_k(Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-        {M.fres_ok(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == False{} : Bool}
-        & {M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == M.FState{vault, ws, es} : M.FuseState}, hok_f)(h1 => h2 =>
-          (cong(Bool, Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_ok(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h1),
-           cong(Bool, M.FuseState, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), False{},
-            b => M.fres_state(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h2)))
-
-# Law 6: fuse_sets_exact_expiration_height
-def Laws.fuse_sets_exact_expiration_height(uc, min_a, ppu, max_u, exp_d, cur_h, st, id, owner, benef, amt, hpos, hmin, hmul, hbal, hfresh):
-  match st:
-    case M.FState{vault, +ws, +es}:
-      +c_pos = Nat.is_gt(uc, 0n)
-      +c_min = M.fuse_min_check(min_a, amt)
-      +c_mul = M.fuse_mult_check(uc, amt)
-      +c_bal = Nat.is_le(amt, M.wallet_get(ws, owner))
-      +c_id = Bool.not(M.entries_has_id(es, id))
-      hok = Arith.bool_and_intro(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id))), hpos,
-        Arith.bool_and_intro(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)), hmin,
-          Arith.bool_and_intro(c_mul, Bool.and(c_bal, c_id), hmul,
-            Arith.bool_and_intro(c_bal, c_id, hbal, bool_not_false_intro(M.entries_has_id(es, id), hfresh)))))
+def fuse_step_iff_and_effects(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt):
+  match ok:
+    case False{}:
+      ({==},
+       (_ => {==},
+        h => Arith.absurd(
+          {M.entries_get(es, id) == Some{M.FE{id, owner, benef, amt, Nat.add(cur_h, exp_d)}} : Maybe<&2, M.FusionEntry>}
+          & {M.beneficiary_fused(es, benef) == Nat.add(amt, M.beneficiary_fused(es, benef)) : Nat},
+          Arith.bool_false_ne_true(h))))
+    case True{}:
       +e1 = {M.FE{id, owner, benef, amt, M.fuse_exp_height(cur_h, exp_d)} : M.FusionEntry}
-      dup_k(Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), True{},
-        {M.fres_ok(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == True{} : Bool}
-        & {M.entries_get(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), id) ==
-           Some{M.FE{id, owner, benef, amt, Nat.add(cur_h, exp_d)}} : Maybe<&2, M.FusionEntry>}
-        & {M.beneficiary_fused(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-            cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), benef) ==
-           Nat.add(amt, M.beneficiary_fused(es, benef)) : Nat}, hok)(h1 => h23 =>
-          dup_k(Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), True{},
-            {M.fres_ok(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-                cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == True{} : Bool}
-            & {M.entries_get(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-                cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), id) ==
-               Some{M.FE{id, owner, benef, amt, Nat.add(cur_h, exp_d)}} : Maybe<&2, M.FusionEntry>}
-            & {M.beneficiary_fused(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-                cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), benef) ==
-               Nat.add(amt, M.beneficiary_fused(es, benef)) : Nat}, h23)(h2 => h3 =>
-              p1 = cong(Bool, Bool, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), True{},
-                b => M.fres_ok(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)), h1)
-              p2 = Equal.trans(Maybe<&2, M.FusionEntry>,
-                M.entries_get(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-                  cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), id),
-                M.entries_get(e1 <> es, id),
-                Some{M.FE{id, owner, benef, amt, Nat.add(cur_h, exp_d)}},
-                cong(Bool, Maybe<&2, M.FusionEntry>, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), True{},
-                  b => M.entries_get(M.fs_entries(M.fres_state(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), id), h2),
-                cong(Bool, Maybe<&2, M.FusionEntry>, Nat.is_eq(id, id), True{},
-                  b => M.pick_maybe_fe(b, e1, M.entries_get(es, id)), Arith.nat_eq_refl(id)))
-              p3 = Equal.trans(Nat,
-                M.beneficiary_fused(M.fs_entries(M.fres_state(M.fuse_step(Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))),
-                  cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), benef),
-                M.beneficiary_fused(e1 <> es, benef),
-                Nat.add(amt, M.beneficiary_fused(es, benef)),
-                cong(Bool, Nat, Bool.and(c_pos, Bool.and(c_min, Bool.and(c_mul, Bool.and(c_bal, c_id)))), True{},
-                  b => M.beneficiary_fused(M.fs_entries(M.fres_state(M.fuse_step(b, cur_h, exp_d, vault, ws, es, id, owner, benef, amt))), benef), h3),
-                cong(Bool, Nat, Nat.is_eq(benef, benef), True{},
-                  b => M.benef_add_step(b, amt, M.beneficiary_fused(es, benef)), Arith.nat_eq_refl(benef)))
-              (p1, (p2, p3))))
+      p_get = cong(Bool, Maybe<&2, M.FusionEntry>, Nat.is_eq(id, id), True{},
+        b => M.pick_maybe_fe(b, e1, M.entries_get(es, id)), Arith.nat_eq_refl(id))
+      p_ben = cong(Bool, Nat, Nat.is_eq(benef, benef), True{},
+        b => M.benef_add_step(b, amt, M.beneficiary_fused(es, benef)), Arith.nat_eq_refl(benef))
+      ({==},
+       (h => Arith.absurd(
+          {M.fres_state(M.fuse_step(True{}, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)) == M.FState{vault, ws, es} : M.FuseState},
+          Arith.bool_true_ne_false(h)),
+        _ => (p_get, p_ben)))
 
-# Laws 7, 8, 9: CancelFuse laws
-def Laws.cancel_before_expiration_refused(cur_h, st, caller, id, ow, bn, am, ex, hget, hlt):
+def Laws.fuse_preconditions_iff_and_effects(uc, min_a, ppu, max_u, exp_d, cur_h, st, id, owner, benef, amt):
   match st:
-    case M.FState{vault, ws, +es}:
-      hex_f = Arith.nat_le_false_of_lt(cur_h, ex, hlt)
-      hok_f = bool_and_false_r(M.cancel_owner_check(caller, ow),
-        Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault)),
-        bool_and_false_l(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault), hex_f))
-      dup_k(Maybe<&2, M.FusionEntry>, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-        {M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == False{} : Bool}
-        & {M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == M.FState{vault, ws, es} : M.FuseState},
-        hget)(hg1 => hg2 =>
-          dup_k(Bool, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-            {M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == False{} : Bool}
-            & {M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == M.FState{vault, ws, es} : M.FuseState},
-            hok_f)(h1 => h2 =>
-              p1 = Equal.trans(Bool,
-                M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)),
-                M.fres_ok(M.cancel_dispatch(Some{M.FE{id, ow, bn, am, ex}}, cur_h, vault, ws, es, caller, id)),
-                False{},
-                cong(Maybe<&2, M.FusionEntry>, Bool, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-                  me => M.fres_ok(M.cancel_dispatch(me, cur_h, vault, ws, es, caller, id)), hg1),
-                cong(Bool, Bool, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-                  b => M.fres_ok(M.cancel_apply_step(b, vault, ws, es, id, ow, am)), h1))
-              p2 = Equal.trans(M.FuseState,
-                M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)),
-                M.fres_state(M.cancel_dispatch(Some{M.FE{id, ow, bn, am, ex}}, cur_h, vault, ws, es, caller, id)),
-                M.FState{vault, ws, es},
-                cong(Maybe<&2, M.FusionEntry>, M.FuseState, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-                  me => M.fres_state(M.cancel_dispatch(me, cur_h, vault, ws, es, caller, id)), hg2),
-                cong(Bool, M.FuseState, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-                  b => M.fres_state(M.cancel_apply_step(b, vault, ws, es, id, ow, am)), h2))
-              (p1, p2)))
+    case M.FState{vault, +ws, +es}:
+      ok = Bool.and(Nat.is_gt(uc, 0n),
+             Bool.and(Nat.is_le(min_a, amt),
+               Bool.and(Nat.is_eq(Nat.mod(amt, uc), 0n),
+                 Bool.and(Nat.is_le(amt, M.wallet_get(ws, owner)),
+                          Bool.not(M.entries_has_id(es, id))))))
+      fuse_step_iff_and_effects(ok, cur_h, exp_d, vault, ws, es, id, owner, benef, amt)
 
-def Laws.cancel_by_non_owner_refused(cur_h, st, caller, id, ow, bn, am, ex, hget, hne):
-  match st:
-    case M.FState{vault, ws, +es}:
-      hok_f = bool_and_false_l(M.cancel_owner_check(caller, ow),
-        Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault)), hne)
-      dup_k(Maybe<&2, M.FusionEntry>, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-        {M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == False{} : Bool}
-        & {M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == M.FState{vault, ws, es} : M.FuseState},
-        hget)(hg1 => hg2 =>
-          dup_k(Bool, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-            {M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == False{} : Bool}
-            & {M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)) == M.FState{vault, ws, es} : M.FuseState},
-            hok_f)(h1 => h2 =>
-              p1 = Equal.trans(Bool,
-                M.fres_ok(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)),
-                M.fres_ok(M.cancel_dispatch(Some{M.FE{id, ow, bn, am, ex}}, cur_h, vault, ws, es, caller, id)),
-                False{},
-                cong(Maybe<&2, M.FusionEntry>, Bool, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-                  me => M.fres_ok(M.cancel_dispatch(me, cur_h, vault, ws, es, caller, id)), hg1),
-                cong(Bool, Bool, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-                  b => M.fres_ok(M.cancel_apply_step(b, vault, ws, es, id, ow, am)), h1))
-              p2 = Equal.trans(M.FuseState,
-                M.fres_state(M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, caller, id)),
-                M.fres_state(M.cancel_dispatch(Some{M.FE{id, ow, bn, am, ex}}, cur_h, vault, ws, es, caller, id)),
-                M.FState{vault, ws, es},
-                cong(Maybe<&2, M.FusionEntry>, M.FuseState, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-                  me => M.fres_state(M.cancel_dispatch(me, cur_h, vault, ws, es, caller, id)), hg2),
-                cong(Bool, M.FuseState, Bool.and(M.cancel_owner_check(caller, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), False{},
-                  b => M.fres_state(M.cancel_apply_step(b, vault, ws, es, id, ow, am)), h2))
-              (p1, p2)))
-
+# Law 4: cancel_fuse_preconditions_iff_and_refund
 law entries_has_remove_eq_step:
   for hit: Bool
   for +eid: Nat
@@ -1448,53 +1224,61 @@ def entries_has_remove_eq(es, id):
     case M.FE{+eid, ow, bn, am, ex} <> +rest:
       entries_has_remove_eq_step(Nat.is_eq(eid, id), eid, ow, bn, am, ex, id, rest, {==}, entries_has_remove_eq(rest, id))
 
-def Laws.cancel_at_or_after_expiration_refunds_exact(cur_h, st, id, ow, bn, am, ex, hget, hle, hv):
+law cancel_apply_step_iff_and_refund:
+  for ok: Bool
+  for +vault: Nat
+  for +ws: List<&2, M.WalletEntry>
+  for +es: List<&2, M.FusionEntry>
+  for +id: Nat
+  for +ow: Nat
+  for +am: Nat
+  {M.fres_ok(M.cancel_apply_step(ok, vault, ws, es, id, ow, am)) == ok : Bool}
+  & ({M.fres_ok(M.cancel_apply_step(ok, vault, ws, es, id, ow, am)) == False{} : Bool} ->
+     {M.fres_state(M.cancel_apply_step(ok, vault, ws, es, id, ow, am)) == M.FState{vault, ws, es} : M.FuseState})
+  & ({M.fres_ok(M.cancel_apply_step(ok, vault, ws, es, id, ow, am)) == True{} : Bool} ->
+     ({M.entries_has_id(M.fs_entries(M.fres_state(M.cancel_apply_step(ok, vault, ws, es, id, ow, am))), id) == False{} : Bool}
+      & {M.wallet_get(M.fs_wallets(M.fres_state(M.cancel_apply_step(ok, vault, ws, es, id, ow, am))), ow) ==
+         Nat.add(M.wallet_get(ws, ow), am) : Nat}
+      & {M.fs_vault(M.fres_state(M.cancel_apply_step(ok, vault, ws, es, id, ow, am))) == Nat.sub(vault, am) : Nat}))
+
+def cancel_apply_step_iff_and_refund(ok, vault, ws, es, id, ow, am):
+  match ok:
+    case False{}:
+      ({==},
+       (_ => {==},
+        h => Arith.absurd(
+          {M.entries_has_id(es, id) == False{} : Bool}
+          & {M.wallet_get(ws, ow) == Nat.add(M.wallet_get(ws, ow), am) : Nat}
+          & {vault == Nat.sub(vault, am) : Nat},
+          Arith.bool_false_ne_true(h))))
+    case True{}:
+      p_rem = entries_has_remove_eq(es, id)
+      p_wal = cong(Bool, Nat, Nat.is_eq(ow, ow), True{},
+        b => M.pick_nat(b, Nat.add(M.wallet_get(ws, ow), am), M.wallet_get(M.wallet_remove(ws, ow), ow)),
+        Arith.nat_eq_refl(ow))
+      ({==},
+       (h => Arith.absurd(
+          {M.fres_state(M.cancel_apply_step(True{}, vault, ws, es, id, ow, am)) == M.FState{vault, ws, es} : M.FuseState},
+          Arith.bool_true_ne_false(h)),
+        _ => (p_rem, (p_wal, {==}))))
+
+def Laws.cancel_fuse_preconditions_iff_and_refund(cur_h, st, caller, id, ow, bn, am, ex, hget):
   match st:
     case M.FState{+vault, +ws, +es}:
-      hok = Arith.bool_and_intro(M.cancel_owner_check(ow, ow),
-        Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault)),
-        Arith.nat_eq_refl(ow),
-        Arith.bool_and_intro(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault), hle, hv))
-      +target_res = {M.FRes{True{}, M.FState{Nat.sub(vault, am), M.wallet_add(ws, ow, am), M.entries_remove(es, id)}} : M.FuseRes}
-      +actual_res = M.cancel_dispatch(M.entries_get(es, id), cur_h, vault, ws, es, ow, id)
-      eq_res = Equal.trans(M.FuseRes, actual_res,
-        M.cancel_dispatch(Some{M.FE{id, ow, bn, am, ex}}, cur_h, vault, ws, es, ow, id),
-        target_res,
-        cong(Maybe<&2, M.FusionEntry>, M.FuseRes, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}},
-          me => M.cancel_dispatch(me, cur_h, vault, ws, es, ow, id), hget),
-        cong(Bool, M.FuseRes,
-          Bool.and(M.cancel_owner_check(ow, ow), Bool.and(M.cancel_exp_check(cur_h, ex), Nat.is_le(am, vault))), True{},
-          b => M.cancel_apply_step(b, vault, ws, es, id, ow, am), hok))
-      dup_k(M.FuseRes, actual_res, target_res,
-        {M.fres_ok(actual_res) == True{} : Bool}
-        & {M.entries_has_id(M.fs_entries(M.fres_state(actual_res)), id) == False{} : Bool}
-        & {M.wallet_get(M.fs_wallets(M.fres_state(actual_res)), ow) == Nat.add(M.wallet_get(ws, ow), am) : Nat}
-        & {M.fs_vault(M.fres_state(actual_res)) == Nat.sub(vault, am) : Nat}, eq_res)(e1 => e234 =>
-          dup_k(M.FuseRes, actual_res, target_res,
-            {M.fres_ok(actual_res) == True{} : Bool}
-            & {M.entries_has_id(M.fs_entries(M.fres_state(actual_res)), id) == False{} : Bool}
-            & {M.wallet_get(M.fs_wallets(M.fres_state(actual_res)), ow) == Nat.add(M.wallet_get(ws, ow), am) : Nat}
-            & {M.fs_vault(M.fres_state(actual_res)) == Nat.sub(vault, am) : Nat}, e234)(e2 => e34 =>
-              dup_k(M.FuseRes, actual_res, target_res,
-                {M.fres_ok(actual_res) == True{} : Bool}
-                & {M.entries_has_id(M.fs_entries(M.fres_state(actual_res)), id) == False{} : Bool}
-                & {M.wallet_get(M.fs_wallets(M.fres_state(actual_res)), ow) == Nat.add(M.wallet_get(ws, ow), am) : Nat}
-                & {M.fs_vault(M.fres_state(actual_res)) == Nat.sub(vault, am) : Nat}, e34)(e3 => e4 =>
-                  p1 = cong(M.FuseRes, Bool, actual_res, target_res, r => M.fres_ok(r), e1)
-                  p2 = Equal.trans(Bool, M.entries_has_id(M.fs_entries(M.fres_state(actual_res)), id),
-                    M.entries_has_id(M.entries_remove(es, id), id), False{},
-                    cong(M.FuseRes, Bool, actual_res, target_res, r => M.entries_has_id(M.fs_entries(M.fres_state(r)), id), e2),
-                    entries_has_remove_eq(es, id))
-                  p3 = Equal.trans(Nat, M.wallet_get(M.fs_wallets(M.fres_state(actual_res)), ow),
-                    M.wallet_get(M.wallet_add(ws, ow, am), ow), Nat.add(M.wallet_get(ws, ow), am),
-                    cong(M.FuseRes, Nat, actual_res, target_res, r => M.wallet_get(M.fs_wallets(M.fres_state(r)), ow), e3),
-                    cong(Bool, Nat, Nat.is_eq(ow, ow), True{},
-                      b => M.pick_nat(b, Nat.add(M.wallet_get(ws, ow), am), M.wallet_get(M.wallet_remove(ws, ow), ow)),
-                      Arith.nat_eq_refl(ow)))
-                  p4 = cong(M.FuseRes, Nat, actual_res, target_res, r => M.fs_vault(M.fres_state(r)), e4)
-                  (p1, (p2, (p3, p4))))))
+      %Equal.sym(Maybe<&2, M.FusionEntry>, M.entries_get(es, id), Some{M.FE{id, ow, bn, am, ex}}, hget) : {
+        M.fres_ok(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id)) ==
+        Bool.and(Nat.is_eq(caller, ow), Bool.and(Nat.is_le(ex, cur_h), Nat.is_le(am, vault))) : Bool}
+        & ({M.fres_ok(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id)) == False{} : Bool} ->
+           {M.fres_state(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id)) == M.FState{vault, ws, es} : M.FuseState})
+        & ({M.fres_ok(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id)) == True{} : Bool} ->
+           ({M.entries_has_id(M.fs_entries(M.fres_state(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id))), id) == False{} : Bool}
+            & {M.wallet_get(M.fs_wallets(M.fres_state(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id))), ow) ==
+               Nat.add(M.wallet_get(ws, ow), am) : Nat}
+            & {M.fs_vault(M.fres_state(M.cancel_dispatch(_, cur_h, vault, ws, es, caller, id))) == Nat.sub(vault, am) : Nat}))
+      ok = Bool.and(Nat.is_eq(caller, ow), Bool.and(Nat.is_le(ex, cur_h), Nat.is_le(am, vault)))
+      cancel_apply_step_iff_and_refund(ok, vault, ws, es, id, ow, am)
 
-# Law 10: fused_plasma_bounded_by_max_cap
+# Law 5: fused_plasma_bounded_by_max_cap
 def Laws.fused_plasma_bounded_by_max_cap(uc, min_a, ppu, max_u, exp_d, fused_qsr):
   (Arith.nat_mul_le_compat_r(M.fuse_cap_units(Nat.div(fused_qsr, uc), max_u), max_u, ppu,
      nat_min_le_r(Nat.div(fused_qsr, uc), max_u)),
@@ -1502,33 +1286,41 @@ def Laws.fused_plasma_bounded_by_max_cap(uc, min_a, ppu, max_u, exp_d, fused_qsr
      u => Nat.mul(u, ppu), nat_min_eq_r_of_le(Nat.div(fused_qsr, uc), max_u, hle)))
 
 # =============================================================================
-# Section 2: Submit -> Pending -> Tick vs Stateless Confirm & ContentSelector (Laws 11-18)
+# Section 2: Submit -> Pending -> Tick vs Stateless Confirm & Release Accounting (Laws 6-9)
 # =============================================================================
 
-# Law 11: submit_respects_cap_and_tracks_pending
-def Laws.submit_respects_cap_and_tracks_pending(cap, used, pending, fused, hok):
-  dup_k(Bool, M.submit_check(cap, used, pending, fused), True{},
-    {M.sres_ok(M.submit_plasma(M.AP{cap, used, pending}, fused)) == True{} : Bool}
-    & {M.sres_acct(M.submit_plasma(M.AP{cap, used, pending}, fused)) == M.AP{cap, used, Nat.add(pending, fused)} : M.AcctPlasma},
-    hok)(h1 => h2 =>
-      (cong(Bool, Bool, M.submit_check(cap, used, pending, fused), True{},
-        b => M.sres_ok(M.submit_step(b, cap, used, pending, fused)), h1),
-       cong(Bool, M.AcctPlasma, M.submit_check(cap, used, pending, fused), True{},
-        b => M.sres_acct(M.submit_step(b, cap, used, pending, fused)), h2)))
+# Law 6: submit_plasma_cap_iff
+law submit_step_iff:
+  for ok: Bool
+  for +cap: Nat
+  for +used: Nat
+  for +pending: Nat
+  for +fused: Nat
+  {M.sres_ok(M.submit_step(ok, cap, used, pending, fused)) == ok : Bool}
+  & ({M.sres_ok(M.submit_step(ok, cap, used, pending, fused)) == True{} : Bool} ->
+     {M.sres_acct(M.submit_step(ok, cap, used, pending, fused)) == M.AP{cap, used, Nat.add(pending, fused)} : M.AcctPlasma})
+  & ({M.sres_ok(M.submit_step(ok, cap, used, pending, fused)) == False{} : Bool} ->
+     {M.sres_acct(M.submit_step(ok, cap, used, pending, fused)) == M.AP{cap, used, pending} : M.AcctPlasma})
 
-# Law 12: submit_over_cap_refused
-def Laws.submit_over_cap_refused(cap, used, pending, fused, hgt):
-  hf = Arith.nat_le_false_of_lt(cap, Nat.add(used, Nat.add(pending, fused)), hgt)
-  dup_k(Bool, M.submit_check(cap, used, pending, fused), False{},
-    {M.sres_ok(M.submit_plasma(M.AP{cap, used, pending}, fused)) == False{} : Bool}
-    & {M.sres_acct(M.submit_plasma(M.AP{cap, used, pending}, fused)) == M.AP{cap, used, pending} : M.AcctPlasma},
-    hf)(h1 => h2 =>
-      (cong(Bool, Bool, M.submit_check(cap, used, pending, fused), False{},
-        b => M.sres_ok(M.submit_step(b, cap, used, pending, fused)), h1),
-       cong(Bool, M.AcctPlasma, M.submit_check(cap, used, pending, fused), False{},
-        b => M.sres_acct(M.submit_step(b, cap, used, pending, fused)), h2)))
+def submit_step_iff(ok, cap, used, pending, fused):
+  match ok:
+    case False{}:
+      ({==},
+       (h => Arith.absurd(
+          {M.AP{cap, used, pending} == M.AP{cap, used, Nat.add(pending, fused)} : M.AcctPlasma},
+          Arith.bool_false_ne_true(h)),
+        _ => {==}))
+    case True{}:
+      ({==},
+       (_ => {==},
+        h => Arith.absurd(
+          {M.AP{cap, used, Nat.add(pending, fused)} == M.AP{cap, used, pending} : M.AcctPlasma},
+          Arith.bool_true_ne_false(h))))
 
-# Law 13: stateless_confirm_independent_of_pending
+def Laws.submit_plasma_cap_iff(cap, used, pending, fused):
+  submit_step_iff(Nat.is_le(Nat.add(used, Nat.add(pending, fused)), cap), cap, used, pending, fused)
+
+# Law 7: stateless_confirm_independent_of_pending
 law confirm_step_indep_pending:
   for ok: Bool
   for cap: Nat
@@ -1550,7 +1342,7 @@ def confirm_step_indep_pending(ok, cap, used, p1, p2, fused):
 def Laws.stateless_confirm_independent_of_pending(cap, used, p1, p2, fused):
   confirm_step_indep_pending(Nat.is_le(Nat.add(used, fused), cap), cap, used, p1, p2, fused)
 
-# Law 14: tick_promotes_only_confirmed_pending
+# Law 8: tick_promotes_only_confirmed_pending
 def Laws.tick_promotes_only_confirmed_pending(cap, used, pending, confirmed):
   +take = M.nat_min(confirmed, pending)
   p_cons = Equal.trans(Nat,
@@ -1562,19 +1354,24 @@ def Laws.tick_promotes_only_confirmed_pending(cap, used, pending, confirmed):
       x => Nat.add(used, x), nat_sub_add_cancel_of_le(pending, take, nat_min_le_r(confirmed, pending))))
   (p_cons, {==})
 
-# Law 15: release_used_only_for_confirmed
+# Law 9: release_used_only_for_confirmed
 law select_finish_on_skip_rel:
+  for cont_flag: Bool
   for rest_out: M.SelOut
   for skipped_next: List<&2, Nat>
   for budget: Nat
   for ih: {M.sout_released(rest_out) == M.sum_cand_fused(M.sout_selected(rest_out)) : Nat}
-  {M.sout_released(M.select_finish_on_skip(True{}, rest_out, skipped_next, 0n, budget)) ==
-   M.sum_cand_fused(M.sout_selected(M.select_finish_on_skip(True{}, rest_out, skipped_next, 0n, budget))) : Nat}
+  {M.sout_released(M.select_finish_on_skip(cont_flag, rest_out, skipped_next, 0n, budget)) ==
+   M.sum_cand_fused(M.sout_selected(M.select_finish_on_skip(cont_flag, rest_out, skipped_next, 0n, budget))) : Nat}
 
-def select_finish_on_skip_rel(rest_out, skipped_next, budget, ih):
-  match rest_out:
-    case M.SOut{sel, sk, rel, rem}:
-      ih
+def select_finish_on_skip_rel(cont_flag, rest_out, skipped_next, budget, ih):
+  match cont_flag:
+    case True{}:
+      match rest_out:
+        case M.SOut{sel, sk, rel, rem}:
+          ih
+    case False{}:
+      {==}
 
 law select_take_cons_rel:
   for a: Nat
@@ -1615,9 +1412,10 @@ law select_rel_step:
 def select_rel_step(alr, can, a, h, f, v, skipped, budget, rest, ih):
   match alr can:
     case True{} _:
-      select_finish_on_skip_rel(M.select_blocks(rest, skipped, budget), skipped, budget, ih(skipped, budget))
+      select_finish_on_skip_rel(M.continue_after_skip(), M.select_blocks(rest, skipped, budget), skipped, budget, ih(skipped, budget))
     case False{} False{}:
-      select_finish_on_skip_rel(M.select_blocks(rest, a <> skipped, budget), a <> skipped, budget, ih(a <> skipped, budget))
+      +sk1 = M.record_skip(a, skipped)
+      select_finish_on_skip_rel(M.continue_after_skip(), M.select_blocks(rest, sk1, budget), sk1, budget, ih(sk1, budget))
     case False{} True{}:
       select_take_cons_rel(a, h, f, v, M.select_blocks(rest, skipped, Nat.sub(budget, f)), ih(skipped, Nat.sub(budget, f)))
 
@@ -1630,219 +1428,19 @@ def Laws.release_used_only_for_confirmed(cs, skipped, budget):
         a, h, f, v, skipped, budget, rest,
         sk => bg => Laws.release_used_only_for_confirmed(rest, sk, bg))
 
-# Law 16: selector_skip_blocks_higher_heights_same_addr
-law select_finish_on_skip_absent:
-  for rest_out: M.SelOut
-  for skipped_next: List<&2, Nat>
-  for rel_s: Nat
-  for budget: Nat
-  for +a: Nat
-  for ih: {M.cands_has_addr(M.sout_selected(rest_out), a) == False{} : Bool}
-  {M.cands_has_addr(M.sout_selected(M.select_finish_on_skip(True{}, rest_out, skipped_next, rel_s, budget)), a) == False{} : Bool}
-
-def select_finish_on_skip_absent(rest_out, skipped_next, rel_s, budget, a, ih):
-  match rest_out:
-    case M.SOut{sel, sk, rel, rem}:
-      ih
-
-law select_take_cons_absent:
-  for +ca: Nat
-  for h: Nat
-  for f: Nat
-  for v: Bool
-  for rest_out: M.SelOut
-  for +a: Nat
-  for hne: {Nat.is_eq(ca, a) == False{} : Bool}
-  for ih: {M.cands_has_addr(M.sout_selected(rest_out), a) == False{} : Bool}
-  {M.cands_has_addr(M.sout_selected(M.select_take_cons(M.SC{ca, h, f, v}, f, rest_out)), a) == False{} : Bool}
-
-def select_take_cons_absent(ca, h, f, v, rest_out, a, hne, ih):
-  match rest_out:
-    case M.SOut{sel, sk, rel, rem}:
-      bool_or_false_intro(Nat.is_eq(ca, a), M.cands_has_addr(sel, a), hne, ih)
-
-law select_skipped_absent_step:
-  for alr: Bool
-  for can: Bool
-  for +ca: Nat
-  for h: Nat
-  for +f: Nat
-  for +v: Bool
-  for +skipped: List<&2, Nat>
-  for +budget: Nat
-  for rest: List<&2, M.SelCand>
-  for +a: Nat
-  for halr: {M.nat_mem(skipped, ca) == alr : Bool}
-  for hmem: {M.nat_mem(skipped, a) == True{} : Bool}
-  for ih: (@+sk: List<&2, Nat> -> @+bg: Nat -> {M.nat_mem(sk, a) == True{} : Bool} ->
-           {M.cands_has_addr(M.sout_selected(M.select_blocks(rest, sk, bg)), a) == False{} : Bool})
-  {M.cands_has_addr(M.sout_selected(
-     M.select_step(alr, can, M.SC{ca, h, f, v}, ca, f, skipped, budget,
-       sk => bg => M.select_blocks(rest, sk, bg),
-       sk => bg => M.select_blocks(rest, sk, bg))), a) == False{} : Bool}
-
-def select_skipped_absent_step(alr, can, ca, h, f, v, skipped, budget, rest, a, halr, hmem, ih):
-  match alr can:
-    case True{} _:
-      select_finish_on_skip_absent(M.select_blocks(rest, skipped, budget), skipped, M.release_on_skip(f), budget, a,
-        ih(skipped, budget, hmem))
-    case False{} False{}:
-      select_finish_on_skip_absent(M.select_blocks(rest, ca <> skipped, budget), ca <> skipped, M.release_on_skip(f), budget, a,
-        ih(ca <> skipped, budget, bool_or_intro_r(Nat.is_eq(ca, a), M.nat_mem(skipped, a), hmem)))
-    case False{} True{}:
-      dup_k(Bool, M.nat_mem(skipped, a), True{},
-        {M.cands_has_addr(M.sout_selected(M.select_take_cons(M.SC{ca, h, f, v}, f, M.select_blocks(rest, skipped, Nat.sub(budget, f)))), a) == False{} : Bool},
-        hmem)(hm1 => hm2 =>
-          select_take_cons_absent(ca, h, f, v, M.select_blocks(rest, skipped, Nat.sub(budget, f)), a,
-            nat_eq_false_of_mem_diff(skipped, ca, a, halr, hm1),
-            ih(skipped, Nat.sub(budget, f), hm2)))
-
-law select_skipped_absent:
-  for cs: List<&2, M.SelCand>
-  for +skipped: List<&2, Nat>
-  for +budget: Nat
-  for +a: Nat
-  for hmem: {M.nat_mem(skipped, a) == True{} : Bool}
-  {M.cands_has_addr(M.sout_selected(M.select_blocks(cs, skipped, budget)), a) == False{} : Bool}
-
-def select_skipped_absent(cs, skipped, budget, a, hmem):
-  match cs:
-    case Nil{}:
-      {==}
-    case M.SC{+ca, h, +f, +v} <> +rest:
-      select_skipped_absent_step(M.nat_mem(skipped, ca), Bool.and(v, Nat.is_le(f, budget)),
-        ca, h, f, v, skipped, budget, rest, a, {==}, hmem,
-        sk => bg => hm => select_skipped_absent(rest, sk, bg, a, hm))
-
-law select_first_invalid_absent_step:
-  for alr: Bool
-  for +a: Nat
-  for h1: Nat
-  for +f1: Nat
-  for +rest: List<&2, M.SelCand>
-  for +skipped: List<&2, Nat>
-  for +budget: Nat
-  for halr: {M.nat_mem(skipped, a) == alr : Bool}
-  {M.cands_has_addr(M.sout_selected(
-     M.select_step(alr, False{}, M.SC{a, h1, f1, False{}}, a, f1, skipped, budget,
-       sk => bg => M.select_blocks(rest, sk, bg),
-       sk => bg => M.select_blocks(rest, sk, bg))), a) == False{} : Bool}
-
-def select_first_invalid_absent_step(alr, a, h1, f1, rest, skipped, budget, halr):
-  match alr:
-    case True{}:
-      select_finish_on_skip_absent(M.select_blocks(rest, skipped, budget), skipped, M.release_on_skip(f1), budget, a,
-        select_skipped_absent(rest, skipped, budget, a, halr))
-    case False{}:
-      hmem = bool_or_intro_l(Nat.is_eq(a, a), M.nat_mem(skipped, a), Arith.nat_eq_refl(a))
-      select_finish_on_skip_absent(M.select_blocks(rest, a <> skipped, budget), a <> skipped, M.release_on_skip(f1), budget, a,
-        select_skipped_absent(rest, a <> skipped, budget, a, hmem))
-
-def Laws.selector_skip_blocks_higher_heights_same_addr(a, h1, f1, rest, skipped, budget):
-  (select_first_invalid_absent_step(M.nat_mem(skipped, a), a, h1, f1, rest, skipped, budget, {==}),
-   hmem => select_skipped_absent(rest, skipped, budget, a, hmem))
-
-# Law 17: selector_skip_allows_other_addresses
-def Laws.selector_skip_allows_other_addresses(a1, h1, f1, a2, h2, f2, budget, hne, hle):
-  hmem2 = bool_or_false_intro(Nat.is_eq(a1, a2), False{}, hne, {==})
-  %sym_f(Bool.or(Nat.is_eq(a1, a2), False{}), hmem2) : {
-    M.sout_selected(M.select_finish_on_skip(M.continue_after_skip(),
-      M.select_step(_, Nat.is_le(f2, budget), M.SC{a2, h2, f2, True{}}, a2, f2, [a1], budget,
-        sk => bg => M.SOut{Nil{}, sk, 0n, bg},
-        sk => bg => M.SOut{Nil{}, sk, 0n, bg}),
-      [a1], M.release_on_skip(f1), budget)) == [M.SC{a2, h2, f2, True{}}] : List<&2, M.SelCand>}
-  %sym_t(Nat.is_le(f2, budget), hle) : {
-    M.sout_selected(M.select_finish_on_skip(M.continue_after_skip(),
-      M.select_step(False{}, _, M.SC{a2, h2, f2, True{}}, a2, f2, [a1], budget,
-        sk => bg => M.SOut{Nil{}, sk, 0n, bg},
-        sk => bg => M.SOut{Nil{}, sk, 0n, bg}),
-      [a1], M.release_on_skip(f1), budget)) == [M.SC{a2, h2, f2, True{}}] : List<&2, M.SelCand>}
-  {==}
-
-# Law 18: selector_total_plasma_within_budget
-law select_finish_on_skip_budget:
-  for rest_out: M.SelOut
-  for skipped_next: List<&2, Nat>
-  for rel_s: Nat
-  for +budget: Nat
-  for ih: {Nat.is_le(M.sum_cand_fused(M.sout_selected(rest_out)), budget) == True{} : Bool}
-  {Nat.is_le(M.sum_cand_fused(M.sout_selected(M.select_finish_on_skip(True{}, rest_out, skipped_next, rel_s, budget))), budget) == True{} : Bool}
-
-def select_finish_on_skip_budget(rest_out, skipped_next, rel_s, budget, ih):
-  match rest_out:
-    case M.SOut{sel, sk, rel, rem}:
-      ih
-
-law select_take_cons_budget:
-  for a: Nat
-  for h: Nat
-  for +f: Nat
-  for v: Bool
-  for rest_out: M.SelOut
-  for +budget: Nat
-  for hle: {Nat.is_le(f, budget) == True{} : Bool}
-  for ih: {Nat.is_le(M.sum_cand_fused(M.sout_selected(rest_out)), Nat.sub(budget, f)) == True{} : Bool}
-  {Nat.is_le(M.sum_cand_fused(M.sout_selected(M.select_take_cons(M.SC{a, h, f, v}, f, rest_out))), budget) == True{} : Bool}
-
-def select_take_cons_budget(a, h, f, v, rest_out, budget, hle, ih):
-  match rest_out:
-    case M.SOut{sel, sk, rel, rem}:
-      Equal.trans(Bool,
-        Nat.is_le(Nat.add(f, M.sum_cand_fused(sel)), budget),
-        Nat.is_le(Nat.add(f, M.sum_cand_fused(sel)), Nat.add(f, Nat.sub(budget, f))),
-        True{},
-        cong(Nat, Bool, budget, Nat.add(f, Nat.sub(budget, f)),
-          y => Nat.is_le(Nat.add(f, M.sum_cand_fused(sel)), y),
-          Equal.sym(Nat, Nat.add(f, Nat.sub(budget, f)), budget, nat_sub_add_cancel_of_le(budget, f, hle))),
-        Arith.nat_add_le_compat_l(f, M.sum_cand_fused(sel), Nat.sub(budget, f), ih))
-
-law select_budget_step:
-  for alr: Bool
-  for can: Bool
-  for +a: Nat
-  for h: Nat
-  for +f: Nat
-  for +v: Bool
-  for +skipped: List<&2, Nat>
-  for +budget: Nat
-  for rest: List<&2, M.SelCand>
-  for hcan: {Bool.and(v, Nat.is_le(f, budget)) == can : Bool}
-  for ih: (@+sk: List<&2, Nat> -> @+bg: Nat ->
-           {Nat.is_le(M.sum_cand_fused(M.sout_selected(M.select_blocks(rest, sk, bg))), bg) == True{} : Bool})
-  {Nat.is_le(M.sum_cand_fused(M.sout_selected(
-     M.select_step(alr, can, M.SC{a, h, f, v}, a, f, skipped, budget,
-       sk => bg => M.select_blocks(rest, sk, bg),
-       sk => bg => M.select_blocks(rest, sk, bg)))), budget) == True{} : Bool}
-
-def select_budget_step(alr, can, a, h, f, v, skipped, budget, rest, hcan, ih):
-  match alr can:
-    case True{} _:
-      select_finish_on_skip_budget(M.select_blocks(rest, skipped, budget), skipped, M.release_on_skip(f), budget, ih(skipped, budget))
-    case False{} False{}:
-      select_finish_on_skip_budget(M.select_blocks(rest, a <> skipped, budget), a <> skipped, M.release_on_skip(f), budget, ih(a <> skipped, budget))
-    case False{} True{}:
-      hle = Arith.bool_and_elim_r(v, Nat.is_le(f, budget), hcan)
-      select_take_cons_budget(a, h, f, v, M.select_blocks(rest, skipped, Nat.sub(budget, f)), budget, hle, ih(skipped, Nat.sub(budget, f)))
-
-def Laws.selector_total_plasma_within_budget(cs, skipped, budget):
-  match cs:
-    case Nil{}:
-      Arith.nat_le_zero(budget)
-    case M.SC{+a, h, +f, +v} <> +rest:
-      select_budget_step(M.nat_mem(skipped, a), Bool.and(v, Nat.is_le(f, budget)),
-        a, h, f, v, skipped, budget, rest, {==},
-        sk => bg => Laws.selector_total_plasma_within_budget(rest, sk, bg))
-
 # =============================================================================
-# Section 3: PR #346 Unsigned PoW, Legacy Signed Target & PoWPlasma (Laws 19-27)
+# Section 3: PR #346 Unsigned PoW, Legacy Signed Target & PoWPlasma (Laws 10-13)
 # =============================================================================
 
-# Law 19: pow_unsigned_zero_and_one_are_zero
-def Laws.pow_unsigned_zero_and_one_are_zero(mod_w):
-  ({==}, {==})
+# Law 10: pow_unsigned_characterization
+law pow_unsigned_mono:
+  for +mod_w: Nat
+  for +d1: Nat
+  for +d2: Nat
+  for hle: {Nat.is_le(d1, d2) == True{} : Bool}
+  {Nat.is_le(M.pow_target_unsigned(mod_w, d1), M.pow_target_unsigned(mod_w, d2)) == True{} : Bool}
 
-# Law 20: pow_unsigned_monotone_nondecreasing
-def Laws.pow_unsigned_monotone_nondecreasing(mod_w, d1, d2, hle):
+def pow_unsigned_mono(mod_w, d1, d2, hle):
   match d1 d2:
     case 0n d20:
       Arith.nat_le_zero(M.pow_target_unsigned(mod_w, d20))
@@ -1856,7 +1454,6 @@ def Laws.pow_unsigned_monotone_nondecreasing(mod_w, d1, d2, hle):
       nat_sub_antitone_r(mod_w, Nat.div(mod_w, 2n+d2p), Nat.div(mod_w, 2n+d1p),
         nat_div_antitone_r(mod_w, 1n+d1p, 1n+d2p, hle))
 
-# Law 21: pow_unsigned_strictly_below_modulus
 law nat_div_ge_one_of_le:
   for +a: Nat
   for +bp: Nat
@@ -1889,7 +1486,13 @@ def nat_sub_lt_of_ge_one(ap, b, h):
     case 1n+bp:
       nat_sub_lt_self(ap, bp)
 
-def Laws.pow_unsigned_strictly_below_modulus(mod_p, d, hle):
+law pow_unsigned_lt_mod_pos:
+  for +mod_p: Nat
+  for +d: Nat
+  for hle: {Nat.is_le(d, 1n+mod_p) == True{} : Bool}
+  {Nat.is_lt(M.pow_target_unsigned(1n+mod_p, d), 1n+mod_p) == True{} : Bool}
+
+def pow_unsigned_lt_mod_pos(mod_p, d, hle):
   match d:
     case 0n:
       {==}
@@ -1898,112 +1501,78 @@ def Laws.pow_unsigned_strictly_below_modulus(mod_p, d, hle):
     case 1n+1n+dp:
       nat_sub_lt_of_ge_one(mod_p, Nat.div(1n+mod_p, 2n+dp), nat_div_ge_one_of_le(1n+mod_p, 1n+dp, hle))
 
-# Law 22: pow_legacy_matches_unsigned_below_half
-def Laws.pow_legacy_matches_unsigned_below_half(half_w, d, hlt):
-  %sym_t(Nat.is_lt(d, half_w), hlt) : {
-    M.pow_legacy_dispatch(_, Nat.add(half_w, half_w), d) ==
-    M.pow_target_unsigned(Nat.add(half_w, half_w), d) : Nat}
-  {==}
+law pow_unsigned_lt_mod:
+  for +mod_w: Nat
+  for +d: Nat
+  for hpos: {Nat.is_lt(0n, mod_w) == True{} : Bool}
+  for hle: {Nat.is_le(d, mod_w) == True{} : Bool}
+  {Nat.is_lt(M.pow_target_unsigned(mod_w, d), mod_w) == True{} : Bool}
 
-# Law 23: pow_legacy_at_half_is_two
-law nat_div_double:
-  for +hp: Nat
-  {Nat.div(Nat.add(1n+hp, 1n+hp), 1n+hp) == 2n : Nat}
+def pow_unsigned_lt_mod(mod_w, d, hpos, hle):
+  match mod_w:
+    case 0n:
+      Arith.absurd({Nat.is_lt(M.pow_target_unsigned(0n, d), 0n) == True{} : Bool}, Arith.bool_false_ne_true(hpos))
+    case 1n+mod_p:
+      pow_unsigned_lt_mod_pos(mod_p, d, hle)
 
-def nat_div_double(hp):
-  +h = {1n+hp : Nat}
-  e_mul = Equal.trans(Nat, Nat.add(h, h), Nat.add(h, Nat.add(h, 0n)), Nat.mul(2n, h),
-    cong(Nat, Nat, h, Nat.add(h, 0n), y => Nat.add(h, y), Equal.sym(Nat, Nat.add(h, 0n), h, Arith.add_zero_r(h))),
-    {==})
-  Equal.trans(Nat, Nat.div(Nat.add(h, h), h), Nat.div(Nat.mul(2n, h), h), 2n,
-    cong(Nat, Nat, Nat.add(h, h), Nat.mul(2n, h), x => Nat.div(x, h), e_mul),
-    nat_div_mul_cancel(2n, hp))
+def Laws.pow_unsigned_characterization(mod_w, d1, d2):
+  ({==},
+   ({==},
+    (hle => pow_unsigned_mono(mod_w, d1, d2, hle),
+     hpos => hle => pow_unsigned_lt_mod(mod_w, d1, hpos, hle))))
 
-def Laws.pow_legacy_at_half_is_two(hp):
-  +h = {2n+hp : Nat}
-  +m = Nat.add(h, h)
-  hlt_f = Arith.nat_lt_false_of_le(h, h, Arith.nat_le_refl(h))
-  %sym_f(Nat.is_lt(h, h), hlt_f) : {M.pow_legacy_dispatch(_, m, h) == 2n : Nat}
-  e_sub = Arith.add_sub_cancel_r(h, h)
-  Equal.trans(Nat,
-    M.pow_legacy_neg_m(m, Nat.sub(m, h)),
-    M.pow_legacy_neg_m(m, h),
-    2n,
-    cong(Nat, Nat, Nat.sub(m, h), h, x => M.pow_legacy_neg_m(m, x), e_sub),
-    nat_div_double(1n+hp))
+# Law 11: pow_legacy_signed_target_spec
+law pow_legacy_neg_m_ge2:
+  for +mod_w: Nat
+  for k: Nat
+  for h2: {Nat.is_le(2n, k) == True{} : Bool}
+  {M.pow_legacy_neg_m(mod_w, k) == Nat.div(mod_w, k) : Nat}
 
-# Law 24: pow_legacy_at_mod_minus_two_is_half
-law add_sub_k_cancel:
-  for +a: Nat
-  for +k: Nat
-  for hle: {Nat.is_le(k, a) == True{} : Bool}
-  {Nat.sub(a, Nat.sub(a, k)) == k : Nat}
+def pow_legacy_neg_m_ge2(mod_w, k, h2):
+  match k:
+    case 0n:
+      Arith.absurd({0n == Nat.div(mod_w, 0n) : Nat}, Arith.bool_false_ne_true(h2))
+    case 1n+0n:
+      Arith.absurd({M.pow_legacy_m1(mod_w) == Nat.div(mod_w, 1n) : Nat}, Arith.bool_false_ne_true(h2))
+    case 1n+1n+_:
+      {==}
 
-def add_sub_k_cancel(a, k, hle):
-  Equal.trans(Nat,
-    Nat.sub(a, Nat.sub(a, k)),
-    Nat.sub(Nat.add(k, Nat.sub(a, k)), Nat.sub(a, k)),
-    k,
-    cong(Nat, Nat, a, Nat.add(k, Nat.sub(a, k)), x => Nat.sub(x, Nat.sub(a, k)),
-      Equal.sym(Nat, Nat.add(k, Nat.sub(a, k)), a, nat_sub_add_cancel_of_le(a, k, hle))),
-    Arith.add_sub_cancel_r(k, Nat.sub(a, k)))
+law pow_legacy_high_ge2:
+  for +half_w: Nat
+  for +d: Nat
+  for hge: {Nat.is_le(half_w, d) == True{} : Bool}
+  for h2: {Nat.is_le(2n, Nat.sub(Nat.add(half_w, half_w), d)) == True{} : Bool}
+  {M.pow_target_legacy(half_w, d) == Nat.div(Nat.add(half_w, half_w), Nat.sub(Nat.add(half_w, half_w), d)) : Nat}
 
-law nat_div_2_double:
-  for +n: Nat
-  {Nat.div(Nat.add(n, n), 2n) == n : Nat}
+def pow_legacy_high_ge2(half_w, d, hge, h2):
+  +m = Nat.add(half_w, half_w)
+  hlt_f = Arith.nat_lt_false_of_le(d, half_w, hge)
+  %sym_f(Nat.is_lt(d, half_w), hlt_f) : {M.pow_legacy_dispatch(_, m, d) == Nat.div(m, Nat.sub(m, d)) : Nat}
+  pow_legacy_neg_m_ge2(m, Nat.sub(m, d), h2)
 
-def nat_div_2_double(n):
-  e_mul = Equal.trans(Nat, Nat.add(n, n), Nat.mul(2n, n), Nat.mul(n, 2n),
-    cong(Nat, Nat, n, Nat.add(n, 0n), y => Nat.add(n, y), Equal.sym(Nat, Nat.add(n, 0n), n, Arith.add_zero_r(n))),
-    Arith.mul_comm(2n, n))
-  Equal.trans(Nat, Nat.div(Nat.add(n, n), 2n), Nat.div(Nat.mul(n, 2n), 2n), n,
-    cong(Nat, Nat, Nat.add(n, n), Nat.mul(n, 2n), x => Nat.div(x, 2n), e_mul),
-    nat_div_mul_cancel(n, 1n))
+law pow_legacy_high_eq1:
+  for +half_w: Nat
+  for +d: Nat
+  for hge: {Nat.is_le(half_w, d) == True{} : Bool}
+  for h1: {Nat.sub(Nat.add(half_w, half_w), d) == 1n : Nat}
+  {M.pow_target_legacy(half_w, d) == 0n : Nat}
 
-law half_le_double_sub_2:
-  for +hp: Nat
-  {Nat.is_le(2n+hp, Nat.sub(Nat.add(2n+hp, 2n+hp), 2n)) == True{} : Bool}
+def pow_legacy_high_eq1(half_w, d, hge, h1):
+  +m = Nat.add(half_w, half_w)
+  hlt_f = Arith.nat_lt_false_of_le(d, half_w, hge)
+  %sym_f(Nat.is_lt(d, half_w), hlt_f) : {M.pow_legacy_dispatch(_, m, d) == 0n : Nat}
+  cong(Nat, Nat, Nat.sub(m, d), 1n, x => M.pow_legacy_neg_m(m, x), h1)
 
-def half_le_double_sub_2(hp):
-  +h = {2n+hp : Nat}
-  # (2+hp) + 2 <= (2+hp) + (2+hp) -> 2+hp <= ((2+hp)+(2+hp)) - 2
-  h1 = Arith.nat_add_le_compat_l(h, 2n, h, Arith.nat_le_zero(hp))
-  Arith.nat_le_sub_of_add_le(h, 2n, Nat.add(h, h), h1)
+def Laws.pow_legacy_signed_target_spec(half_w, d):
+  (hlt =>
+     %sym_t(Nat.is_lt(d, half_w), hlt) : {
+       M.pow_legacy_dispatch(_, Nat.add(half_w, half_w), d) ==
+       M.pow_target_unsigned(Nat.add(half_w, half_w), d) : Nat}
+     {==},
+   (hge => h2 => pow_legacy_high_ge2(half_w, d, hge, h2),
+    hge => h1 => pow_legacy_high_eq1(half_w, d, hge, h1)))
 
-def Laws.pow_legacy_at_mod_minus_two_is_half(hp):
-  +h = {2n+hp : Nat}
-  +m = Nat.add(h, h)
-  +d = Nat.sub(m, 2n)
-  hlt_f = Arith.nat_lt_false_of_le(d, h, half_le_double_sub_2(hp))
-  %sym_f(Nat.is_lt(d, h), hlt_f) : {M.pow_legacy_dispatch(_, m, d) == h : Nat}
-  e_sub = add_sub_k_cancel(m, 2n, Arith.nat_le_trans(2n, h, m, Arith.nat_le_zero(hp), Arith.nat_le_add_r(h, h)))
-  Equal.trans(Nat,
-    M.pow_legacy_neg_m(m, Nat.sub(m, d)),
-    M.pow_legacy_neg_m(m, 2n),
-    h,
-    cong(Nat, Nat, Nat.sub(m, d), 2n, x => M.pow_legacy_neg_m(m, x), e_sub),
-    nat_div_2_double(h))
-
-# Law 25: pow_legacy_at_mod_minus_one_is_zero
-law half_le_double_sub_1:
-  for +hp: Nat
-  {Nat.is_le(2n+hp, Nat.sub(Nat.add(2n+hp, 2n+hp), 1n)) == True{} : Bool}
-
-def half_le_double_sub_1(hp):
-  +h = {2n+hp : Nat}
-  h1 = Arith.nat_add_le_compat_l(h, 1n, h, {==})
-  Arith.nat_le_sub_of_add_le(h, 1n, Nat.add(h, h), h1)
-
-def Laws.pow_legacy_at_mod_minus_one_is_zero(hp):
-  +h = {2n+hp : Nat}
-  +m = Nat.add(h, h)
-  +d = Nat.sub(m, 1n)
-  hlt_f = Arith.nat_lt_false_of_le(d, h, half_le_double_sub_1(hp))
-  %sym_f(Nat.is_lt(d, h), hlt_f) : {M.pow_legacy_dispatch(_, m, d) == 0n : Nat}
-  e_sub = add_sub_k_cancel(m, 1n, Arith.nat_le_trans(1n, h, m, {==}, Arith.nat_le_add_r(h, h)))
-  cong(Nat, Nat, Nat.sub(m, d), 1n, x => M.pow_legacy_neg_m(m, x), e_sub)
-
-# Law 26: pow_check_strict_and_post_dp_always_unsigned
+# Law 12: pow_check_strict_and_post_dp_always_unsigned
 law pow_use_legacy_dp_true:
   for sp: Bool
   {M.pow_use_legacy(sp, True{}) == False{} : Bool}
@@ -2021,33 +1590,49 @@ def Laws.pow_check_strict_and_post_dp_always_unsigned(is_dp, strict_pow, half_w,
     pow_use_legacy_dp_true(strict_pow))
   ({==}, ({==}, p3))
 
-# Law 27: pow_plasma_capped_and_monotone
+# Law 13: pow_plasma_capped_and_monotone
 def Laws.pow_plasma_capped_and_monotone(d1, d2, dpp, max_pow, hle):
   (nat_min_mono(max_pow, max_pow, Nat.div(d1, 1n+dpp), Nat.div(d2, 1n+dpp),
      Arith.nat_le_refl(max_pow), nat_div_mono_l(d1, d2, dpp, hle)),
    nat_min_le_l(max_pow, Nat.div(d2, 1n+dpp)))
 
 # =============================================================================
-# Section 4: ComputeBasePlasma, ValidPrice & HigherPrice (Laws 28-38)
+# Section 4: ComputeBasePlasma, ValidPrice & HigherPrice (Laws 14-18)
 # =============================================================================
 
-# Law 28: compute_base_plasma_embedded_zero
-def Laws.compute_base_plasma_embedded_zero(base, fused, diff, pow_p, pf, pw):
-  {==}
+# Law 14: compute_base_plasma_spec
+law compute_base_plasma_pure_fused_aux:
+  for +base: Nat
+  for fused: Nat
+  for pow_p: Nat
+  for pf: Nat
+  for pw: Nat
+  {M.compute_base_plasma(False{}, base, fused, 0n, pow_p, pf, pw) == M.BS{base, 0n} : M.BaseSplit}
 
-# Law 29: compute_base_plasma_pure_fused
-def Laws.compute_base_plasma_pure_fused(base, fused, pow_p, pf, pw):
+def compute_base_plasma_pure_fused_aux(base, fused, pow_p, pf, pw):
   match fused:
     case 0n:
       {==}
     case 1n+_:
       {==}
 
-# Law 30: compute_base_plasma_pure_pow
-def Laws.compute_base_plasma_pure_pow(base, dp, pow_p, pf, pw):
-  {==}
+law compute_base_plasma_pure_pow_aux:
+  for +base: Nat
+  for diff: Nat
+  for pow_p: Nat
+  for pf: Nat
+  for pw: Nat
+  for hpos: {Nat.is_lt(0n, diff) == True{} : Bool}
+  {M.compute_base_plasma(False{}, base, 0n, diff, pow_p, pf, pw) == M.BS{0n, base} : M.BaseSplit}
 
-# Law 31: compute_base_plasma_conserves_base
+def compute_base_plasma_pure_pow_aux(base, diff, pow_p, pf, pw, hpos):
+  match diff:
+    case 0n:
+      Arith.absurd({M.compute_base_plasma(False{}, base, 0n, 0n, pow_p, pf, pw) == M.BS{0n, base} : M.BaseSplit},
+        Arith.bool_false_ne_true(hpos))
+    case 1n+_:
+      {==}
+
 law base_plasma_mixed_div_conserves:
   for +denom: Nat
   for +f: Nat
@@ -2062,7 +1647,6 @@ def base_plasma_mixed_div_conserves(denom, f, p, base, heq):
     case 0n:
       {==}
     case 1n+dp:
-      # f <= f + p == 1+dp -> f * base <= (1+dp) * base == base * (1+dp) -> bf <= base -> bf + (base - bf) == base
       h_f_le_d = Equal.trans(Bool, Nat.is_le(f, 1n+dp), Nat.is_le(f, Nat.add(f, p)), True{},
         cong(Nat, Bool, 1n+dp, Nat.add(f, p), y => Nat.is_le(f, y), Equal.sym(Nat, Nat.add(f, p), 1n+dp, heq)),
         Arith.nat_le_add_r(f, p))
@@ -2075,7 +1659,18 @@ def base_plasma_mixed_div_conserves(denom, f, p, base, heq):
       h_bf_le = nat_div_le_of_le_mul(Nat.mul(f, base), base, dp, h_fb_le)
       nat_sub_add_cancel_of_le(base, Nat.div(Nat.mul(f, base), 1n+dp), h_bf_le)
 
-def Laws.compute_base_plasma_conserves_base(base, fused, diff, pow_p, pf, pw):
+law compute_base_plasma_conserves_aux:
+  for +base: Nat
+  for +fused: Nat
+  for +diff: Nat
+  for +pow_p: Nat
+  for +pf: Nat
+  for +pw: Nat
+  {Nat.add(
+     M.bs_bf(M.compute_base_plasma(False{}, base, fused, diff, pow_p, pf, pw)),
+     M.bs_bw(M.compute_base_plasma(False{}, base, fused, diff, pow_p, pf, pw))) == base : Nat}
+
+def compute_base_plasma_conserves_aux(base, fused, diff, pow_p, pf, pw):
   match fused diff:
     case _ 0n:
       Arith.add_zero_r(base)
@@ -2086,7 +1681,6 @@ def Laws.compute_base_plasma_conserves_base(base, fused, diff, pow_p, pf, pw):
       +p = Nat.mul(pow_p, pf)
       base_plasma_mixed_div_conserves(Nat.add(f, p), f, p, base, {==})
 
-# Law 32: compute_base_plasma_mixed_bounds
 law div_floor_bounds:
   for +num: Nat
   for +dp: Nat
@@ -2151,34 +1745,104 @@ def mixed_bounds_div(denom, f, p, base, hpos):
     case 1n+dp:
       div_floor_bounds(Nat.mul(f, base), dp)
 
-def Laws.compute_base_plasma_mixed_bounds(base, fp, dp, pow_p, pf, pw, hpos):
-  +f = Nat.mul(1n+fp, pw)
-  +p = Nat.mul(pow_p, pf)
-  mixed_bounds_div(Nat.add(f, p), f, p, base, hpos)
+law compute_base_plasma_mixed_bounds_aux:
+  for +base: Nat
+  for +fused: Nat
+  for +diff: Nat
+  for +pow_p: Nat
+  for +pf: Nat
+  for +pw: Nat
+  for hf: {Nat.is_lt(0n, fused) == True{} : Bool}
+  for hd: {Nat.is_lt(0n, diff) == True{} : Bool}
+  for hpos: {Nat.is_lt(0n, Nat.add(Nat.mul(fused, pw), Nat.mul(pow_p, pf))) == True{} : Bool}
+  {Nat.is_le(
+     Nat.mul(M.bs_bf(M.compute_base_plasma(False{}, base, fused, diff, pow_p, pf, pw)),
+             Nat.add(Nat.mul(fused, pw), Nat.mul(pow_p, pf))),
+     Nat.mul(Nat.mul(fused, pw), base)) == True{} : Bool}
+  & {Nat.is_lt(
+       Nat.mul(Nat.mul(fused, pw), base),
+       Nat.mul(1n+M.bs_bf(M.compute_base_plasma(False{}, base, fused, diff, pow_p, pf, pw)),
+               Nat.add(Nat.mul(fused, pw), Nat.mul(pow_p, pf)))) == True{} : Bool}
 
-# Law 33: valid_price_monotone_in_fused
-def Laws.valid_price_monotone_in_fused(base, f1, f2, pow_p, pf, pw, scale_b, scale_p, hle, hok):
-  hpv = Arith.nat_add_le_compat_r(Nat.mul(f1, pw), Nat.mul(f2, pw), Nat.mul(pow_p, pf),
-    Arith.nat_mul_le_compat_r(f1, f2, pw, hle))
+def compute_base_plasma_mixed_bounds_aux(base, fused, diff, pow_p, pf, pw, hf, hd, hpos):
+  match fused diff:
+    case 0n d0:
+      Arith.absurd(
+        {Nat.is_le(
+           Nat.mul(M.bs_bf(M.compute_base_plasma(False{}, base, 0n, d0, pow_p, pf, pw)),
+                   Nat.add(Nat.mul(0n, pw), Nat.mul(pow_p, pf))),
+           Nat.mul(Nat.mul(0n, pw), base)) == True{} : Bool}
+        & {Nat.is_lt(
+             Nat.mul(Nat.mul(0n, pw), base),
+             Nat.mul(1n+M.bs_bf(M.compute_base_plasma(False{}, base, 0n, d0, pow_p, pf, pw)),
+                     Nat.add(Nat.mul(0n, pw), Nat.mul(pow_p, pf)))) == True{} : Bool},
+        Arith.bool_false_ne_true(hf))
+    case 1n+fp 0n:
+      Arith.absurd(
+        {Nat.is_le(
+           Nat.mul(M.bs_bf(M.compute_base_plasma(False{}, base, 1n+fp, 0n, pow_p, pf, pw)),
+                   Nat.add(Nat.mul(1n+fp, pw), Nat.mul(pow_p, pf))),
+           Nat.mul(Nat.mul(1n+fp, pw), base)) == True{} : Bool}
+        & {Nat.is_lt(
+             Nat.mul(Nat.mul(1n+fp, pw), base),
+             Nat.mul(1n+M.bs_bf(M.compute_base_plasma(False{}, base, 1n+fp, 0n, pow_p, pf, pw)),
+                     Nat.add(Nat.mul(1n+fp, pw), Nat.mul(pow_p, pf)))) == True{} : Bool},
+        Arith.bool_false_ne_true(hd))
+    case 1n+fp 1n+dp:
+      +f = Nat.mul(1n+fp, pw)
+      +p = Nat.mul(pow_p, pf)
+      mixed_bounds_div(Nat.add(f, p), f, p, base, hpos)
+
+law compute_base_plasma_mixed_zero_denom_aux:
+  for +base: Nat
+  for +fused: Nat
+  for +diff: Nat
+  for +pow_p: Nat
+  for +pf: Nat
+  for +pw: Nat
+  for hf: {Nat.is_lt(0n, fused) == True{} : Bool}
+  for hd: {Nat.is_lt(0n, diff) == True{} : Bool}
+  for hz: {Nat.add(Nat.mul(fused, pw), Nat.mul(pow_p, pf)) == 0n : Nat}
+  {M.compute_base_plasma(False{}, base, fused, diff, pow_p, pf, pw) == M.BS{0n, base} : M.BaseSplit}
+
+def compute_base_plasma_mixed_zero_denom_aux(base, fused, diff, pow_p, pf, pw, hf, hd, hz):
+  match fused diff:
+    case 0n d0:
+      Arith.absurd(
+        {M.compute_base_plasma(False{}, base, 0n, d0, pow_p, pf, pw) == M.BS{0n, base} : M.BaseSplit},
+        Arith.bool_false_ne_true(hf))
+    case 1n+fp 0n:
+      Arith.absurd(
+        {M.compute_base_plasma(False{}, base, 1n+fp, 0n, pow_p, pf, pw) == M.BS{0n, base} : M.BaseSplit},
+        Arith.bool_false_ne_true(hd))
+    case 1n+fp 1n+dp:
+      +f = Nat.mul(1n+fp, pw)
+      +p = Nat.mul(pow_p, pf)
+      cong(Nat, M.BaseSplit, Nat.add(f, p), 0n, d => M.base_plasma_mixed_div(d, f, p, base), hz)
+
+def Laws.compute_base_plasma_spec(base, fused, diff, pow_p, pf, pw):
+  ({==},
+   (compute_base_plasma_pure_fused_aux(base, fused, pow_p, pf, pw),
+    (hdiff => compute_base_plasma_pure_pow_aux(base, diff, pow_p, pf, pw, hdiff),
+     (compute_base_plasma_conserves_aux(base, fused, diff, pow_p, pf, pw),
+      (hf => hd => hz => compute_base_plasma_mixed_zero_denom_aux(base, fused, diff, pow_p, pf, pw, hf, hd, hz),
+       hf => hd => hpos => compute_base_plasma_mixed_bounds_aux(base, fused, diff, pow_p, pf, pw, hf, hd, hpos))))))
+
+# Law 15: valid_price_monotone
+def Laws.valid_price_monotone(base, f1, f2, w1, w2, pf, pw, scale_b, scale_p, hf, hw, hok):
+  hpv = Arith.nat_add_le_compat(
+    Nat.mul(f1, pw), Nat.mul(f2, pw),
+    Nat.mul(w1, pf), Nat.mul(w2, pf),
+    Arith.nat_mul_le_compat_r(f1, f2, pw, hf),
+    Arith.nat_mul_le_compat_r(w1, w2, pf, hw))
   Arith.nat_le_trans(
     M.valid_price_rhs(base, pf, pw, scale_b, scale_p),
-    Nat.mul(M.price_value(f1, pow_p, pf, pw), scale_b),
-    Nat.mul(M.price_value(f2, pow_p, pf, pw), scale_b),
+    Nat.mul(M.price_value(f1, w1, pf, pw), scale_b),
+    Nat.mul(M.price_value(f2, w2, pf, pw), scale_b),
     hok,
-    Arith.nat_mul_le_compat_r(M.price_value(f1, pow_p, pf, pw), M.price_value(f2, pow_p, pf, pw), scale_b, hpv))
+    Arith.nat_mul_le_compat_r(M.price_value(f1, w1, pf, pw), M.price_value(f2, w2, pf, pw), scale_b, hpv))
 
-# Law 34: valid_price_monotone_in_pow
-def Laws.valid_price_monotone_in_pow(base, fused, w1, w2, pf, pw, scale_b, scale_p, hle, hok):
-  hpv = Arith.nat_add_le_compat_l(Nat.mul(fused, pw), Nat.mul(w1, pf), Nat.mul(w2, pf),
-    Arith.nat_mul_le_compat_r(w1, w2, pf, hle))
-  Arith.nat_le_trans(
-    M.valid_price_rhs(base, pf, pw, scale_b, scale_p),
-    Nat.mul(M.price_value(fused, w1, pf, pw), scale_b),
-    Nat.mul(M.price_value(fused, w2, pf, pw), scale_b),
-    hok,
-    Arith.nat_mul_le_compat_r(M.price_value(fused, w1, pf, pw), M.price_value(fused, w2, pf, pw), scale_b, hpv))
-
-# Law 35: valid_price_uses_pre_mul_truncation
+# Law 16: valid_price_uses_pre_mul_truncation
 def Laws.valid_price_uses_pre_mul_truncation(base, fused, pow_p, pf, pw, scale_b, scale_p, heq):
   +rhs = Nat.mul(Nat.div(Nat.mul(scale_b, pf), scale_p), Nat.mul(pw, base))
   Equal.trans(Bool,
@@ -2189,7 +1853,7 @@ def Laws.valid_price_uses_pre_mul_truncation(base, fused, pow_p, pf, pw, scale_b
       x => M.valid_price_cmp(rhs, x), heq),
     Arith.nat_le_refl(rhs))
 
-# Laws 36, 37, 38: HigherPrice order & scale-invariance laws
+# Laws 17, 18: HigherPrice order & scale-invariance laws
 law cmp_swap:
   for a: Nat
   for b: Nat
@@ -2226,15 +1890,6 @@ def cmp_gt_of_price_higher(c, h):
       Arith.absurd({LT{} == GT{} : Cmp},
         Arith.bool_false_ne_true(cong(M.PriceCmp, Bool, M.PriceWorse{}, M.PriceHigher{},
           x => M.price_cmp_eq(x, M.PriceHigher{}), h)))
-
-def Laws.higher_price_irreflexive_and_antisymmetric(pv_a, b_a, pv_b, b_b):
-  p1 = cong(Cmp, M.PriceCmp, Nat.cmp(Nat.mul(pv_a, b_a), Nat.mul(pv_a, b_a)), EQ{},
-    c => M.cmp_to_price_cmp(c), Arith.cmp_refl(Nat.mul(pv_a, b_a)))
-  (p1,
-   h =>
-     hgt = cmp_gt_of_price_higher(Nat.cmp(Nat.mul(pv_a, b_b), Nat.mul(pv_b, b_a)), h)
-     cong(Cmp, M.PriceCmp, Nat.cmp(Nat.mul(pv_b, b_a), Nat.mul(pv_a, b_b)), LT{},
-       c => M.cmp_to_price_cmp(c), cmp_swap(Nat.mul(pv_a, b_b), Nat.mul(pv_b, b_a), hgt)))
 
 law cmp_lt_of_is_lt:
   for c: Cmp
@@ -2437,7 +2092,18 @@ def higher_price_trans_go(b_a, b_c, pv_a, pv_b, bbp, pv_c, hlt_ab, hlt_bc):
         cmp_lt_of_is_lt(Nat.cmp(Nat.mul(pv_c, ba1), Nat.mul(pv_a, bc1)), h_lt_ac))
       cong(Cmp, M.PriceCmp, Nat.cmp(Nat.mul(pv_a, bc1), Nat.mul(pv_c, ba1)), GT{}, c => M.cmp_to_price_cmp(c), hgt)
 
-def Laws.higher_price_transitive(pv_a, b_a, pv_b, bbp, pv_c, b_c, hab, hbc):
+law higher_price_trans_pos:
+  for +pv_a: Nat
+  for +b_a: Nat
+  for +pv_b: Nat
+  for +bbp: Nat
+  for +pv_c: Nat
+  for +b_c: Nat
+  for hab: {M.higher_price(pv_a, b_a, pv_b, 1n+bbp) == M.PriceHigher{} : M.PriceCmp}
+  for hbc: {M.higher_price(pv_b, 1n+bbp, pv_c, b_c) == M.PriceHigher{} : M.PriceCmp}
+  {M.higher_price(pv_a, b_a, pv_c, b_c) == M.PriceHigher{} : M.PriceCmp}
+
+def higher_price_trans_pos(pv_a, b_a, pv_b, bbp, pv_c, b_c, hab, hbc):
   +b_b = {1n+bbp : Nat}
   hlt_ab = cong(Cmp, Bool, Nat.cmp(Nat.mul(pv_b, b_a), Nat.mul(pv_a, b_b)), LT{}, c => Cmp.is_lt(c),
     cmp_swap(Nat.mul(pv_a, b_b), Nat.mul(pv_b, b_a),
@@ -2447,17 +2113,58 @@ def Laws.higher_price_transitive(pv_a, b_a, pv_b, bbp, pv_c, b_c, hab, hbc):
       cmp_gt_of_price_higher(Nat.cmp(Nat.mul(pv_b, b_c), Nat.mul(pv_c, b_b)), hbc)))
   higher_price_trans_go(b_a, b_c, pv_a, pv_b, bbp, pv_c, hlt_ab, hlt_bc)
 
+law higher_price_trans_gen:
+  for +pv_a: Nat
+  for +b_a: Nat
+  for +pv_b: Nat
+  for +b_b: Nat
+  for +pv_c: Nat
+  for +b_c: Nat
+  for hpos: {Nat.is_lt(0n, b_b) == True{} : Bool}
+  for hab: {M.higher_price(pv_a, b_a, pv_b, b_b) == M.PriceHigher{} : M.PriceCmp}
+  for hbc: {M.higher_price(pv_b, b_b, pv_c, b_c) == M.PriceHigher{} : M.PriceCmp}
+  {M.higher_price(pv_a, b_a, pv_c, b_c) == M.PriceHigher{} : M.PriceCmp}
+
+def higher_price_trans_gen(pv_a, b_a, pv_b, b_b, pv_c, b_c, hpos, hab, hbc):
+  match b_b:
+    case 0n:
+      Arith.absurd({M.higher_price(pv_a, b_a, pv_c, b_c) == M.PriceHigher{} : M.PriceCmp},
+        Arith.bool_false_ne_true(hpos))
+    case 1n+bbp:
+      higher_price_trans_pos(pv_a, b_a, pv_b, bbp, pv_c, b_c, hab, hbc)
+
+# Law 17: higher_price_strict_order
+def Laws.higher_price_strict_order(pv_a, b_a, pv_b, b_b, pv_c, b_c):
+  p_irrefl = cong(Cmp, M.PriceCmp, Nat.cmp(Nat.mul(pv_a, b_a), Nat.mul(pv_a, b_a)), EQ{},
+    c => M.cmp_to_price_cmp(c), Arith.cmp_refl(Nat.mul(pv_a, b_a)))
+  (p_irrefl,
+   (h =>
+      hgt = cmp_gt_of_price_higher(Nat.cmp(Nat.mul(pv_a, b_b), Nat.mul(pv_b, b_a)), h)
+      cong(Cmp, M.PriceCmp, Nat.cmp(Nat.mul(pv_b, b_a), Nat.mul(pv_a, b_b)), LT{},
+        c => M.cmp_to_price_cmp(c), cmp_swap(Nat.mul(pv_a, b_b), Nat.mul(pv_b, b_a), hgt)),
+    hpos => hab => hbc => higher_price_trans_gen(pv_a, b_a, pv_b, b_b, pv_c, b_c, hpos, hab, hbc)))
+
 # =============================================================================
-# Section 5: Euclidean NextResourcePrice Control Law (Laws 39-47)
+# Section 5: Euclidean NextResourcePrice Control Law (Laws 19-21)
 # =============================================================================
 
-# Law 39: next_price_exact_target_noop
-def Laws.next_price_exact_target_noop(p, t, max_pct, denom, min_price):
+# Helpers for NextResourcePrice bounds, direction & negative FloorDiv step-down
+law next_price_noop_aux:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for denom: Nat
+  for min_price: Nat
+  for heq: {u == t : Nat}
+  {M.next_resource_price(p, u, t, max_pct, denom, min_price) == p : Nat}
+
+def next_price_noop_aux(p, u, t, max_pct, denom, min_price, heq):
+  %Equal.sym(Nat, u, t, heq) : {M.next_resource_price(p, _, t, max_pct, denom, min_price) == p : Nat}
   %sym_t(Nat.is_eq(t, t), Arith.nat_eq_refl(t)) : {
     M.next_price_dispatch(_, p, t, t, max_pct, denom, min_price) == p : Nat}
   {==}
 
-# Law 40: next_price_never_below_min_floor
 law next_price_floor_step:
   for eqb: Bool
   for +p: Nat
@@ -2478,11 +2185,19 @@ def next_price_floor_step(eqb, p, u, t, max_pct, denom, min_price, hp):
       clamped = M.next_price_clamp_max(M.next_price_clamp_min(p1, M.next_price_pmin(p, max_pct)), M.next_price_pmax(p, max_pct))
       nat_max_ge_l(min_price, clamped)
 
-def Laws.next_price_never_below_min_floor(p, u, t, max_pct, denom, min_price, hp):
-  next_price_floor_step(Nat.is_eq(u, t), p, u, t, max_pct, denom, min_price, hp)
+law next_price_up_pmax_aux:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for denom: Nat
+  for +min_price: Nat
+  for hgt: {Nat.is_lt(t, u) == True{} : Bool}
+  {Nat.is_le(
+     M.next_resource_price(p, u, t, max_pct, denom, min_price),
+     M.nat_max(min_price, M.next_price_pmax(p, max_pct))) == True{} : Bool}
 
-# Law 41: next_price_step_up_bounded_by_pmax
-def Laws.next_price_step_up_bounded_by_pmax(p, u, t, max_pct, denom, min_price, hgt):
+def next_price_up_pmax_aux(p, u, t, max_pct, denom, min_price, hgt):
   hne = nat_eq_false_of_gt(u, t, hgt)
   %sym_f(Nat.is_eq(u, t), hne) : {
     Nat.is_le(M.next_price_dispatch(_, p, u, t, max_pct, denom, min_price),
@@ -2495,8 +2210,20 @@ def Laws.next_price_step_up_bounded_by_pmax(p, u, t, max_pct, denom, min_price, 
     Arith.nat_le_refl(min_price),
     nat_min_le_r(M.next_price_clamp_min(p1, p_min), p_max))
 
-# Law 42: next_price_step_down_bounded_by_pmin
-def Laws.next_price_step_down_bounded_by_pmin(p, u, t, max_pct, denom, min_price, hlt, hord):
+law next_price_down_pmin_aux:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for denom: Nat
+  for +min_price: Nat
+  for hlt: {Nat.is_lt(u, t) == True{} : Bool}
+  for hord: {Nat.is_le(M.next_price_pmin(p, max_pct), M.next_price_pmax(p, max_pct)) == True{} : Bool}
+  {Nat.is_le(
+     M.nat_max(min_price, M.next_price_pmin(p, max_pct)),
+     M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool}
+
+def next_price_down_pmin_aux(p, u, t, max_pct, denom, min_price, hlt, hord):
   hne = nat_eq_false_of_lt(u, t, hlt)
   %sym_f(Nat.is_eq(u, t), hne) : {
     Nat.is_le(M.nat_max(min_price, M.next_price_pmin(p, max_pct)),
@@ -2509,8 +2236,18 @@ def Laws.next_price_step_down_bounded_by_pmin(p, u, t, max_pct, denom, min_price
   nat_max_mono(min_price, min_price, p_min, M.next_price_clamp_max(M.next_price_clamp_min(p1, p_min), p_max),
     Arith.nat_le_refl(min_price), h_ge_pmin)
 
-# Law 43: next_price_step_up_never_decreases
-def Laws.next_price_step_up_never_decreases(p, u, t, max_pct, denom, min_price, hgt, hle_max):
+law next_price_up_ge_aux:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for +denom: Nat
+  for +min_price: Nat
+  for hgt: {Nat.is_lt(t, u) == True{} : Bool}
+  for hle_max: {Nat.is_le(p, M.next_price_pmax(p, max_pct)) == True{} : Bool}
+  {Nat.is_le(p, M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool}
+
+def next_price_up_ge_aux(p, u, t, max_pct, denom, min_price, hgt, hle_max):
   dup_k(Bool, Nat.is_lt(t, u), True{},
     {Nat.is_le(p, M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool}, hgt)(hg1 => hg2 =>
       hne = nat_eq_false_of_gt(u, t, hg1)
@@ -2531,24 +2268,12 @@ def Laws.next_price_step_up_never_decreases(p, u, t, max_pct, denom, min_price, 
         h_p_le_c2,
         nat_max_ge_r(min_price, M.next_price_clamp_max(M.next_price_clamp_min(p1, p_min), p_max))))
 
-# Helper for negative floor_div step-down
-law neg_of_nat_pos:
-  for x: Nat
-  for b: Nat
-  {M.next_price_neg_div(Arith.Int.neg_of_nat(1n+x), b) == Arith.Int.neg_of_nat(Arith.ceil_div(1n+x, b)) : Arith.Int}
-
-def neg_of_nat_pos(x, b):
-  {==}
-
 law ceil_div_pos_ge_one:
   for +x: Nat
   for +bp: Nat
   {Nat.is_lt(0n, Arith.ceil_div(1n+x, 1n+bp)) == True{} : Bool}
 
 def ceil_div_pos_ge_one(x, bp):
-  # ceil_div(1+x, 1+bp) = Nat.div(x + (1+bp), 1+bp) = Nat.div(1 + (x + bp), 1+bp) >= 1 because 1+bp <= 1 + (x + bp)!
-  # Wait: check definition of Arith.ceil_div(a, b) = Nat.div(Nat.add(a, Nat.sub(b, 1n)), b)
-  # For a = 1+x, b = 1+bp: Nat.add(1+x, bp) >= 1+bp!
   +d = {1n+bp : Nat}
   +num = Nat.add(1n+x, bp)
   h_d_le_num = Equal.trans(Bool,
@@ -2650,8 +2375,19 @@ def step_down_p1_le_p(p, u, t, denom):
       d => Nat.is_le(M.int_add_nat_clamp0(p, d), p), e2),
     int_add_clamp0_neg_le(p, c2))
 
-# Law 44: next_price_step_down_never_increases
-def Laws.next_price_step_down_never_increases(p, u, t, max_pct, denom, min_price, hlt, hmin, hpmin):
+law next_price_down_le_aux:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for +denom: Nat
+  for +min_price: Nat
+  for hlt: {Nat.is_lt(u, t) == True{} : Bool}
+  for hmin: {Nat.is_le(min_price, p) == True{} : Bool}
+  for hpmin: {Nat.is_le(M.next_price_pmin(p, max_pct), p) == True{} : Bool}
+  {Nat.is_le(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool}
+
+def next_price_down_le_aux(p, u, t, max_pct, denom, min_price, hlt, hmin, hpmin):
   dup_k(Bool, Nat.is_lt(u, t), True{},
     {Nat.is_le(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool}, hlt)(hl1 => hl2 =>
       hne = nat_eq_false_of_lt(u, t, hl1)
@@ -2670,7 +2406,7 @@ def Laws.next_price_step_down_never_increases(p, u, t, max_pct, denom, min_price
         nat_min_le_l(M.next_price_clamp_min(p1, p_min), p_max), h_c1_le_p)
       nat_max_lub(min_price, M.next_price_clamp_max(M.next_price_clamp_min(p1, p_min), p_max), p, hmin, h_c2_le_p))
 
-# Law 46: next_price_exact_step_down_formula (proved right before Law 45 so Law 45 uses it!)
+# Law 20: next_price_exact_step_down_formula (proved before Law 19 so Law 19 uses it)
 def Laws.next_price_exact_step_down_formula(pp, u, tp, dp, hlt):
   +p = {1n+pp : Nat}
   +t = {1n+tp : Nat}
@@ -2696,7 +2432,6 @@ def Laws.next_price_exact_step_down_formula(pp, u, tp, dp, hlt):
       x => M.int_add_nat_clamp0(p, x), e2),
     int_add_clamp0_neg_of_nat(p, c2))
 
-# Law 45: next_price_step_down_strict_decrease_above_floor
 law ceil_div_pos_of_pos:
   for a: Nat
   for +bp: Nat
@@ -2723,7 +2458,19 @@ def nat_sub_lt_of_pos(ap, b, hb):
     case 1n+bp:
       nat_sub_lt_self(ap, bp)
 
-def Laws.next_price_step_down_strict_decrease_above_floor(pp, u, tp, max_pct, dp, min_price, hlt, hmin, hpmin):
+law next_price_down_strict_pos:
+  for +pp: Nat
+  for +u: Nat
+  for +tp: Nat
+  for +max_pct: Nat
+  for +dp: Nat
+  for +min_price: Nat
+  for hlt: {Nat.is_lt(u, 1n+tp) == True{} : Bool}
+  for hmin: {Nat.is_lt(min_price, 1n+pp) == True{} : Bool}
+  for hpmin: {Nat.is_lt(M.next_price_pmin(1n+pp, max_pct), 1n+pp) == True{} : Bool}
+  {Nat.is_lt(M.next_resource_price(1n+pp, u, 1n+tp, max_pct, 1n+dp, min_price), 1n+pp) == True{} : Bool}
+
+def next_price_down_strict_pos(pp, u, tp, max_pct, dp, min_price, hlt, hmin, hpmin):
   +p = {1n+pp : Nat}
   +t = {1n+tp : Nat}
   +d = {1n+dp : Nat}
@@ -2760,7 +2507,79 @@ def Laws.next_price_step_down_strict_decrease_above_floor(pp, u, tp, max_pct, dp
                 nat_min_le_l(M.next_price_clamp_min(p1, p_min), p_max), h_c1_lt)
               nat_max_lt(min_price, M.next_price_clamp_max(M.next_price_clamp_min(p1, p_min), p_max), p, hmin, h_c2_lt))))
 
-# Law 47: next_price_step_up_monotone_in_usage
+law next_price_down_strict_gen:
+  for +p: Nat
+  for +u: Nat
+  for +t: Nat
+  for +max_pct: Nat
+  for +denom: Nat
+  for +min_price: Nat
+  for hlt: {Nat.is_lt(u, t) == True{} : Bool}
+  for hdpos: {Nat.is_lt(0n, denom) == True{} : Bool}
+  for hmin: {Nat.is_lt(min_price, p) == True{} : Bool}
+  for hpmin: {Nat.is_lt(M.next_price_pmin(p, max_pct), p) == True{} : Bool}
+  {Nat.is_lt(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool}
+
+def next_price_down_strict_gen(p, u, t, max_pct, denom, min_price, hlt, hdpos, hmin, hpmin):
+  match p t denom:
+    case 0n t0 d0:
+      Arith.absurd({Nat.is_lt(M.next_resource_price(0n, u, t0, max_pct, d0, min_price), 0n) == True{} : Bool},
+        nat_lt_zero_absurd(min_price, hmin))
+    case 1n+pp 0n d0:
+      Arith.absurd({Nat.is_lt(M.next_resource_price(1n+pp, u, 0n, max_pct, d0, min_price), 1n+pp) == True{} : Bool},
+        nat_lt_zero_absurd(u, hlt))
+    case 1n+pp 1n+tp 0n:
+      Arith.absurd({Nat.is_lt(M.next_resource_price(1n+pp, u, 1n+tp, max_pct, 0n, min_price), 1n+pp) == True{} : Bool},
+        Arith.bool_false_ne_true(hdpos))
+    case 1n+pp 1n+tp 1n+dp:
+      next_price_down_strict_pos(pp, u, tp, max_pct, dp, min_price, hlt, hmin, hpmin)
+
+# Law 19: next_price_bounds_and_direction
+def Laws.next_price_bounds_and_direction(p, u, t, max_pct, denom, min_price):
+  (heq => next_price_noop_aux(p, u, t, max_pct, denom, min_price, heq),
+   (hp => next_price_floor_step(Nat.is_eq(u, t), p, u, t, max_pct, denom, min_price, hp),
+    (hgt =>
+       dup_k(Bool, Nat.is_lt(t, u), True{},
+         {Nat.is_le(
+            M.next_resource_price(p, u, t, max_pct, denom, min_price),
+            M.nat_max(min_price, M.next_price_pmax(p, max_pct))) == True{} : Bool}
+         & ({Nat.is_le(p, M.next_price_pmax(p, max_pct)) == True{} : Bool} ->
+            {Nat.is_le(p, M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool}),
+         hgt)(hg1 => hg2 =>
+           (next_price_up_pmax_aux(p, u, t, max_pct, denom, min_price, hg1),
+            hle_max => next_price_up_ge_aux(p, u, t, max_pct, denom, min_price, hg2, hle_max))),
+     hlt =>
+       dup_k(Bool, Nat.is_lt(u, t), True{},
+         ({Nat.is_le(M.next_price_pmin(p, max_pct), M.next_price_pmax(p, max_pct)) == True{} : Bool} ->
+          {Nat.is_le(
+             M.nat_max(min_price, M.next_price_pmin(p, max_pct)),
+             M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool})
+         & ({Nat.is_le(min_price, p) == True{} : Bool} ->
+            {Nat.is_le(M.next_price_pmin(p, max_pct), p) == True{} : Bool} ->
+            {Nat.is_le(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool})
+         & ({Nat.is_lt(0n, denom) == True{} : Bool} ->
+            {Nat.is_lt(min_price, p) == True{} : Bool} ->
+            {Nat.is_lt(M.next_price_pmin(p, max_pct), p) == True{} : Bool} ->
+            {Nat.is_lt(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool}),
+         hlt)(hl1 => hl23 =>
+           dup_k(Bool, Nat.is_lt(u, t), True{},
+             ({Nat.is_le(M.next_price_pmin(p, max_pct), M.next_price_pmax(p, max_pct)) == True{} : Bool} ->
+              {Nat.is_le(
+                 M.nat_max(min_price, M.next_price_pmin(p, max_pct)),
+                 M.next_resource_price(p, u, t, max_pct, denom, min_price)) == True{} : Bool})
+             & ({Nat.is_le(min_price, p) == True{} : Bool} ->
+                {Nat.is_le(M.next_price_pmin(p, max_pct), p) == True{} : Bool} ->
+                {Nat.is_le(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool})
+             & ({Nat.is_lt(0n, denom) == True{} : Bool} ->
+                {Nat.is_lt(min_price, p) == True{} : Bool} ->
+                {Nat.is_lt(M.next_price_pmin(p, max_pct), p) == True{} : Bool} ->
+                {Nat.is_lt(M.next_resource_price(p, u, t, max_pct, denom, min_price), p) == True{} : Bool}),
+             hl23)(hl2 => hl3 =>
+               (hord => next_price_down_pmin_aux(p, u, t, max_pct, denom, min_price, hl1, hord),
+                (hmin => hpmin => next_price_down_le_aux(p, u, t, max_pct, denom, min_price, hl2, hmin, hpmin),
+                 hdpos => hmin => hpmin => next_price_down_strict_gen(p, u, t, max_pct, denom, min_price, hl3, hdpos, hmin, hpmin))))))))
+
+# Law 21: next_price_step_up_monotone_in_usage
 def Laws.next_price_step_up_monotone_in_usage(p, u1, u2, tp, max_pct, dp, min_price, h1, h12):
   +t = {1n+tp : Nat}
   +d = {1n+dp : Nat}
@@ -2814,87 +2633,42 @@ def Laws.next_price_step_up_monotone_in_usage(p, u1, u2, tp, max_pct, dp, min_pr
                     Arith.nat_le_refl(min_price), h_c2)))))
 
 # =============================================================================
-# Section 6: DynamicPlasmaSpork Gates, PlasmaVariables & End-to-End Story (Laws 48-54)
+# Section 6: DynamicPlasmaSpork Gates & PlasmaVariables (Laws 22-24)
 # =============================================================================
 
-# Law 48: spork_inactive_at_height_one
-def Laws.spork_inactive_at_height_one(rec):
-  ({==}, {==})
+# Law 22: spork_activation_iff_and_delay
+law spork_active_iff:
+  for h: Nat
+  for act: Bool
+  for eh: Nat
+  {M.is_spork_active(h, M.Spork{act, eh}) ==
+   Bool.and(act, Bool.and(Nat.is_le(2n, h), Nat.is_le(eh, h))) : Bool}
 
-# Law 49: spork_inactive_when_unactivated
-def Laws.spork_inactive_when_unactivated(h, eh):
-  match h:
-    case 0n:
+def spork_active_iff(h, act, eh):
+  match h act:
+    case 0n False{}:
       {==}
-    case 1n+0n:
+    case 0n True{}:
       {==}
-    case 1n+1n+_:
+    case 1n+0n False{}:
       {==}
-
-# Law 50: spork_activation_delay_exact
-law spork_delay_lt_inactive:
-  for q: Nat
-  for +cur_h: Nat
-  for hlt: {Nat.is_lt(q, Nat.add(cur_h, 6n)) == True{} : Bool}
-  {M.is_spork_active(q, M.Spork{True{}, Nat.add(cur_h, 6n)}) == False{} : Bool}
-
-def spork_delay_lt_inactive(q, cur_h, hlt):
-  match q:
-    case 0n:
+    case 1n+0n True{}:
       {==}
-    case 1n+0n:
+    case 1n+1n+_ False{}:
       {==}
-    case 1n+1n+qp:
-      Arith.nat_le_false_of_lt(2n+qp, Nat.add(cur_h, 6n), hlt)
+    case 1n+1n+hp True{}:
+      cong(Bool, Bool, True{}, Nat.is_le(0n, hp),
+        b => Bool.and(b, Nat.is_le(eh, 2n+hp)),
+        Equal.sym(Bool, Nat.is_le(0n, hp), True{}, Arith.nat_le_zero(hp)))
 
-law spork_delay_ge_active:
-  for q: Nat
-  for +cur_h: Nat
-  for hle: {Nat.is_le(Nat.add(cur_h, 6n), q) == True{} : Bool}
-  {M.is_spork_active(q, M.Spork{True{}, Nat.add(cur_h, 6n)}) == True{} : Bool}
+def Laws.spork_activation_iff_and_delay(h, act, eh, cur_h):
+  (spork_active_iff(h, act, eh), ({==}, {==}))
 
-def spork_delay_ge_active(q, cur_h, hle):
-  match q:
-    case 0n:
-      h60 = Arith.nat_le_trans(6n, Nat.add(cur_h, 6n), 0n,
-        Equal.trans(Bool, Nat.is_le(6n, Nat.add(cur_h, 6n)), Nat.is_le(6n, Nat.add(6n, cur_h)), True{},
-          cong(Nat, Bool, Nat.add(cur_h, 6n), Nat.add(6n, cur_h), y => Nat.is_le(6n, y), Arith.add_comm(cur_h, 6n)),
-          Arith.nat_le_add_r(6n, cur_h)), hle)
-      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(h60))
-    case 1n+0n:
-      h61 = Arith.nat_le_trans(6n, Nat.add(cur_h, 6n), 1n,
-        Equal.trans(Bool, Nat.is_le(6n, Nat.add(cur_h, 6n)), Nat.is_le(6n, Nat.add(6n, cur_h)), True{},
-          cong(Nat, Bool, Nat.add(cur_h, 6n), Nat.add(6n, cur_h), y => Nat.is_le(6n, y), Arith.add_comm(cur_h, 6n)),
-          Arith.nat_le_add_r(6n, cur_h)), hle)
-      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(h61))
-    case 1n+1n+_:
-      hle
-
-def Laws.spork_activation_delay_exact(cur_h, eh0, q):
-  ({==}, ({==}, (hlt => spork_delay_lt_inactive(q, cur_h, hlt), hle => spork_delay_ge_active(q, cur_h, hle))))
-
-# Law 51: spork_activation_irreversible
+# Law 23: spork_activation_irreversible
 def Laws.spork_activation_irreversible(cur_h, eh):
   ({==}, {==})
 
-# Law 52: spork_active_monotone_in_height
-def Laws.spork_active_monotone_in_height(rec, h1, h2, hle, hact):
-  match rec h1 h2:
-    case _ 0n _:
-      Arith.absurd({M.is_spork_active(h2, rec) == True{} : Bool}, Arith.bool_false_ne_true(hact))
-    case _ 1n+0n _:
-      Arith.absurd({M.is_spork_active(h2, rec) == True{} : Bool}, Arith.bool_false_ne_true(hact))
-    case M.Spork{act, eh} 1n+1n+h1p 0n:
-      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(hle))
-    case M.Spork{act, eh} 1n+1n+h1p 1n+0n:
-      Arith.absurd({False{} == True{} : Bool}, Arith.bool_false_ne_true(hle))
-    case M.Spork{act, +eh} 1n+1n+h1p 1n+1n+h2p:
-      and_k(act, M.spork_height_le_check(eh, 2n+h1p),
-        {Bool.and(act, M.spork_height_le_check(eh, 2n+h2p)) == True{} : Bool}, hact)(ha => heh =>
-          Arith.bool_and_intro(act, M.spork_height_le_check(eh, 2n+h2p), ha,
-            Arith.nat_le_trans(eh, 2n+h1p, 2n+h2p, heh, hle)))
-
-# Law 53: plasma_vars_valid_implies_target_sum_le_max_base
+# Law 24: plasma_vars_valid_implies_target_sum_le_max_base
 def Laws.plasma_vars_valid_implies_target_sum_le_max_base(min_mb, max_mb, mb, ft, pt, mp, dn, hok):
   +c_mb = Bool.and(Nat.is_le(min_mb, mb), Nat.is_le(mb, max_mb))
   +c_ft = Bool.and(Nat.is_le(1n, ft), Nat.is_le(ft, mb))
@@ -2936,7 +2710,3 @@ def Laws.plasma_vars_valid_implies_target_sum_le_max_base(min_mb, max_mb, mb, ft
                       h_mp_le = Arith.bool_and_elim_r(Nat.is_le(1n, mp), Nat.is_le(mp, 100n), h_mp)
                       h_dn_le = Arith.bool_and_elim_r(Nat.is_le(1n, dn), Nat.is_le(dn, 100n), h_dn)
                       (h_sum, (h_ft1, (h_pt1, (h_mp_le, h_dn_le)))))))))
-
-# Law 54: plasma_end_to_end_story
-def Laws.plasma_end_to_end_story():
-  ({==}, ({==}, {==}))

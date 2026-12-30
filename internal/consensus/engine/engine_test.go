@@ -8,14 +8,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 type testPillarSpec struct {
@@ -310,9 +310,9 @@ func TestLegacyDposV1VerifySealHistoricalWeightsAndEpochProviders(t *testing.T) 
 			t.Fatalf("VerifySeal(off-grid +%ds) err = %v, want ErrMProducerInvalid", off, err)
 		}
 	}
-	// 4. Pre-genesis timestamp -> ErrMProducerInvalid.
-	if err := dpos.VerifySeal(ms, &nom.Momentum{Height: 5, TimestampUnix: T0 - 1, PublicKey: validPub}); !errors.Is(err, ErrMProducerInvalid) {
-		t.Fatalf("VerifySeal(pre-genesis) err = %v, want ErrMProducerInvalid", err)
+	// 4. Pre-genesis timestamp -> ErrElectionBeforeGenesis (non-validation error, matching go-zenon).
+	if err := dpos.VerifySeal(ms, &nom.Momentum{Height: 5, TimestampUnix: T0 - 1, PublicKey: validPub}); !errors.Is(err, election.ErrElectionBeforeGenesis) || errors.Is(err, ErrMProducerInvalid) {
+		t.Fatalf("VerifySeal(pre-genesis) err = %v, want ErrElectionBeforeGenesis (not ErrMProducerInvalid)", err)
 	}
 	// 5. Bad Ed25519 pubkey lengths (0, 31, 33) -> ErrMProducerInvalid (PR #350).
 	for _, badLen := range []int{0, 31, 33} {

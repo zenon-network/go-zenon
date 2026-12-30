@@ -5,16 +5,16 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type stakeTestCtx struct {
@@ -163,11 +163,11 @@ func TestStakeWeightingAndPreVsPostDPCancel(t *testing.T) {
 		}
 	}
 
-	// Early Cancel -> RevokeNotDue.
+	// Early Cancel -> ErrRevokeNotDue.
 	cancel1Data, _ := stake.ABI().PackMethod("Cancel", id1)
 	ctx.frontier.TimestampUnix = t0 + uint64(month) - 1
-	if _, err := cancelM.ReceiveBlock(ctx, &nom.AccountBlock{Address: user, Data: cancel1Data}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("early Cancel = %v, want RevokeNotDue", err)
+	if _, err := cancelM.ReceiveBlock(ctx, &nom.AccountBlock{Address: user, Data: cancel1Data}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("early Cancel = %v, want ErrRevokeNotDue", err)
 	}
 
 	// Cancel at exact ExpirationTime -> succeeds, refunds 10 ZNN, sets Amount=0, RevokeTime=now (entry NOT deleted!).
@@ -404,5 +404,52 @@ func TestListStakeEntriesByAddressBoundedPrefix(t *testing.T) {
 	empty, err := stake.ListStakeEntriesByAddress(spy, unseenAddr)
 	if err != nil || len(empty) != 0 || len(spy.visitedKeys) != 0 {
 		t.Fatalf("unseenAddr: empty=%d visited=%d err=%v, want 0/0/nil", len(empty), len(spy.visitedKeys), err)
+	}
+}
+
+func TestStakeWeightedAmountOverflowPolicy(t *testing.T) {
+	t.Parallel()
+
+	params := common.AlphanetParams()
+	c := stake.NewContract(params)
+	stakeM, _ := c.GetMethod(stake.SelectorStake)
+	user := types.Address{0x00, 0x91}
+	dur12 := 12 * params.Config().StakeTimeUnitSec
+	data12, err := stake.ABI().PackMethod("Stake", dur12)
+	if err != nil {
+		t.Fatalf("PackMethod Stake: %v", err)
+	}
+
+	// 2^255 - 1 is within signed-255 max amount, while (21 * (2^255 - 1)) / 10 >= 2^256.
+	max255 := common.Uint256{^uint64(0), ^uint64(0), ^uint64(0), (uint64(1) << 63) - 1}
+	wantWrapped, ov, err := max255.MulDivWrap(common.FromUint64(21), common.FromUint64(10))
+	if err != nil || !ov {
+		t.Fatalf("expected (21 * (2^255-1)) / 10 to overflow Uint256, got ov=%v err=%v", ov, err)
+	}
+
+	blk := &nom.AccountBlock{
+		Hash:          types.Hash{0x91},
+		Address:       user,
+		TokenStandard: types.ZnnTokenStandard,
+		Amount:        max255,
+		Data:          data12,
+	}
+
+	// Both pre- and post-DynamicPlasmaSpork, Stake weighted amount wraps mod 2^256 (matching go-zenon PR #359).
+	if gotFn, err := stake.ComputeWeightedAmount(max255, 12); err != nil || gotFn != wantWrapped {
+		t.Fatalf("ComputeWeightedAmount(2^255-1, 12) = (%s, %v), want (%s, nil)", gotFn, err, wantWrapped)
+	}
+	for _, hardened := range []bool{false, true} {
+		ctx := newStakeTestCtx(100, 1_700_000_000, params)
+		if hardened {
+			ctx.sporks[types.DynamicPlasmaSpork] = true
+		}
+		if _, err := stakeM.ReceiveBlock(ctx, blk); err != nil {
+			t.Fatalf("Stake weighted overflow (hardened=%v) = %v, want wrap nil", hardened, err)
+		}
+		info, err := stake.GetStakeInfo(ctx, user, types.Hash{0x91})
+		if err != nil || info.WeightedAmount != wantWrapped {
+			t.Fatalf("WeightedAmount (hardened=%v) = (%s, %v), want %s", hardened, info.WeightedAmount, err, wantWrapped)
+		}
 	}
 }

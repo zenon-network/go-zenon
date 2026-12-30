@@ -18,16 +18,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/swap"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 const (
@@ -1916,7 +1916,7 @@ func writtenBridgeSwapScenarios() []bridgeSwapScenario {
 				"br_unwrap 1 9 0 10 30 0", // to be revoked -> Ok
 				"br_redeem 0 7 0 20 5",    // halted -> ErrHalted
 				"br_redeem 1 99 0 20 5",   // missing -> ErrMissing
-				"br_redeem 1 7 0 9 5",     // frontier < reg -> ErrDelayNotElapsed (Fault #2!)
+				"br_redeem 1 7 0 10 5",    // frontier == reg (0 elapsed < 5) -> ErrDelayNotElapsed (Fault #2!)
 				"br_redeem 1 7 0 14 5",    // frontier < reg+delay -> ErrDelayNotElapsed (Fault #2!)
 				"br_redeem 1 7 0 15 5",    // exact reg+delay -> Ok (paid=60, locked=40)
 				"br_redeem 1 7 0 20 5",    // already redeemed -> ErrAlreadyRedeemed

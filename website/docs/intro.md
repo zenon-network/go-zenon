@@ -16,20 +16,20 @@ sidebar_position: 1
 ## Why `go-zenon-v1`?
 
 - **Multi-Core Sync & Storage Architecture:** Replaces single-threaded `goleveldb` with **CockroachDB `pebble/v2`** (multi-threaded compactions, 10-bit split-block Bloom filters, sharded block cache, lock-free MVCC `*pebble.Snapshot` reads, and `SyncWrites: true` crash durability) paired with a zero-allocation `FlatOverlay` and a **4-stage concurrent sync pipeline**.
-- **Hand-Rolled Pure-Go Cryptography (4 Direct Dependencies):** Only **4 direct dependencies** in `go.mod` (`cockroachdb/pebble/v2`, `go-libp2p`, `go-libp2p-kad-dht`, `go-multiaddr`). All consensus-critical cryptography (`SHA3-256`, `Keccak-256`, `RIPEMD-160`, `Ed25519`, `secp256k1`, `BIP-340 Schnorr`, `Bech32`/`Bech32m`, `GoRandV1` with all 607 taps) and codecs (`Protobuf`, `RLP`, `JSON`, `Zenon ABI`) are hand-rolled on Go's standard library.
+- **Hand-Rolled Pure-Go Consensus Cryptography (6 Direct Dependencies):** Only **6 direct dependencies** in `go.mod` (`cockroachdb/pebble/v2`, `go-libp2p`, `go-libp2p-kad-dht`, `go-multiaddr`, `golang.org/x/crypto` for non-consensus wallet keyfile Argon2id, plus `dcrec/secp256k1/v4` for CI differential testing in `test/cryptodiff`). Consensus-critical cryptography (`SHA3-256`, `Keccak-256`, `RIPEMD-160`, Edwards25519 torsion checks, `secp256k1`, `BIP-340 Schnorr`, `Bech32`/`Bech32m`, `GoRandV1` with all 607 taps) and codecs (`Protobuf`, `RLP`, `JSON`, `Zenon ABI`) are hand-rolled on Go's standard library (with `crypto/ed25519`, `crypto/sha256`, and `crypto/sha512` from stdlib).
 - **Pluggable Consensus Seam (Narwhal & Tusk Ready):** `LegacyDposV1` sits behind `ConsensusSwitcher` and explicit engine interfaces in `internal/consensus`, isolating future DAG/BFT upgrades from the VM, embedded contracts, storage layer, and RPC server.
-- **Four Layers of Verification:** Independently verified via live Alphanet genesis-to-tip sync (`14.77M+` momentums, `2,096,937` consecutive 3-way local hashes = `0` diffs), **11 Bend 2.0.40 + Lean 4.34.0 formal suites** (`300` laws, `1,662` proofs, `195` mutants, `48` Go `-overlay` faults), **`52.67M+` native Go fuzz executions**, and **10-phase 6-node mixed-validator adversarial fuzzing** (both 2-way and unbroken 3-way `go-zenon + go-zenon-v1 + zenon-rs`).
+- **Four Layers of Verification:** Independently verified via live Alphanet genesis-to-tip sync (`14.77M+` momentums, `2,096,937` consecutive 3-way local hashes = `0` diffs), **11 Bend 2.0.40 + Lean 4.34.0 formal suites** (`163` laws, `1,709` proofs, `196` mutants, `48` Go `-overlay` faults), **`52.67M+` native Go fuzz executions**, and **10-phase 6-node mixed-validator adversarial fuzzing** (both 2-way and unbroken 3-way `go-zenon + go-zenon-v1 + zenon-rs`).
 
 ## Feature & Parity Matrix
 
 | Subsystem | Coverage | Notes |
 |---|---|---|
-| **P2P Transports** | DevP2P/RLPx + libp2p (`/znn/eth/1`, `/znn/kad/1.0.0`) | Live `Libp2pSpork` cutover and direct `"P2PBackend": "libp2p"` cold joins |
+| **P2P Transports** | DevP2P/RLPx + libp2p (`/znn/eth/1`, `/znn/eth/1/tiebreak`, `/znn/kad/1.0.0`) | Live `Libp2pSpork` cutover and direct `"P2PBackend": "libp2p"` cold joins |
 | **Storage Engine** | CockroachDB `pebble/v2` + `FlatOverlay` + `HotStateCache` | `SyncWrites: true` crash durability on canonical `nom` DB (`SIGKILL`-verified) |
 | **Embedded Contracts** | `12 / 12` | Plasma, Pillar, Token, Sentinel, Swap, Stake, Accelerator, Spork, HTLC, PTLC, Bridge, Liquidity |
 | **Sporks** | `8 / 8` | Accelerator, HTLC, Bridge & Liquidity, Libp2p, Dynamic Plasma, PTLC, Embedded Refund, Epoch Reward Terms |
-| **JSON-RPC & WS** | HTTP `35997`, WebSocket `35998` | 15 namespaces / 78 methods + `ledger.subscribe` streaming parity |
-| **Binaries & FFI** | `znnd`, `libznn`, `devnet-keygen`, `genesishash`, `mixed-testnet-fuzzer` | Drop-in CLI flags, `config.json` schema, and `libznn` C-ABI parity |
+| **JSON-RPC & WS** | HTTP `35997`, WebSocket `35998` | 15 namespaces / 82 methods + `ledger.subscribe` streaming parity |
+| **Binaries & FFI** | `znnd`, `libznn`, `devnet-keygen`, `genesishash`, `plasma-setvars`, `mixed-testnet-fuzzer` | Drop-in CLI flags, `znnd rollback`, `config.json` schema, and `libznn` C-ABI parity |
 
 ## Where to Go Next
 
@@ -39,5 +39,5 @@ sidebar_position: 1
 - **[Pebble v2 & Sync Pipeline](./architecture/storage-and-pipeline)** — Deep dive into `VersionedStore`, `FlatOverlay`, and the 4-stage pipeline.
 - **[Why `go-zenon-v1` Beats `zenon-rs` 4.5×–7×](./developers/go-zenon-v1-vs-zenon-rs-architecture)** — TL;DR & deep LLM refactoring blueprint for bringing this architecture to `zenon-rs`.
 - **[Clean-Room Validator Rewrite Spec (`spec/01`–`10`)](/spec/01-PERFORMANCE-FORENSICS)** — Complete 10-chapter clean-room specification (crypto, codecs, storage keys, consensus, VM, 12 embedded contracts, P2P, Bend proofs, and 24-WP playbook) used to rewrite the validator from scratch.
-- **[Bend 2.0.40 Formal Verification](./verification/bend-formal-verification)** — Run the 300 laws, 1,662 proofs, 195 mutants, and 48 Go `-overlay` faults.
+- **[Bend 2.0.40 Formal Verification](./verification/bend-formal-verification)** — Run the 163 laws, 1,709 proofs, 196 mutants, and 48 Go `-overlay` faults.
 - **[Mixed-Validator Fuzzing](./verification/mixed-testnet-fuzzing)** — Reproduce the 2-way and 3-way 6-node adversarial consensus-split testbed.

@@ -1,6 +1,6 @@
 # 03 — Hand-Rolled Consensus Cryptography, Core Types, Wire Codecs & Storage Keys
 
-This document provides the complete, self-contained mathematical and byte-level specification required to implement `internal/crypto`, `internal/types`, `internal/codec`, `internal/nom`, and `internal/storage` **from scratch in pure Go using only the Go standard library** (zero third-party consensus dependencies and zero copied source code).
+This document provides the complete, self-contained mathematical and byte-level specification required to implement `internal/crypto`, `internal/types`, `internal/codec`, `internal/nom`, and `internal/storage`'s overlay/patch/versioned-store layer **from scratch in pure Go using only the Go standard library** (zero third-party consensus dependencies and zero copied source code; only `internal/storage/pebble` wraps `github.com/cockroachdb/pebble/v2` as the physical KV engine).
 
 ---
 
@@ -57,7 +57,7 @@ For round $ir \in \{0..23\}$:
 
 ---
 
-### 1.2 Hand-Rolled `RIPEMD-160` (`internal/crypto/ripemd160`)
+### 1.2 Hand-Rolled `RIPEMD-160` (`internal/crypto/ripemd160.go`)
 
 Used in `Swap.RetrieveAssets` and `Pillar.RegisterLegacy` to compute Bitcoin `Hash160(pub) = RIPEMD160(SHA256(compressedPub33))`.
 
@@ -110,7 +110,7 @@ Used in `Swap.RetrieveAssets` and `Pillar.RegisterLegacy` to compute Bitcoin `Ha
 
 ---
 
-### 1.3 Ed25519 Signatures & Hand-Rolled Twisted Edwards Point Validation (`internal/crypto/edwards25519`)
+### 1.3 Ed25519 Signatures & Hand-Rolled Twisted Edwards Point Validation (`internal/crypto/ed25519.go`)
 
 #### 1.3.1 Signature Verification (`VerifyEd25519`)
 - Wraps Go standard library `crypto/ed25519.Verify` with **mandatory pre-checks**:
@@ -139,7 +139,7 @@ Used in `Swap.RetrieveAssets` and `Pillar.RegisterLegacy` to compute Bitcoin `Ha
 
 ---
 
-### 1.4 Hand-Rolled `secp256k1` & `BIP-340 Schnorr` (`internal/crypto/secp256k1`, `internal/crypto/bip340`)
+### 1.4 Hand-Rolled `secp256k1` & `BIP-340 Schnorr` (`internal/crypto/secp256k1*.go`, `internal/crypto/bip340.go`)
 
 #### 1.4.1 Curve Constants
 - Prime field modulus: $p = 2^{256} - 2^{32} - 977 = \texttt{0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f}$ (note $p \equiv 3 \pmod 4$).
@@ -189,19 +189,20 @@ Used in `Ptlc.Unlock` (64-byte signature over 32-byte `SHA3-256` unlock digest) 
    - Parse $x = \operatorname{BE\_u256}(\text{pk})$. If $x \ge p$ (note $x = 0$ has $0^3+7=7$ which is a non-residue mod $p$), fail (`ErrInvalidPointLock` during lock creation).
    - Compute $c = (x^3 + 7) \bmod p$, $y_0 = c^{(p+1)/4} \bmod p$; if $y_0^2 \bmod p \ne c$, fail.
    - Select **even** $y$: $P = (x,\; (y_0 \bmod 2 == 0) \mathbin{?} y_0 : p - y_0)$.
-3. **`VerifyBIP340(pk, m, sig)`**:
+3. **Spork-Gated Challenge Reduction (`VerifyBIP340` vs. `VerifyBIP340Strict`)**:
    - Require `len(pk) == 32 && len(m) == 32 && len(sig) == 64`.
    - Lift $P = \operatorname{lift\_x}(\text{pk})$; if invalid, return `false`.
    - Parse $r = \operatorname{BE\_u256}(\text{sig}[0..32])$ and $s = \operatorname{BE\_u256}(\text{sig}[32..64])$.
    - If $r \ge p$ or $s \ge n$: return `false`.
-   - Compute precomputed BIP-340 challenge tag hash $T_{\text{chal}} = \operatorname{SHA256}(\texttt{"BIP0340/challenge"}) = \texttt{7bb52d7a9fef58323eb1bf7a407db382d2f3f2d81bb1224f49fe518f6d48d37c}$:
-     $$e = \operatorname{BE\_u256}\!\big(\operatorname{SHA256}(T_{\text{chal}} \mathbin{\|} T_{\text{chal}} \mathbin{\|} \text{sig}[0..32] \mathbin{\|} \text{pk}[0..32] \mathbin{\|} \text{m}[0..32])\big) \bmod n$$
-   - Compute $R = [s]G + [n - e]P$.
+   - Compute precomputed BIP-340 challenge tag hash $T_{\text{chal}} = \operatorname{SHA256}(\texttt{"BIP0340/challenge"}) = \texttt{7bb52d7a9fef58323eb1bf7a407db382d2f3f2d81bb1224f49fe518f6d48d37c}$ and raw 256-bit challenge $e_{\text{raw}} = \operatorname{BE\_u256}\!\big(\operatorname{SHA256}(T_{\text{chal}} \mathbin{\|} T_{\text{chal}} \mathbin{\|} \text{sig}[0..32] \mathbin{\|} \text{pk}[0..32] \mathbin{\|} \text{m}[0..32])\big)$:
+     - **Pre-`DynamicPlasmaSpork` (`VerifyBIP340`)**: matches `btcec/v2/schnorr.Verify` historical quirk by returning `false` whenever $e_{\text{raw}} \ge n$; otherwise $e = e_{\text{raw}}$.
+     - **Post-`DynamicPlasmaSpork` (`VerifyBIP340Strict`, `0.0.11` consensus hardening)**: reduces modulo $n$ per BIP-340: $e = e_{\text{raw}} \bmod n$.
+   - Compute $R = [s]G + [n - e]P$ (with `[n - e]P = O` when $e == 0$).
    - Fail (`false`) if $R = \mathcal{O}$, or $(R_y \bmod 2) \ne 0$ (odd $y$), or $R_x \ne r$. Otherwise return `true`.
 
 ---
 
-### 1.5 Hand-Rolled Bech32 / Bech32m & Base64 (`internal/crypto/bech32`)
+### 1.5 Hand-Rolled Bech32 / Bech32m & Base64 (`internal/crypto/bech32.go`)
 
 #### 1.5.1 Bech32 / Bech32m Exact Rules (`btcutil/bech32` Compatibility)
 - **Charset**: `"qpzry9x8gf2tvdw0s3jn54khce6mua7l"` (32 characters, values `0..31`).
@@ -223,10 +224,10 @@ Used in `Swap`, `Pillar.RegisterLegacy`, `Bridge`, and JSON `[]byte` fields:
 
 ---
 
-### 1.6 Hand-Rolled Wallet Primitives (`internal/wallet`)
-1. **BIP-39**: Embedded 2,048-word English wordlist; 128-bit (16B + 4-bit SHA-256 checksum = 12 words) and 256-bit (32B + 8-bit SHA-256 checksum = 24 words) entropy; `Seed = PBKDF2-HMAC-SHA512(mnemonic, "mnemonic", iter=2048, outLen=64)` implemented directly over stdlib `crypto/hmac` + `crypto/sha512` (~30 lines).
-2. **SLIP-0010 Ed25519**: Master `HMAC-SHA512("ed25519 seed", seed)`; hardened child `HMAC-SHA512(chainCode, 0x00 || key32 || be_u32(index))` along `m/44'/73404'/i'` (`0x8000002c / 0x80011ebc / 0x80000000+i`).
-3. **Argon2id (`RFC 9106`)**: Hand-rolled pure-Go Argon2id (`v = 0x13`, `type = 2`, `t = 1`, `m = 65536` KiB, `p = 4` lanes, `tagLen = 32`, `saltLen = 16`) built on a ~120-line pure-Go Blake2b-512 compression primitive (`H'` variable-length hash + BlaMka $G$ permutation on 1 KiB `[128]uint64` blocks across 4 parallel slice-synchronized goroutines).
+### 1.6 Wallet Primitives (`internal/crypto`, `internal/wallet`)
+1. **BIP-39 (`internal/crypto/bip39.go`, `internal/crypto/pbkdf2.go`)**: Embedded 2,048-word English wordlist; 128-bit (16B + 4-bit SHA-256 checksum = 12 words) and 256-bit (32B + 8-bit SHA-256 checksum = 24 words) entropy; `Seed = PBKDF2SHA512([]byte(mnemonic), []byte("mnemonic"), iter=2048, outLen=64)` accepting zeroizable `[]byte` password/salt buffers directly over stdlib `crypto/hmac` + `crypto/sha512` (never forcing immutable Go `string` copies of secret mnemonics).
+2. **SLIP-0010 Ed25519 (`internal/crypto/slip0010.go`)**: Master `HMAC-SHA512("ed25519 seed", seed)`; hardened child `HMAC-SHA512(chainCode, 0x00 || key32 || be_u32(index))` along `m/44'/73404'/i'` (`0x8000002c / 0x80011ebc / 0x80000000+i`).
+3. **Argon2id (`RFC 9106`, `internal/wallet`)**: Standard `golang.org/x/crypto/argon2.IDKey` (`v = 0x13`, `type = 2`, `t = 1`, `m = 65536` KiB, `p = 4` lanes, `tagLen = 32`, `saltLen = 16`), isolated inside non-consensus `internal/wallet` and followed immediately by `debug.FreeOSMemory()` to return the 64 MiB Argon2id scratch arena to the OS.
 4. **AES-256-GCM**: Go stdlib `crypto/aes` + `crypto/cipher.NewGCM` with 12-byte nonce and **5-byte AAD `"zenon"`** (`0x7a656e6f6e`).
 
 ---
@@ -234,7 +235,7 @@ Used in `Swap`, `Pillar.RegisterLegacy`, `Bridge`, and JSON `[]byte` fields:
 ## 2. Stack-Allocated `Uint256` & Signed Integer Division Rules (`internal/common`)
 
 ### 2.1 Zero-Alloc `Uint256` (`[4]uint64` Little-Endian Limbs)
-- Replaces `*big.Int` across all balances, token supplies, pillar weights, plasma totals, PoW targets, and ABI words.
+- Replaces `*big.Int` across all balances, token supplies, pillar weights, plasma totals, PoW targets, and ABI words. Provides both checked 256-bit arithmetic (`Add`, `Sub`, `Mul` returning overflow/borrow flags used post-`DynamicPlasmaSpork` by `internal/vm/contracts/abi_common/arith.go` under `IsConsensusHardeningEnforced`) and explicit modulo-$2^{256}$ wrapping helpers (`AddMod256`, `SubMod256`, `MulMod256`, `FromBigIntMod256`) where pre-spork ABI/EVM 256-bit truncation semantics are required.
 - **Serialization Conversions**:
   - **`ToBytes32()` (`BigIntToBytes` equivalent)**: Always writes fixed **32-byte big-endian** (`[32]byte`, `0` $\mapsto$ 32 zero bytes). Used in `AccountBlock.ComputeHash`, `AccountBlockProto.amount`, `AccountStore` balances (`0x03 || zts`), `AccountStore` `chainPlasma` (`0x05`), and **`MomentumStore` ZNN balance (`0x08 || addr`)**!
   - **`ToMinimalBytes()` (`big.Int.Bytes()` equivalent)**: Strips leading `0x00` bytes; **`0` encodes as empty slice `[]` (0 bytes)**! Used in **RLP `Amount`**, **`ChainCache` values** (`0x03,0x00` and `0x03,0x01`), **`ConsensusPointProto`** (`totalWeight`, `ProducerDetailProto.weight`), and **`PillarDelegationProto.weight`**.
@@ -381,7 +382,7 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
    *(2-element outer list whose 2nd element is a 2-element inner list — **NOT** a flat 3-element list!)*
 3. **`Nonce` (NESTED LIST QUIRK!)**: Because Go's `Nonce` is `struct { Data [8]byte }`, RLP encodes the struct as a 1-element list containing an 8-byte string:
    $$\operatorname{RLP}(\text{Nonce}) = \big[\, \text{Data}(8\text{B}) \,\big] = \texttt{0xc9 0x88} \mathbin{\|} \text{Data}[0..8] \quad (10\text{ bytes total})$$
-4. **`AccountBlock.Amount`**: Minimal unsigned big-endian byte string (`0` $\mapsto$ `0x80`; leading zero bytes forbidden; `len > 32` or `>= 2^255` rejected).
+4. **`AccountBlock.Amount`**: Minimal unsigned big-endian byte string (`0` $\mapsto$ `0x80`; leading zero bytes and `len > 32` rejected on wire decode, while full 32-byte values in $[0, 2^{256}-1]$ decode cleanly so the `< 2^{255}` `MaxAccountBlockAmount` bound is enforced as `ErrABAmountTooBig` by `verifier` rather than treated as an RLP framing error).
 5. **`AccountBlock` (22-element list, Iterative Stack up to Depth `10,000`)**:
    `[Version, ChainIdentifier, BlockType, Hash, PreviousHash, Height, MomentumAcknowledged, Address, ToAddress, Amount, TokenStandard, FromBlockHash, DescendantBlocks, Data, FusedPlasma, Difficulty, Nonce, BasePlasma, TotalPlasma, ChangesHash, PublicKey, Signature]`.
 6. **`Momentum` (11 to 13 elements, `rlp:"optional"` Trailing-Zero Trim)**:
@@ -395,10 +396,11 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
 
 ---
 
-### 3.3 Iterative JSON & Case-Insensitive Unmarshaling Rules (`internal/codec/json`)
+### 3.3 Iterative JSON & Case-Insensitive Unmarshaling Rules (`internal/codec/jsonx`, `internal/nom/account_block_json.go`)
 
-1. **Iterative `AccountBlock` JSON**: Must marshal/unmarshal `descendantBlocks` iteratively up to `MaxDescendantDepth = 10,000` without overflowing goroutine stacks.
+1. **Iterative `AccountBlock` JSON**: Must marshal/unmarshal `descendantBlocks` iteratively up to `MaxDescendantDepth = 10,000` without overflowing goroutine stacks, explicitly rejecting `null` elements inside `descendantBlocks`.
 2. **Field Formats on `AccountBlock` JSON (`AccountBlockMarshal`)**:
+   - `usedPlasma`: JSON key corresponding to `AccountBlock.TotalPlasma` (`uint64`).
    - `amount`: Base-10 ASCII decimal string (`"0"` when nil/zero). On unmarshal, **reject strings exceeding `MaxAmountDigits = 77` characters** (after optional leading `'-'`; an optional leading `'+'` counts toward the 77-character cap, before invoking integer parsing) to prevent CPU DoS!
    - `data`, `publicKey`, `signature`: Standard Base64 string matching Go `encoding/json` `[]byte` semantics: `nil` marshals as `null`, empty non-nil slice `[]byte{}` marshals as `""`, and non-empty slices marshal as Base64. Protobuf decoding leaves omitted/empty byte fields as `nil` (marshaling as `null`), whereas RLP decoding produces non-nil `[]byte{}` for empty `0x80` byte strings (marshaling as `""`). (RPC DTO wrappers in `internal/rpc` apply RPC-specific formatting independently.)
    - `nonce`: 16-char lowercase hex string (no `0x`); required on `AccountBlock.UnmarshalJSON` (missing or `null` `nonce` rejected).
@@ -417,7 +419,7 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
 
 1. **Selector**: `SHA3-256("{Name}({t_0},{t_1},...)")[0..4]` (**FIPS-202 SHA3-256**, NOT Keccak-256!).
 2. **Type Grammar**:
-   - Rejects bare `"uint"` / `"int"`, mismatched brackets, **multi-dimensional brackets (`count('[') > 1`)**, zero sizes (`"uint0"`, `"bytes0"`, `"T[0]"`), `bytesN` with `N > 32`, and `ArrayTy` sizes overflowing `MaxInt / elemSize`.
+   - Rejects bare `"uint"` / `"int"`, mismatched brackets, **multi-dimensional brackets (`count('[') > 1`)**, zero sizes (`"uint0"`, `"bytes0"`, `"T[0]"`), `bytesN` with `N > 32`, `ArrayTy` sizes overflowing `MaxInt / elemSize`, and tuple heads overflowing `ErrHeadSizeOverflow`. `PackVariable` / `UnpackVariable` wrap decode failures with `abi.ErrInvalidVariableData` so corrupt persisted state is classified deterministically as a fatal `vmerr.InternalError` rather than a benign transaction revert.
    - Supported scalars: `uint8`, `uint16`, `uint32`, `uint64`, `uint256` (and any other `uintM`), `int8`, `int16`, `int32`, `int64`, `int256` (and any other `intM`), `bool`, `address` (20B), `tokenStandard` (10B), `hash` (32B), `bytes1..bytes32`, dynamic `bytes`, dynamic `string`, 1D slice `T[]`, 1D fixed array `T[N]`.
 3. **32-Byte Word Alignment**:
    - **Left-padded (big-endian in bytes `32-L .. 32`)**: `uint*`, `int*` (two's complement mod $2^{256}$), `bool` (`0` or `1` in byte 31), **`address` (12 zero bytes + 20B)**, **`tokenStandard` (22 zero bytes + 10B)**.
@@ -438,7 +440,8 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
 
 > **CRITICAL WARNING**: Every key prefix, endianness (`BE_u64` vs `LE_u64`!), and integer encoding (`32B BigIntToBytes` vs `minimal BigInt.Bytes()`) in the `nom` database directly enters `Patch.Dump()` and therefore alters `AccountBlock.ChangesHash`, `Momentum.ChangesHash`, and `Momentum.Hash`! Every entry below has been verified directly against `go-zenon` source code.
 
-### 4.1 `Patch.Dump()` & `ChangesHash` Exact Construction
+### 4.1 `Patch.Dump()`, `KVReader.NewIter` Bounds & `ChangesHash` Exact Construction
+0. **Universal `KVReader.NewIter(lower, upper)` Bound Invariant**: Across `pebble.Engine`, `pebble.Snapshot`, `FlatOverlay`, `MemEngine`, and `subStore`, `upper == nil` denotes no upper bound, whereas a **non-nil empty slice `upper == []byte{}` (`len(upper) == 0`)** denotes the empty half-open range `[lower, "")` and MUST return an immediately exhausted empty iterator (`Valid() == false`).
 1. Each logical mutation in a `Patch` is serialized sequentially:
    - **`Put(k, v)`**: `[0x01] || uvarint(len(k)) || k || uvarint(len(v)) || v`
    - **`Delete(k)`**: `[0x00] || uvarint(len(k)) || k`
@@ -456,7 +459,7 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
 | **`nom` Physical Top-Level** | `[0x55] \|\| logicalKey` | Logical value (`Delete` removes key in Pebble!) | `frontierByte = 0x55` (`85`) |
 | | `[0x66] \|\| be_u64(momHeight)` | `Patch.Dump()` (including momentum `SetFrontier`) | `patchByte = 0x66` (`102`) |
 | | `[0x77] \|\| be_u64(momHeight)` | Inverse `RollbackPatch.Dump()` | `rollbackByte = 0x77` (`119`) |
-| | `[0x6d] \|\| metaKey` | Raw bytes (with `[0x00]` prefix if legacy `enableDelete`, or clean in Pebble metadata namespace) | `metadataByte = 0x6d` (`109` = `'m'`). Key `"genesis-spork-address"` $\to$ `addr[20]`. |
+| | `[0x6d] \|\| metaKey` | Raw metadata bytes | `metadataByte = 0x6d` (`'m'`). Reserved internal keys: `[0x6d, 0x00, 'f']` (`finalizedHeight` `be_u64`), `[0x6d, 0x00, 'h']` (`logicalFrontier` `HashHeightProto`); application metadata (`metaKey[0] != 0x00`): `"genesis-spork-address"` $\to$ `addr[20]` (bound before height-1 commit and verified fail-closed via `ErrMissingGenesisSporkAddress` / `ErrSporkAddressMismatch` on reopen), `"node:plasma_profile"` $\to$ UTF-8 profile name. |
 | **Store Version Keys** (both `MomentumStore` & `AccountStore`) | `[0x00]` | `HashHeightProto` | `frontierIdentifierKey` |
 | | `[0x01] \|\| hash[32]` | `be_u64(height)` (8B) | `heightByHashPrefix` |
 | | `[0x02] \|\| be_u64(height)` | `MomentumProto` or `AccountBlockProto` | `entryByHeightPrefix` |
@@ -478,7 +481,7 @@ Standard Ethereum RLP item framing (single byte `0x00..0x7f`; short string `0x80
 | **`consensus` DB** | `[0x00] \|\| be_u64(periodTick)` | `ConsensusPointProto` | `PrefixPeriodPoint = 0x00` (300s tick) |
 | | `[0x01] \|\| be_u64(epochTick)` | `ConsensusPointProto` | `PrefixEpochPoint = 0x01` (86,400s epoch) |
 | | `[0x0a] \|\| proofMomHash[32]` | `ElectionDataProto` | `PrefixElectionResult = 0x0a` (`10`) |
-| **`cache` DB** (`rollbackCacheSize = 100`) | `[0x55]` / `[0x77] \|\| be_u64(h)` | Frontier (`fullDelete=true`) & last `100` rollback patches | Physical versioned wrapper |
+| **`cache` DB** (`rollbackCacheSize = 100`, `PreserveEmptyValues = true`) | `[0x55]` / `[0x77] \|\| be_u64(h)` | Frontier (`0x01 \|\| payload` presence tag so live `[]` vs physical `Delete` is unambiguous) & last `100` rollback patches | Physical versioned wrapper |
 | | `[0x03, 0x00] \|\| addr[20] \|\| be_u64(h)` | `ToMinimalBytes(beneficiaryFusedQsr)` (`[]` when `0`) | Beneficiary fused QSR at momentum height `h` |
 | | `[0x03, 0x01] \|\| addr[20] \|\| be_u64(h)` | `ToMinimalBytes(chainPlasma)` (`[]` when `0`) | Account cumulative `ChainPlasma` at height `h` |
 | | `[0x04, 0x00] \|\| sporkId[32] \|\| be_u64(h)` | ABI-packed `Spork` variable bytes (`[]` if deleted) | Spork state written at momentum height `h` |

@@ -18,16 +18,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/gorand"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/gorand"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -1824,7 +1824,7 @@ func runElectionsIndexScenarios(t *testing.T, runner *bendRunner, scenarios []el
 }
 
 // -----------------------------------------------------------------------------
-// Written Scenarios (Steps 4 & 5: covers all 22 laws & all 4 Go -overlay faults)
+// Written Scenarios (Steps 4 & 5: covers all 13 laws, differential coverage & all 4 Go -overlay faults)
 // -----------------------------------------------------------------------------
 
 func writtenElectionsIndexScenarios() []electionsIndexScenario {
@@ -1837,7 +1837,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 
 	return []electionsIndexScenario{
 		// 1. DelegationIndex own-stake exclusion, delegation, re-delegation, undelegate, revoke
-		//    (Laws 1, 2, 3, 6; catches Go fault #1 `index-forgets-old-pillar-on-redelegate`)
+		//    (Laws 1, 2; catches Go fault #1 `index-forgets-old-pillar-on-redelegate`)
 		{
 			name: "delegation-index-redelegate-and-lifecycle",
 			lines: []string{
@@ -1862,7 +1862,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 		},
 
 		// 2. DelegationIndex ZNN transfers (both sides + overspend), nested commits & rollbacks
-		//    (Laws 1, 4, 5)
+		//    (Laws 1, 3)
 		{
 			name: "delegation-index-transfer-commit-rollback",
 			lines: []string{
@@ -1892,7 +1892,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 			},
 		},
 
-		// 3. SortPDByWeight strict total order & ascending name tiebreak (Laws 7, 8)
+		// 3. SortPDByWeight strict total order & ascending name tiebreak (Law 4)
 		{
 			name: "sort-pd-strict-total-order-and-tiebreak",
 			lines: []string{
@@ -1908,7 +1908,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 		},
 
 		// 4. SelectProducers: P==0 refused, P<nodeCount repeats cleanly, P>=nodeCount unsorted groupB tail
-		//    (Laws 9, 10, 11, 12, 13)
+		//    (Law 5)
 		{
 			name: "select-producers-empty-small-and-full-groupB",
 			lines: []string{
@@ -1928,7 +1928,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 		},
 
 		// 5. GenProofTime (tick 0 & 1 -> T0+1), GetMomentumBeforeTime (strict <), on-grid slot verification
-		//    (Laws 14, 15, 16; catches Go fault #2 `tick-1-uses-tick-formula`)
+		//    (Laws 6, 7, 8; catches Go fault #2 `tick-1-uses-tick-formula`)
 		{
 			name: "proof-time-before-time-and-on-grid-slots",
 			lines: []string{
@@ -1950,7 +1950,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 			},
 		},
 
-		// 6. PeriodPoints hash-chain build & CompoundPoints LeftAppend associativity (Laws 17, 18)
+		// 6. PeriodPoints hash-chain build & CompoundPoints LeftAppend associativity (Laws 9, 10)
 		{
 			name: "period-points-and-compound-left-append",
 			lines: []string{
@@ -1965,7 +1965,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 		},
 
 		// 7. CompoundPoint caching discipline, partial-epoch TruncDiv average & reorg invalidation
-		//    (Laws 19, 20, 21; catches Go fault #3 `compound-divides-by-288-when-partial`)
+		//    (Laws 11, 12, 13; catches Go fault #3 `compound-divides-by-288-when-partial`)
 		{
 			name: "compound-cache-partial-avg-and-reorg",
 			lines: []string{
@@ -1985,7 +1985,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 			},
 		},
 
-		// 8. FinalityWatermark clamping (Law 22; catches Go fault #4 `finality-watermark-ignored`)
+		// 8. FinalityWatermark clamping (Law 13; catches Go fault #4 `finality-watermark-ignored`)
 		{
 			name: "finality-watermark-reorg-clamping",
 			lines: []string{
@@ -1999,7 +1999,7 @@ func writtenElectionsIndexScenarios() []electionsIndexScenario {
 			},
 		},
 
-		// 9. Concrete end-to-end story matching model.bend:story_elections_index() (Law 22)
+		// 9. Concrete end-to-end story matching model.bend:story_elections_index() (differential coverage)
 		{
 			name: "end-to-end-elections-index-story",
 			lines: []string{

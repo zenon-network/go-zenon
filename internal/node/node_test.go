@@ -2,6 +2,7 @@ package node
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -21,15 +23,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/switcher"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/storage/pebble"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/switcher"
+	"github.com/zenon-network/go-zenon-v1/internal/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/storage/pebble"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 // -----------------------------------------------------------------------------
@@ -153,6 +158,15 @@ func TestDataDirFlockPreventsDoubleStartAndReopensCleanly(t *testing.T) {
 	cfg.RPC.EnableHTTP = false
 	cfg.RPC.EnableWS = false
 	cfg.Net.PeerstoreDir = &emptyPS
+
+	// A .lock left behind by an unclean exit is not held by anyone and MUST NOT
+	// block the start (LUP-161): only a live flock/LockFileEx holder excludes.
+	// The lock_other.go fallback fails closed on a leftover .lock instead.
+	if staleLockReuseSupported {
+		if err := os.WriteFile(filepath.Join(dir, LockFilename), []byte("stale"), 0o600); err != nil {
+			t.Fatalf("pre-create stale .lock: %v", err)
+		}
+	}
 
 	n1, err := New(cfg, Options{
 		GenesisConfig:       genCfg,
@@ -478,7 +492,9 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 		t.Fatalf("timed out waiting for %d-peer mesh convergence", wantMinPeers)
 	}
 
-	// Wait for all 4 nodes to converge to targetHeight with identical frontier Hash.
+	// Wait for all 4 nodes to converge to targetHeight with identical frontier Hash
+	// and idle Downloaders (ReadyToProduce == true) so back-to-back slot production
+	// does not race with a transient sync session started on NewBlockMsg arrival.
 	waitHeight := func(targetHeight uint64) types.Hash {
 		t.Helper()
 		deadline := time.Now().Add(10 * time.Second)
@@ -498,6 +514,10 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 					allAtTarget = false
 					break
 				}
+				if !n.ProtocolManager().ReadyToProduce() {
+					allAtTarget = false
+					break
+				}
 			}
 			if allAtTarget && refHash != types.ZeroHash {
 				return refHash
@@ -505,7 +525,9 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 			time.Sleep(20 * time.Millisecond)
 		}
 		for _, n := range allNodes {
-			t.Logf("node %s: h=%d hash=%s", n.Config().Name, n.MomentumPool().Height(), n.MomentumPool().Hash())
+			t.Logf("node %s: h=%d hash=%s ready=%v syncInfo=%+v",
+				n.Config().Name, n.MomentumPool().Height(), n.MomentumPool().Hash(),
+				n.ProtocolManager().ReadyToProduce(), n.ProtocolManager().SyncInfo())
 		}
 		t.Fatalf("timed out waiting for all 4 nodes to converge at height %d", targetHeight)
 		return types.ZeroHash
@@ -524,7 +546,26 @@ func TestMultiNode_ThreePillarsAndObserver_P2P_RPC_WS_AndLiveSporkActivations(t 
 		if !ok {
 			t.Fatalf("elected producer %s is not one of our 3 pillars", electedAddr)
 		}
-		res, err := producer.ProduceSlotAt(ctx, nextSlotUnix)
+		var (
+			res *pillar.ProduceResult
+		)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if producer.ProtocolManager().ReadyToProduce() {
+				res, err = producer.ProduceSlotAt(ctx, nextSlotUnix)
+				if !errors.Is(err, pillar.ErrNotReadyToProduce) {
+					break
+				}
+			}
+			if !time.Now().Before(deadline) {
+				if err == nil {
+					err = pillar.ErrNotReadyToProduce
+				}
+				t.Fatalf("ProduceSlotAt(%s, ts=%d): %v (syncInfo=%+v)",
+					producer.Config().Name, nextSlotUnix, err, producer.ProtocolManager().SyncInfo())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 		if err != nil {
 			t.Fatalf("ProduceSlotAt(%s, ts=%d): %v", producer.Config().Name, nextSlotUnix, err)
 		}
@@ -1466,6 +1507,121 @@ func TestConfigPreservesExplicitEmptyHTTPVirtualHosts(t *testing.T) {
 	}
 }
 
+// TestConfigMaxConcurrentWSRequestsPlumbing verifies the LUP-205 config
+// plumbing: RPC.MaxConcurrentWSRequests defaults to 256, a positive
+// config.json value (any key casing) reaches rpc.Config, and a missing or
+// non-positive value falls back to the default.
+func TestConfigMaxConcurrentWSRequestsPlumbing(t *testing.T) {
+	if rpc.DefaultMaxConcurrentWSRequests != 256 {
+		t.Fatalf("rpc.DefaultMaxConcurrentWSRequests = %d, want 256", rpc.DefaultMaxConcurrentWSRequests)
+	}
+	def := DefaultConfig()
+	if def.RPC.MaxConcurrentWSRequests != rpc.DefaultMaxConcurrentWSRequests {
+		t.Fatalf("DefaultConfig().RPC.MaxConcurrentWSRequests = %d, want %d",
+			def.RPC.MaxConcurrentWSRequests, rpc.DefaultMaxConcurrentWSRequests)
+	}
+	if got := def.RPC.ToServerConfig().MaxConcurrentWSRequests; got != rpc.DefaultMaxConcurrentWSRequests {
+		t.Fatalf("DefaultConfig().RPC.ToServerConfig().MaxConcurrentWSRequests = %d, want %d",
+			got, rpc.DefaultMaxConcurrentWSRequests)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want int
+	}{
+		{`{"RPC":{"MaxConcurrentWSRequests":128}}`, 128},
+		{`{"rpc":{"maxconcurrentwsrequests":512}}`, 512},
+		{`{"RPC":{"MaxConcurrentWSRequests":0}}`, rpc.DefaultMaxConcurrentWSRequests},
+		{`{"RPC":{"MaxConcurrentWSRequests":-5}}`, rpc.DefaultMaxConcurrentWSRequests},
+		{`{"RPC":{"EnableWS":true}}`, rpc.DefaultMaxConcurrentWSRequests},
+	} {
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, DefaultConfigFilename)
+		if err := os.WriteFile(cfgPath, []byte(tc.raw), 0o600); err != nil {
+			t.Fatalf("write config %s: %v", tc.raw, err)
+		}
+		cfg, err := LoadConfig(cfgPath, dir)
+		if err != nil {
+			t.Fatalf("LoadConfig(%s): %v", tc.raw, err)
+		}
+		if got := cfg.Clone().RPC.ToServerConfig().MaxConcurrentWSRequests; got != tc.want {
+			t.Fatalf("config %s -> rpc.Config.MaxConcurrentWSRequests = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// lockedLogBuffer is a concurrency-safe io.Writer for a node's LogWriter.
+type lockedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestNodeRPCLogsRecoveredHandlerPanics verifies the node hands its logger to
+// the RPC server: a panicking RPC handler is answered with -32000 "method
+// handler crashed" and reported in the node log with its method and stack.
+func TestNodeRPCLogsRecoveredHandlerPanics(t *testing.T) {
+	dir := t.TempDir()
+	genCfg, err := BuildTestGenesis(321, 1_700_000_000,
+		[]*wallet.KeyPair{NewDeterministicKeyPair(0x01)}, NewDeterministicKeyPair(0x55), nil, nil)
+	if err != nil {
+		t.Fatalf("BuildTestGenesis: %v", err)
+	}
+	emptyPS := ""
+	cfg := DefaultConfig()
+	cfg.DataPath = dir
+	cfg.WalletPath = filepath.Join(dir, "wallet")
+	cfg.LogLevel = "error"
+	cfg.RPC.EnableHTTP = false
+	cfg.RPC.EnableWS = false
+	cfg.Net.PeerstoreDir = &emptyPS
+
+	var logs lockedLogBuffer
+	n, err := New(cfg, Options{
+		GenesisConfig:       genCfg,
+		SharedCacheBytes:    4 << 20,
+		PebbleMemTableBytes: 2 << 20,
+		DisableP2P:          true,
+		DisableDiscovery:    true,
+		DisableAutoSlotLoop: true,
+		LogWriter:           &logs,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := n.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = n.Stop() }()
+
+	disp := n.RPC().Dispatcher()
+	disp.RegisterMethod("test.panic", func(context.Context, json.RawMessage) (any, error) {
+		panic("handler panic")
+	})
+	raw, hasResp := disp.HandlePayload(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"test.panic"}`))
+	if want := `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"method handler crashed"}}`; !hasResp || string(raw) != want {
+		t.Fatalf("panic reply = (%s, %v), want %s", raw, hasResp, want)
+	}
+	// Error records are flushed before the logging call returns.
+	out := logs.String()
+	for _, want := range []string{`level=error`, `msg="RPC method crashed"`, `method=test.panic`, `panic="handler panic"`, `stack="goroutine `, `TestNodeRPCLogsRecoveredHandlerPanics`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("node log misses %q after a handler panic:\n%s", want, out)
+		}
+	}
+}
+
 func TestConfigValidateAcceptsTraceLogLevel(t *testing.T) {
 	for _, rawLevel := range []string{"trace", "TRACE", "Trace", " trace "} {
 		cfg := DefaultConfig()
@@ -1637,4 +1793,709 @@ func TestNodeStopDrainsActiveHTTPRequestsBeforeClosingStorage(t *testing.T) {
 	if n.RPC() != nil || n.NomStore() != nil || n.MomentumPool() != nil {
 		t.Fatalf("expected all subsystems cleared after Stop()")
 	}
+}
+
+type commitTrackingEngine struct {
+	storage.KVEngine
+	mu              sync.Mutex
+	commits         [][]string
+	failAfterSpork  bool
+	sporkCommitted  bool
+	getErrOnMetaKey error
+}
+
+func (e *commitTrackingEngine) Get(key []byte) ([]byte, io.Closer, error) {
+	e.mu.Lock()
+	errInject := e.getErrOnMetaKey
+	e.mu.Unlock()
+	if errInject != nil && bytes.Contains(key, []byte(genesis.GenesisSporkAddressMetaKey)) {
+		return nil, io.NopCloser(bytes.NewReader(nil)), errInject
+	}
+	return e.KVEngine.Get(key)
+}
+
+func (e *commitTrackingEngine) NewBatch() storage.KVBatch {
+	return &commitTrackingBatch{
+		KVBatch: e.KVEngine.NewBatch(),
+		eng:     e,
+	}
+}
+
+type commitTrackingBatch struct {
+	storage.KVBatch
+	eng  *commitTrackingEngine
+	keys []string
+}
+
+func (b *commitTrackingBatch) Set(key, value []byte) error {
+	b.keys = append(b.keys, string(key))
+	return b.KVBatch.Set(key, value)
+}
+
+func (b *commitTrackingBatch) Commit(syncWrite bool) error {
+	b.eng.mu.Lock()
+	hasSpork := false
+	hasHeightCommit := false
+	for _, k := range b.keys {
+		if strings.Contains(k, genesis.GenesisSporkAddressMetaKey) {
+			hasSpork = true
+		}
+		if len(k) > 0 && k[0] == storage.PrefixFrontier {
+			hasHeightCommit = true
+		}
+	}
+	if b.eng.failAfterSpork && b.eng.sporkCommitted && hasHeightCommit {
+		b.eng.mu.Unlock()
+		return errors.New("injected crash before height-1 commit")
+	}
+	b.eng.mu.Unlock()
+
+	if err := b.KVBatch.Commit(syncWrite); err != nil {
+		return err
+	}
+
+	b.eng.mu.Lock()
+	b.eng.commits = append(b.eng.commits, append([]string(nil), b.keys...))
+	if hasSpork {
+		b.eng.sporkCommitted = true
+	}
+	b.eng.mu.Unlock()
+	return nil
+}
+
+func TestInitGenesisBindsSporkAddressBeforeHeightOneCommit(t *testing.T) {
+	p1 := NewDeterministicKeyPair(0x71)
+	sporkKP := NewDeterministicKeyPair(0x72)
+	otherSporkKP := NewDeterministicKeyPair(0x73)
+
+	genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+	if err != nil {
+		t.Fatalf("BuildTestGenesis: %v", err)
+	}
+
+	t.Run("spork_metadata_committed_before_height_1", func(t *testing.T) {
+		eng := &commitTrackingEngine{KVEngine: storage.NewMemEngine()}
+		defer eng.Close()
+		vs, err := storage.NewVersionedStore(eng, storage.DefaultVersionedOptions())
+		if err != nil {
+			t.Fatalf("NewVersionedStore: %v", err)
+		}
+		defer vs.Close()
+
+		n := &Node{cfg: DefaultConfig(), nomStore: vs}
+		params, err := n.resolveParams(genCfg)
+		if err != nil {
+			t.Fatalf("resolveParams: %v", err)
+		}
+		if err := n.initGenesisIfNeeded(genCfg, params); err != nil {
+			t.Fatalf("initGenesisIfNeeded: %v", err)
+		}
+
+		sporkIdx, heightIdx := -1, -1
+		for i, batchKeys := range eng.commits {
+			for _, k := range batchKeys {
+				if strings.Contains(k, genesis.GenesisSporkAddressMetaKey) && sporkIdx == -1 {
+					sporkIdx = i
+				}
+				if len(k) > 0 && k[0] == storage.PrefixFrontier && heightIdx == -1 {
+					heightIdx = i
+				}
+			}
+		}
+		if sporkIdx == -1 || heightIdx == -1 {
+			t.Fatalf("expected both spork metadata and height-1 commits, got sporkIdx=%d heightIdx=%d", sporkIdx, heightIdx)
+		}
+		if sporkIdx >= heightIdx {
+			t.Fatalf("genesis-spork-address committed at batch %d, height-1 at batch %d; want spork strictly before height-1", sporkIdx, heightIdx)
+		}
+	})
+
+	t.Run("crash_after_spork_bind_before_height_1_recovers_safely", func(t *testing.T) {
+		eng := &commitTrackingEngine{KVEngine: storage.NewMemEngine(), failAfterSpork: true}
+		defer eng.Close()
+		vs, err := storage.NewVersionedStore(eng, storage.DefaultVersionedOptions())
+		if err != nil {
+			t.Fatalf("NewVersionedStore: %v", err)
+		}
+		defer vs.Close()
+
+		n := &Node{cfg: DefaultConfig(), nomStore: vs}
+		params, err := n.resolveParams(genCfg)
+		if err != nil {
+			t.Fatalf("resolveParams: %v", err)
+		}
+		if err := n.initGenesisIfNeeded(genCfg, params); err == nil {
+			t.Fatalf("expected injected height-1 commit error")
+		}
+		if vs.Height() != 0 {
+			t.Fatalf("Height() = %d after failed height-1 commit, want 0", vs.Height())
+		}
+		_ = vs.Close()
+
+		// Reopen a fresh VersionedStore over the same engine (simulating a true restart).
+		eng.mu.Lock()
+		eng.failAfterSpork = false
+		eng.mu.Unlock()
+		vsReopen, err := storage.NewVersionedStore(eng, storage.DefaultVersionedOptions())
+		if err != nil {
+			t.Fatalf("reopen NewVersionedStore: %v", err)
+		}
+		defer vsReopen.Close()
+		nReopen := &Node{cfg: DefaultConfig(), nomStore: vsReopen}
+
+		// Retrying with a different spork address fails closed with ErrSporkAddressMismatch.
+		wrongSporkGen, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, otherSporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis wrongSporkGen: %v", err)
+		}
+		wrongParams, err := nReopen.resolveParams(wrongSporkGen)
+		if err != nil {
+			t.Fatalf("resolveParams wrongSporkGen: %v", err)
+		}
+		if err := nReopen.initGenesisIfNeeded(wrongSporkGen, wrongParams); !errors.Is(err, genesis.ErrSporkAddressMismatch) {
+			t.Fatalf("retry with different spork err = %v, want ErrSporkAddressMismatch", err)
+		}
+
+		// Retrying with the original genesis succeeds idempotently.
+		if err := nReopen.initGenesisIfNeeded(genCfg, params); err != nil {
+			t.Fatalf("idempotent retry initGenesisIfNeeded: %v", err)
+		}
+		if vsReopen.Height() != 1 {
+			t.Fatalf("Height() = %d after recovery, want 1", vsReopen.Height())
+		}
+	})
+}
+
+func TestNodeReopenFailsClosedOnMissingOrMalformedSporkMetadata(t *testing.T) {
+	baseNodeCfg := func(dir string) *Config {
+		emptyPS := ""
+		cfg := DefaultConfig()
+		cfg.DataPath = dir
+		cfg.WalletPath = filepath.Join(dir, "wallet")
+		cfg.LogLevel = "error"
+		cfg.RPC.EnableHTTP = false
+		cfg.RPC.EnableWS = false
+		cfg.Net.PeerstoreDir = &emptyPS
+		return cfg
+	}
+
+	p1 := NewDeterministicKeyPair(0x74)
+	sporkKP := NewDeterministicKeyPair(0x75)
+
+	seedHeightOne := func(t *testing.T, dir string, genCfg *genesis.GenesisConfig, sporkMeta []byte, writeMeta bool) {
+		t.Helper()
+		genRes, err := genesis.BuildGenesis(genCfg)
+		if err != nil {
+			t.Fatalf("BuildGenesis: %v", err)
+		}
+		sc := pebble.NewSharedCache(4 << 20)
+		defer sc.Unref()
+		pCfg := pebble.DefaultConfig(sc)
+		pCfg.MemTableSize = 2 << 20
+		nomDB, err := pebble.Open(filepath.Join(dir, "nom"), pCfg)
+		if err != nil {
+			t.Fatalf("pebble.Open nom: %v", err)
+		}
+		defer nomDB.Close()
+		vOpts := storage.DefaultVersionedOptions()
+		vOpts.FullDelete = true
+		vOpts.StoreForwardPatches = true
+		vs, err := storage.NewVersionedStore(nomDB.AsKVEngine(), vOpts)
+		if err != nil {
+			t.Fatalf("NewVersionedStore: %v", err)
+		}
+		defer vs.Close()
+		if err := vs.Add(1, genRes.GenesisHash, genRes.MomentumPatch); err != nil {
+			t.Fatalf("vs.Add(1): %v", err)
+		}
+		if writeMeta {
+			if err := vs.PutMetadata([]byte(genesis.GenesisSporkAddressMetaKey), sporkMeta); err != nil {
+				t.Fatalf("PutMetadata: %v", err)
+			}
+		}
+	}
+
+	for _, chainID := range []uint64{777, common.AlphanetParams().ChainIdentifier()} {
+		t.Run(fmt.Sprintf("missing_metadata_chain_%d", chainID), func(t *testing.T) {
+			dir := t.TempDir()
+			genCfg, err := BuildTestGenesis(chainID, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+			if err != nil {
+				t.Fatalf("BuildTestGenesis: %v", err)
+			}
+			seedHeightOne(t, dir, genCfg, nil, false)
+
+			n, err := New(baseNodeCfg(dir), Options{
+				SharedCacheBytes:    4 << 20,
+				PebbleMemTableBytes: 2 << 20,
+				DisableP2P:          true,
+				DisableDiscovery:    true,
+				DisableAutoSlotLoop: true,
+				LogWriter:           io.Discard,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			err = n.Start(context.Background())
+			if !errors.Is(err, ErrMissingGenesisSporkAddress) {
+				if err == nil {
+					_ = n.Stop()
+				}
+				t.Fatalf("reopen without spork metadata err = %v, want ErrMissingGenesisSporkAddress", err)
+			}
+			if IsFatalStateError(err) {
+				t.Fatalf("missing spork metadata error should not be IsFatalStateError: %v", err)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"empty", []byte{}},
+		{"short_19", bytes.Repeat([]byte{0xab}, types.AddressSize-1)},
+		{"long_21", bytes.Repeat([]byte{0xab}, types.AddressSize+1)},
+	} {
+		t.Run("malformed_metadata_"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+			if err != nil {
+				t.Fatalf("BuildTestGenesis: %v", err)
+			}
+			seedHeightOne(t, dir, genCfg, tc.raw, true)
+
+			n, err := New(baseNodeCfg(dir), Options{
+				SharedCacheBytes:    4 << 20,
+				PebbleMemTableBytes: 2 << 20,
+				DisableP2P:          true,
+				DisableDiscovery:    true,
+				DisableAutoSlotLoop: true,
+				LogWriter:           io.Discard,
+			})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			err = n.Start(context.Background())
+			if !errors.Is(err, ErrMissingGenesisSporkAddress) {
+				if err == nil {
+					_ = n.Stop()
+				}
+				t.Fatalf("reopen with malformed (%s) spork metadata err = %v, want ErrMissingGenesisSporkAddress", tc.name, err)
+			}
+		})
+	}
+
+	t.Run("storage_error_reading_spork_metadata_fails_closed", func(t *testing.T) {
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		genRes, err := genesis.BuildGenesis(genCfg)
+		if err != nil {
+			t.Fatalf("BuildGenesis: %v", err)
+		}
+		eng := &commitTrackingEngine{KVEngine: storage.NewMemEngine()}
+		defer eng.Close()
+		vs, err := storage.NewVersionedStore(eng, storage.DefaultVersionedOptions())
+		if err != nil {
+			t.Fatalf("NewVersionedStore: %v", err)
+		}
+		defer vs.Close()
+		if err := vs.Add(1, genRes.GenesisHash, genRes.MomentumPatch); err != nil {
+			t.Fatalf("vs.Add(1): %v", err)
+		}
+		ioErr := errors.New("simulated metadata read I/O failure")
+		eng.mu.Lock()
+		eng.getErrOnMetaKey = ioErr
+		eng.mu.Unlock()
+
+		n := &Node{cfg: DefaultConfig(), nomStore: vs}
+		if _, err := n.resolveParams(nil); !errors.Is(err, ioErr) {
+			t.Fatalf("resolveParams on GetMetadata error = %v, want %v", err, ioErr)
+		}
+	})
+
+	t.Run("explicit_genesis_verifies_hash_before_binding_missing_spork", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		wrongGen, err := BuildTestGenesis(888, 1_700_000_000, []*wallet.KeyPair{p1}, NewDeterministicKeyPair(0x76), nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis wrongGen: %v", err)
+		}
+		seedHeightOne(t, dir, genCfg, nil, false)
+
+		// Wrong genesis must fail with ErrGenesisMismatch without writing spork metadata.
+		nBad, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       wrongGen,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New nBad: %v", err)
+		}
+		if err := nBad.Start(context.Background()); !errors.Is(err, ErrGenesisMismatch) {
+			if err == nil {
+				_ = nBad.Stop()
+			}
+			t.Fatalf("wrong genesis start err = %v, want ErrGenesisMismatch", err)
+		}
+
+		// Reopening without GenesisConfig must STILL fail closed because wrongGen did not write metadata.
+		nStillMissing, err := New(baseNodeCfg(dir), Options{
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New nStillMissing: %v", err)
+		}
+		if err := nStillMissing.Start(context.Background()); !errors.Is(err, ErrMissingGenesisSporkAddress) {
+			if err == nil {
+				_ = nStillMissing.Stop()
+			}
+			t.Fatalf("reopen after failed wrongGen err = %v, want ErrMissingGenesisSporkAddress", err)
+		}
+
+		// Supplying the matching GenesisConfig re-binds spork metadata cleanly.
+		nRecover, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       genCfg,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New nRecover: %v", err)
+		}
+		if err := nRecover.Start(context.Background()); err != nil {
+			t.Fatalf("Start nRecover: %v", err)
+		}
+		if err := nRecover.Stop(); err != nil {
+			t.Fatalf("Stop nRecover: %v", err)
+		}
+
+		// Now reopening without GenesisConfig succeeds with the bound spork address.
+		nReopen, err := New(baseNodeCfg(dir), Options{
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New nReopen: %v", err)
+		}
+		if err := nReopen.Start(context.Background()); err != nil {
+			t.Fatalf("Start nReopen: %v", err)
+		}
+		defer nReopen.Stop()
+		if got := abi_common.ResolveSporkAddress(nReopen.Params()); got != sporkKP.Address {
+			t.Fatalf("reopened ResolveSporkAddress = %s, want %s", got, sporkKP.Address)
+		}
+	})
+}
+
+func TestNodePreservesExplicitZeroAddressSporkBinding(t *testing.T) {
+	baseNodeCfg := func(dir string) *Config {
+		emptyPS := ""
+		cfg := DefaultConfig()
+		cfg.DataPath = dir
+		cfg.WalletPath = filepath.Join(dir, "wallet")
+		cfg.LogLevel = "error"
+		cfg.RPC.EnableHTTP = false
+		cfg.RPC.EnableWS = false
+		cfg.Net.PeerstoreDir = &emptyPS
+		return cfg
+	}
+
+	dir := t.TempDir()
+	p1 := NewDeterministicKeyPair(0x78)
+	sporkKP := NewDeterministicKeyPair(0x79)
+	genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+	if err != nil {
+		t.Fatalf("BuildTestGenesis: %v", err)
+	}
+	zero := types.ZeroAddress
+	genCfg.SporkAddress = &zero
+
+	// Fresh start with explicit ZeroAddress spork binding must stay bound to ZeroAddress.
+	n1, err := New(baseNodeCfg(dir), Options{
+		GenesisConfig:       genCfg,
+		SharedCacheBytes:    4 << 20,
+		PebbleMemTableBytes: 2 << 20,
+		DisableP2P:          true,
+		DisableDiscovery:    true,
+		DisableAutoSlotLoop: true,
+		LogWriter:           io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("New n1: %v", err)
+	}
+	if err := n1.Start(context.Background()); err != nil {
+		t.Fatalf("Start n1: %v", err)
+	}
+	if !n1.Params().HasBoundSporkAddress() {
+		_ = n1.Stop()
+		t.Fatalf("fresh Start: HasBoundSporkAddress() = false, want true")
+	}
+	if got := abi_common.ResolveSporkAddress(n1.Params()); got != types.ZeroAddress {
+		_ = n1.Stop()
+		t.Fatalf("fresh Start: ResolveSporkAddress = %s, want %s", got, types.ZeroAddress)
+	}
+	if err := n1.Stop(); err != nil {
+		t.Fatalf("Stop n1: %v", err)
+	}
+
+	// Reopening without GenesisConfig/GenesisFile must preserve the bound ZeroAddress.
+	n2, err := New(baseNodeCfg(dir), Options{
+		SharedCacheBytes:    4 << 20,
+		PebbleMemTableBytes: 2 << 20,
+		DisableP2P:          true,
+		DisableDiscovery:    true,
+		DisableAutoSlotLoop: true,
+		LogWriter:           io.Discard,
+	})
+	if err != nil {
+		t.Fatalf("New n2: %v", err)
+	}
+	if err := n2.Start(context.Background()); err != nil {
+		t.Fatalf("Start n2: %v", err)
+	}
+	defer n2.Stop()
+	if !n2.Params().HasBoundSporkAddress() {
+		t.Fatalf("reopen: HasBoundSporkAddress() = false, want true")
+	}
+	if got := abi_common.ResolveSporkAddress(n2.Params()); got != types.ZeroAddress {
+		t.Fatalf("reopen: ResolveSporkAddress = %s, want %s", got, types.ZeroAddress)
+	}
+}
+
+func TestNodeRejectsNegativeGenesisTimestampSec(t *testing.T) {
+	baseNodeCfg := func(dir string) *Config {
+		emptyPS := ""
+		cfg := DefaultConfig()
+		cfg.DataPath = dir
+		cfg.WalletPath = filepath.Join(dir, "wallet")
+		cfg.LogLevel = "error"
+		cfg.RPC.EnableHTTP = false
+		cfg.RPC.EnableWS = false
+		cfg.Net.PeerstoreDir = &emptyPS
+		return cfg
+	}
+
+	p1 := NewDeterministicKeyPair(0x61)
+	sporkKP := NewDeterministicKeyPair(0x62)
+
+	t.Run("fresh_genesis_negative_timestamp", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		genCfg.GenesisTimestampSec = -60
+
+		n, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       genCfg,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		err = n.Start(context.Background())
+		if !errors.Is(err, common.ErrInvalidProtocolParams) {
+			if err == nil {
+				_ = n.Stop()
+			}
+			t.Fatalf("Start with negative GenesisTimestampSec err = %v, want ErrInvalidProtocolParams", err)
+		}
+	})
+
+	t.Run("fresh_genesis_negative_timestamp_with_explicit_params", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		genCfg.GenesisTimestampSec = -1
+		params := common.AlphanetParams().WithGenesis(1_700_000_000, sporkKP.Address)
+
+		n, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       genCfg,
+			Params:              params,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		err = n.Start(context.Background())
+		if !errors.Is(err, common.ErrInvalidProtocolParams) {
+			if err == nil {
+				_ = n.Stop()
+			}
+			t.Fatalf("Start with negative GenesisTimestampSec and explicit Params err = %v, want ErrInvalidProtocolParams", err)
+		}
+	})
+
+	t.Run("reopen_persisted_wrapped_negative_timestamp", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		genCfg.GenesisTimestampSec = -60
+		genRes, err := genesis.BuildGenesis(genCfg)
+		if err != nil {
+			t.Fatalf("BuildGenesis: %v", err)
+		}
+
+		// Seed height-1 genesis directly as if written before negative timestamps were rejected.
+		sc := pebble.NewSharedCache(4 << 20)
+		pCfg := pebble.DefaultConfig(sc)
+		pCfg.MemTableSize = 2 << 20
+		nomDB, err := pebble.Open(filepath.Join(dir, "nom"), pCfg)
+		if err != nil {
+			sc.Unref()
+			t.Fatalf("pebble.Open nom: %v", err)
+		}
+		vOpts := storage.DefaultVersionedOptions()
+		vOpts.FullDelete = true
+		vOpts.StoreForwardPatches = true
+		vs, err := storage.NewVersionedStore(nomDB.AsKVEngine(), vOpts)
+		if err != nil {
+			_ = nomDB.Close()
+			sc.Unref()
+			t.Fatalf("NewVersionedStore: %v", err)
+		}
+		if err := vs.Add(1, genRes.GenesisHash, genRes.MomentumPatch); err != nil {
+			_ = vs.Close()
+			_ = nomDB.Close()
+			sc.Unref()
+			t.Fatalf("vs.Add(1): %v", err)
+		}
+		if err := genesis.BindGenesisSporkAddress(vs, genesis.EffectiveSporkAddress(genCfg)); err != nil {
+			_ = vs.Close()
+			_ = nomDB.Close()
+			sc.Unref()
+			t.Fatalf("BindGenesisSporkAddress: %v", err)
+		}
+		_ = vs.Close()
+		_ = nomDB.Close()
+		sc.Unref()
+
+		n, err := New(baseNodeCfg(dir), Options{
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New reopen: %v", err)
+		}
+		err = n.Start(context.Background())
+		if !errors.Is(err, common.ErrInvalidProtocolParams) {
+			if err == nil {
+				_ = n.Stop()
+			}
+			t.Fatalf("reopen persisted wrapped negative timestamp err = %v, want ErrInvalidProtocolParams", err)
+		}
+	})
+
+	t.Run("explicit_params_with_negative_genesis_timestamp_rejected", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, 1_700_000_000, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		badParams := common.AlphanetParams().WithGenesis(-60, sporkKP.Address)
+		n, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       genCfg,
+			Params:              badParams,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		err = n.Start(context.Background())
+		if !errors.Is(err, common.ErrInvalidProtocolParams) {
+			if err == nil {
+				_ = n.Stop()
+			}
+			t.Fatalf("Start with negative Options.Params GenesisTimestampSec err = %v, want ErrInvalidProtocolParams", err)
+		}
+	})
+
+	t.Run("reopen_persisted_max_int64_timestamp_accepted", func(t *testing.T) {
+		dir := t.TempDir()
+		genCfg, err := BuildTestGenesis(777, math.MaxInt64, []*wallet.KeyPair{p1}, sporkKP, nil, nil)
+		if err != nil {
+			t.Fatalf("BuildTestGenesis: %v", err)
+		}
+		n1, err := New(baseNodeCfg(dir), Options{
+			GenesisConfig:       genCfg,
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New n1: %v", err)
+		}
+		if err := n1.Start(context.Background()); err != nil {
+			t.Fatalf("Start n1 (MaxInt64): %v", err)
+		}
+		if err := n1.Stop(); err != nil {
+			t.Fatalf("Stop n1: %v", err)
+		}
+
+		n2, err := New(baseNodeCfg(dir), Options{
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			DisableDiscovery:    true,
+			DisableAutoSlotLoop: true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("New n2: %v", err)
+		}
+		if err := n2.Start(context.Background()); err != nil {
+			t.Fatalf("Start n2 reopen (MaxInt64): %v", err)
+		}
+		defer n2.Stop()
+		if got := n2.Params().GenesisTimestampSec(); got != math.MaxInt64 {
+			t.Fatalf("reopened GenesisTimestampSec = %d, want math.MaxInt64", got)
+		}
+	})
 }

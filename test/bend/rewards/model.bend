@@ -186,6 +186,20 @@ def qsr_liquidity_pool(q: Nat) -> Nat:
 def qsr_stake_pool(q: Nat) -> Nat:
   Nat.div(Nat.mul(q, qsr_stake_pct()), 100n)
 
+def znn_cum_units(+n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+np:
+      Nat.add(znn_cum_units(np), znn_epoch_units(np))
+
+def qsr_cum_units(+n: Nat) -> Nat:
+  match n:
+    case 0n:
+      0n
+    case 1n+np:
+      Nat.add(qsr_cum_units(np), qsr_epoch_units(np))
+
 # =============================================================================
 # Section 2: Zero-Lock Delegation Weight & Per-Epoch 288-Tick Snapshot Isolation
 # =============================================================================
@@ -214,6 +228,13 @@ def undelegate_preserves_snap() -> Bool:
 # Mutant 9 hook: epoch-backer-avg-uses-ceil
 def backer_avg_div(s: Nat, +n: Nat) -> Nat:
   Nat.div(s, n)
+
+def acct_has(accts: List<&2, DelegAcct>, +a: Nat) -> Bool:
+  match accts:
+    case Nil{}:
+      False{}
+    case DAcct{k, _, _} <> rest:
+      Bool.or(Nat.is_eq(k, a), acct_has(rest, a))
 
 def acct_bal(accts: List<&2, DelegAcct>, +a: Nat) -> Nat:
   match accts:
@@ -344,6 +365,99 @@ def sum_all_rows(rows: List<&2, List<&2, Nat>>) -> Nat:
       0n
     case ws <> rest:
       Nat.add(sum_nats(ws), sum_all_rows(rest))
+
+type LiveDelegOp is Data:
+  OpLiveDelegate{addr: Nat, pillar: Nat}
+  OpLiveUndelegate{addr: Nat}
+  OpLiveCredit{addr: Nat, amt: Nat}
+  OpLiveTransfer{from: Nat, to: Nat, amt: Nat}
+
+def credit_acct_nil(a: Nat, amt: Nat) -> List<&2, DelegAcct>:
+  match amt:
+    case 0n:
+      Nil{}
+    case 1n+ap:
+      [DAcct{a, 1n+ap, None{}}]
+
+def credit_acct_step(hit: Bool, k: Nat, z: Nat, d: Maybe<&2, Nat>, rest: List<&2, DelegAcct>, rec_rest: List<&2, DelegAcct>, amt: Nat) -> List<&2, DelegAcct>:
+  match hit:
+    case True{}:
+      DAcct{k, Nat.add(z, amt), d} <> rest
+    case False{}:
+      DAcct{k, z, d} <> rec_rest
+
+def credit_acct(accts: List<&2, DelegAcct>, +a: Nat, +amt: Nat) -> List<&2, DelegAcct>:
+  match accts:
+    case Nil{}:
+      credit_acct_nil(a, amt)
+    case DAcct{+k, z, d} <> +rest:
+      credit_acct_step(Nat.is_eq(k, a), k, z, d, rest, credit_acct(rest, a, amt), amt)
+
+def debit_acct_step(hit: Bool, k: Nat, z: Nat, d: Maybe<&2, Nat>, rest: List<&2, DelegAcct>, rec_rest: List<&2, DelegAcct>, amt: Nat) -> List<&2, DelegAcct>:
+  match hit:
+    case True{}:
+      DAcct{k, Nat.sub(z, amt), d} <> rest
+    case False{}:
+      DAcct{k, z, d} <> rec_rest
+
+def debit_acct(accts: List<&2, DelegAcct>, +a: Nat, +amt: Nat) -> List<&2, DelegAcct>:
+  match accts:
+    case Nil{}:
+      Nil{}
+    case DAcct{+k, z, d} <> +rest:
+      debit_acct_step(Nat.is_eq(k, a), k, z, d, rest, debit_acct(rest, a, amt), amt)
+
+def transfer_acct_go(ok: Bool, accts: List<&2, DelegAcct>, +from: Nat, +to: Nat, +amt: Nat) -> List<&2, DelegAcct>:
+  match ok:
+    case False{}:
+      accts
+    case True{}:
+      credit_acct(debit_acct(accts, from, amt), to, amt)
+
+def transfer_acct(+accts: List<&2, DelegAcct>, +from: Nat, +to: Nat, +amt: Nat) -> List<&2, DelegAcct>:
+  transfer_acct_go(Nat.is_le(amt, acct_bal(accts, from)), accts, from, to, amt)
+
+def ds_apply_live_op(op: LiveDelegOp, ds: DelegState) -> DelegState:
+  match op:
+    case OpLiveDelegate{a, p}:
+      match ds:
+        case DState{live, snap}:
+          DState{delegate_acct(live, a, p), snap}
+    case OpLiveUndelegate{a}:
+      ds_undelegate(ds, a)
+    case OpLiveCredit{a, amt}:
+      match ds:
+        case DState{live, snap}:
+          DState{credit_acct(live, a, amt), snap}
+    case OpLiveTransfer{from, to, amt}:
+      match ds:
+        case DState{live, snap}:
+          DState{transfer_acct(live, from, to, amt), snap}
+
+def ds_apply_live_ops(ops: List<&2, LiveDelegOp>, ds: DelegState) -> DelegState:
+  match ops:
+    case Nil{}:
+      ds
+    case op <> rest:
+      ds_apply_live_ops(rest, ds_apply_live_op(op, ds))
+
+def live_op_credit_amt(op: LiveDelegOp) -> Nat:
+  match op:
+    case OpLiveDelegate{_, _}:
+      0n
+    case OpLiveUndelegate{_}:
+      0n
+    case OpLiveCredit{_, amt}:
+      amt
+    case OpLiveTransfer{_, _, _}:
+      0n
+
+def live_ops_total_credits(ops: List<&2, LiveDelegOp>) -> Nat:
+  match ops:
+    case Nil{}:
+      0n
+    case op <> rest:
+      Nat.add(live_op_credit_amt(op), live_ops_total_credits(rest))
 
 # =============================================================================
 # Section 3: EpochRewardTermsSpork — Unsettled-Epoch Protection & Pruning
@@ -960,6 +1074,42 @@ def cres_sys(r: CollectRes) -> RewardsSys:
   match r:
     case CRes{_, _, _, s}:
       s
+
+type AddRewardRes is Data:
+  ARes{ok: Bool, next_sys: RewardsSys}
+
+def ares_ok(r: AddRewardRes) -> Bool:
+  match r:
+    case ARes{ok, _}:
+      ok
+
+def ares_sys(r: AddRewardRes) -> RewardsSys:
+  match r:
+    case ARes{_, s}:
+      s
+
+# PR #359 uint256 overflow guard hook (suggested mutant: add-reward-ignores-u256-overflow)
+def add_reward_u256_fits(+max_u256: Nat, dz: Nat, dq: Nat, hz: Nat, hq: Nat) -> Bool:
+  Bool.and(
+    Bool.and(Nat.is_le(dz, max_u256), Nat.is_le(dq, max_u256)),
+    Bool.and(Nat.is_le(hz, max_u256), Nat.is_le(hq, max_u256)))
+
+def add_reward_checked_step(fits: Bool, sys: RewardsSys, cid: ContractId, ep: Nat, a: Nat, z: Nat, q: Nat) -> AddRewardRes:
+  match fits:
+    case False{}:
+      ARes{False{}, sys}
+    case True{}:
+      ARes{True{}, add_reward(sys, cid, ep, a, z, q)}
+
+def add_reward_checked(+max_u256: Nat, +sys: RewardsSys, +cid: ContractId, +ep: Nat, +a: Nat, +z: Nat, +q: Nat) -> AddRewardRes:
+  +led = get_ledger(sys, cid)
+  +ds = led_deps(led)
+  +hs = led_hist(led)
+  dz = Nat.add(dep_get_znn(ds, a), z)
+  dq = Nat.add(dep_get_qsr(ds, a), q)
+  hz = Nat.add(hist_get_znn(hs, a, ep), z)
+  hq = Nat.add(hist_get_qsr(hs, a, ep), q)
+  add_reward_checked_step(add_reward_u256_fits(max_u256, dz, dq, hz, hq), sys, cid, ep, a, z, q)
 
 # =============================================================================
 # Section 9: Concrete End-to-End Verification Story

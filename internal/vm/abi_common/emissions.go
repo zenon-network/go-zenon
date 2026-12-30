@@ -1,9 +1,7 @@
 package abi_common
 
 import (
-	"time"
-
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // Canonical epoch timing and reward schedule constants (spec/06 §1.1, §1.3).
@@ -45,72 +43,6 @@ var NetworkQsrRewardConfig = [8]common.Uint256{
 	common.FromUint64(1_500_000_000_000), // Tick 5 (e = 150..179): 15,000 QSR
 	common.FromUint64(1_500_000_000_000), // Tick 6 (e = 180..209): 15,000 QSR
 	common.FromUint64(500_000_000_000),   // Tick >=7 (e >= 210):    5,000 QSR
-}
-
-// EpochTicker maps Unix timestamps to 0-indexed daily reward epochs anchored
-// at genesisMomentum.Timestamp (T0, spec/06 §1.1).
-type EpochTicker struct {
-	GenesisTs       int64
-	TickDurationSec uint64
-}
-
-// NewEpochTicker constructs an EpochTicker anchored at genesisUnix with 86,400s epochs.
-func NewEpochTicker(genesisUnix int64) EpochTicker {
-	return EpochTicker{
-		GenesisTs:       genesisUnix,
-		TickDurationSec: SecsInDay,
-	}
-}
-
-// NewEpochTickerFromParams constructs an EpochTicker from ProtocolParams.
-func NewEpochTickerFromParams(params *common.ProtocolParams) EpochTicker {
-	if params == nil {
-		return NewEpochTicker(0)
-	}
-	cfg := params.Config()
-	dur := cfg.EpochDurationSec
-	if dur == 0 {
-		dur = SecsInDay
-	}
-	return EpochTicker{
-		GenesisTs:       cfg.GenesisTimestampSec,
-		TickDurationSec: dur,
-	}
-}
-
-func (et EpochTicker) duration() uint64 {
-	if et.TickDurationSec == 0 {
-		return SecsInDay
-	}
-	return et.TickDurationSec
-}
-
-// ToTick returns 0 if t <= T0, else floor((t - T0) / TickDurationSec) (spec/06 §1.1).
-func (et EpochTicker) ToTick(t time.Time) uint64 {
-	return et.ToTickUnix(t.Unix())
-}
-
-// ToTickUnix returns 0 if tsUnix <= GenesisTs, else floor((tsUnix - GenesisTs) / TickDurationSec).
-func (et EpochTicker) ToTickUnix(tsUnix int64) uint64 {
-	if tsUnix <= et.GenesisTs {
-		return 0
-	}
-	return uint64(tsUnix-et.GenesisTs) / et.duration()
-}
-
-// ToTime returns the half-open UTC [start, end) time interval for epoch:
-// [T0 + duration*epoch, T0 + duration*(epoch+1)).
-func (et EpochTicker) ToTime(epoch uint64) (start, end time.Time) {
-	s, e := et.ToTimeUnix(epoch)
-	return time.Unix(s, 0).UTC(), time.Unix(e, 0).UTC()
-}
-
-// ToTimeUnix returns the half-open Unix timestamp interval [startUnix, endUnix) for epoch.
-func (et EpochTicker) ToTimeUnix(epoch uint64) (startUnix, endUnix int64) {
-	d := et.duration()
-	startUnix = et.GenesisTs + int64(epoch*d)
-	endUnix = et.GenesisTs + int64((epoch+1)*d)
-	return startUnix, endUnix
 }
 
 // ZnnRewardForEpoch returns total network ZNN emission for epoch e (spec/06 §1.1).

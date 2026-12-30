@@ -7,14 +7,17 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // Timestamp index sentinel errors.
 var (
 	ErrTimestampNotMonotonic = errors.New("chain: momentum timestamp decreases below previous height")
+	// ErrIndexOutOfSync reports that an in-memory index does not sit at the
+	// exact canonical (Height, Hash) an operation was anchored to.
+	ErrIndexOutOfSync = errors.New("chain: index not at the expected canonical frontier")
 )
 
 const maxTimestampRecentHashes = 512
@@ -161,6 +164,12 @@ func (t *TimestampIndex) TruncateTo(height uint64) {
 	if height >= cur {
 		return
 	}
+	t.truncateLocked(height)
+}
+
+// truncateLocked drops every height above height (< current height) and
+// publishes the truncated snapshot. Caller holds t.mu.
+func (t *TimestampIndex) truncateLocked(height uint64) {
 	// Clip capacity to len so subsequent Append calls allocate a fresh backing
 	// array and never overwrite elements still visible to old atomic snapshots.
 	t.timestamps = t.timestamps[: height+1 : height+1]
@@ -172,6 +181,119 @@ func (t *TimestampIndex) TruncateTo(height uint64) {
 		timestamps: t.timestamps,
 		hash:       t.hash,
 	})
+}
+
+// ResyncTo makes t reflect exactly frontier (Height, Hash) of the canonical
+// store r. It truncates t when frontier is at or below its indexed height and
+// the retained hash at frontier.Height is frontier.Hash. Otherwise (t is behind
+// frontier, the hash at frontier.Height was evicted from the bounded history,
+// or t diverged from r) it rebuilds t from r. It returns an error if r cannot
+// be read or the rebuilt index still does not match frontier, so callers never
+// report a successful resync on the wrong frontier.
+func (t *TimestampIndex) ResyncTo(r storage.KVReader, frontier types.HashHeight) error {
+	if frontier.Height == 0 {
+		t.Reset()
+		return nil
+	}
+	t.mu.Lock()
+	cur := uint64(len(t.timestamps) - 1)
+	if frontier.Height <= cur && frontier.Hash != types.ZeroHash {
+		var hash types.Hash
+		if frontier.Height == cur {
+			hash = t.hash
+		} else {
+			hash = t.lookupHashLocked(frontier.Height)
+		}
+		if hash == frontier.Hash {
+			if frontier.Height < cur {
+				t.truncateLocked(frontier.Height)
+			}
+			t.mu.Unlock()
+			return nil
+		}
+	}
+	t.mu.Unlock()
+
+	if err := t.RebuildFromReader(r, frontier.Height); err != nil {
+		return err
+	}
+	if got := t.Identifier(); got != frontier {
+		return fmt.Errorf("%w: timestamp index rebuilt at (%d,%s), want (%d,%s)",
+			ErrIndexOutOfSync, got.Height, got.Hash, frontier.Height, frontier.Hash)
+	}
+	return nil
+}
+
+// TimestampStage accumulates contiguous momentum timestamps above a pinned
+// base frontier without publishing them. Readers and t's bounded hash history
+// are untouched until Publish, so discarding a stage (a rejected batch) leaves
+// t exactly as it was.
+type TimestampStage struct {
+	idx    *TimestampIndex
+	base   types.HashHeight
+	lastTs uint64
+	ts     []uint64
+	hashes []types.Hash
+}
+
+// BeginStage opens a private stage on top of base. It fails with
+// ErrIndexOutOfSync unless t currently reflects exactly base (Height, Hash).
+func (t *TimestampIndex) BeginStage(base types.HashHeight) (*TimestampStage, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cur := uint64(len(t.timestamps) - 1)
+	if cur != base.Height || t.hash != base.Hash {
+		return nil, fmt.Errorf("%w: timestamp index at (%d,%s), want base (%d,%s)",
+			ErrIndexOutOfSync, cur, t.hash, base.Height, base.Hash)
+	}
+	return &TimestampStage{
+		idx:    t,
+		base:   base,
+		lastTs: t.timestamps[cur],
+	}, nil
+}
+
+// Append stages tsUnix and hash for the next contiguous height, with the same
+// contiguity and monotonicity rules as TimestampIndex.AppendWithHash.
+func (s *TimestampStage) Append(height, tsUnix uint64, hash types.Hash) error {
+	expected := s.base.Height + uint64(len(s.ts)) + 1
+	if height != expected {
+		return fmt.Errorf("%w: append height %d, want %d", ErrInvalidHeight, height, expected)
+	}
+	if height > 1 && tsUnix < s.lastTs {
+		return fmt.Errorf("%w: height %d ts=%d < prev ts=%d", ErrTimestampNotMonotonic, height, tsUnix, s.lastTs)
+	}
+	s.ts = append(s.ts, tsUnix)
+	s.hashes = append(s.hashes, hash)
+	s.lastTs = tsUnix
+	return nil
+}
+
+// Publish appends every staged height to the index and publishes one atomic
+// snapshot at the staged tip. It fails with ErrIndexOutOfSync (leaving the
+// index unchanged) if the index moved off the stage's base after BeginStage.
+func (s *TimestampStage) Publish() error {
+	if len(s.ts) == 0 {
+		return nil
+	}
+	t := s.idx
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cur := uint64(len(t.timestamps) - 1)
+	if cur != s.base.Height || t.hash != s.base.Hash {
+		return fmt.Errorf("%w: timestamp index moved to (%d,%s) before publishing stage on (%d,%s)",
+			ErrIndexOutOfSync, cur, t.hash, s.base.Height, s.base.Hash)
+	}
+	t.timestamps = append(t.timestamps, s.ts...)
+	for i, h := range s.hashes {
+		t.recordRecentHashLocked(s.base.Height+uint64(i)+1, h)
+	}
+	t.hash = s.hashes[len(s.hashes)-1]
+	t.snap.Store(&timestampSnapshot{
+		timestamps: t.timestamps,
+		hash:       t.hash,
+	})
+	return nil
 }
 
 // Reset clears all indexed momentum timestamps back to height 0.

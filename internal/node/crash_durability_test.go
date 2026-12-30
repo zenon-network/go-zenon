@@ -3,19 +3,20 @@ package node
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // TestNodeNomStoreCrashDurabilityUnderSIGKILL verifies that small committed
@@ -79,30 +80,49 @@ func TestNodeNomStoreCrashDurabilityUnderSIGKILL(t *testing.T) {
 		t.Fatalf("timed out waiting for child commit")
 	}
 
-	// Abruptly SIGKILL the child process without calling Node.Stop().
-	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
-		t.Fatalf("SIGKILL child: %v", err)
+	// Abruptly kill the child without calling Node.Stop(): SIGKILL on Unix,
+	// TerminateProcess on Windows.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("kill child: %v", err)
 	}
 	_ = cmd.Wait()
 
-	// Reopen the exact same DataPath and assert ZERO momentums were lost.
+	// Reopen the exact same DataPath and assert ZERO momentums were lost. The
+	// reopen also needs the killed child's DataPath lock to have been released
+	// by the OS, with its .lock file still on disk (LUP-161).
 	cfg := DefaultConfig()
 	cfg.DataPath = dataDir
+	cfg.WalletPath = filepath.Join(dataDir, "wallet")
 	cfg.RPC.EnableHTTP = false
 	cfg.RPC.EnableWS = false
 	cfg.Net.PeerstoreDir = new(string)
 
-	reopened, err := New(cfg, Options{
-		SharedCacheBytes:    4 << 20,
-		PebbleMemTableBytes: 2 << 20,
-		DisableP2P:          true,
-		LogWriter:           io.Discard,
-	})
-	if err != nil {
-		t.Fatalf("reopen New: %v", err)
-	}
-	if err := reopened.Start(context.Background()); err != nil {
-		t.Fatalf("reopen Start: %v", err)
+	// Windows can finish closing a terminated process's handles and releasing
+	// its locks shortly after the process is reported as exited, so allow a
+	// bounded wait for ErrDataDirLocked only, as lock_test.go does. A failed
+	// Start has already torn down everything it opened, and each attempt
+	// uses a fresh Node. A lock that is never released fails here.
+	var reopened *Node
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		n, err := New(cfg, Options{
+			SharedCacheBytes:    4 << 20,
+			PebbleMemTableBytes: 2 << 20,
+			DisableP2P:          true,
+			LogWriter:           io.Discard,
+		})
+		if err != nil {
+			t.Fatalf("reopen New: %v", err)
+		}
+		err = n.Start(context.Background())
+		if err == nil {
+			reopened = n
+			break
+		}
+		if !errors.Is(err, ErrDataDirLocked) || time.Now().After(deadline) {
+			t.Fatalf("reopen Start: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	defer func() { _ = reopened.Stop() }()
 
@@ -123,6 +143,7 @@ func TestNodeNomStoreCrashDurabilityUnderSIGKILL(t *testing.T) {
 func runSIGKILLDurabilityChild(t *testing.T, dataDir string) {
 	cfg := DefaultConfig()
 	cfg.DataPath = dataDir
+	cfg.WalletPath = filepath.Join(dataDir, "wallet")
 	cfg.RPC.EnableHTTP = false
 	cfg.RPC.EnableWS = false
 	cfg.Net.PeerstoreDir = new(string)

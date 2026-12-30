@@ -10,11 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/proto"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/gorand"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/gorand"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 func makeTestAddress(id uint64) types.Address {
@@ -222,6 +222,70 @@ func TestTickerGenProofTimeAndSchedule(t *testing.T) {
 	fromParams := NewTickerFromParams(nil)
 	if fromParams.TickDuration != 300 || fromParams.BlockTime != 10 || fromParams.NodeCount != 30 || fromParams.RandCount != 15 || fromParams.TicksPerEpoch() != 288 {
 		t.Fatalf("NewTickerFromParams(nil) unexpected: %+v", fromParams)
+	}
+}
+
+func TestTickerEpochBoundariesAndOverflow(t *testing.T) {
+	const T0 uint64 = 1_637_755_200
+	tk := NewTicker(T0)
+
+	// ToEpochClamped agrees with ToEpoch for all ts >= T0, including ts >= 2^63 and MaxUint64.
+	if got := tk.ToEpochClamped(0); got != 0 {
+		t.Fatalf("ToEpochClamped(0) = %d, want 0", got)
+	}
+	if got := tk.ToEpochClamped(T0 - 1); got != 0 {
+		t.Fatalf("ToEpochClamped(T0-1) = %d, want 0", got)
+	}
+	for _, ts := range []uint64{T0, T0 + 86_399, T0 + 86_400, 1 << 63, math.MaxUint64} {
+		want, err := tk.ToEpoch(ts)
+		if err != nil {
+			t.Fatalf("ToEpoch(%d) err = %v", ts, err)
+		}
+		if got := tk.ToEpochClamped(ts); got != want {
+			t.Fatalf("ToEpochClamped(%d) = %d, want %d", ts, got, want)
+		}
+	}
+
+	// Zero-duration fallback in ToEpochClamped and EpochBounds uses DefaultEpochDurationSec.
+	zeroDur := Ticker{GenesisTs: T0}
+	if got := zeroDur.ToEpochClamped(T0 + DefaultEpochDurationSec); got != 1 {
+		t.Fatalf("zeroDur.ToEpochClamped = %d, want 1", got)
+	}
+	if s, e := zeroDur.EpochBounds(0); s != T0 || e != T0+DefaultEpochDurationSec {
+		t.Fatalf("zeroDur.EpochBounds(0) = [%d, %d), want [%d, %d)", s, e, T0, T0+DefaultEpochDurationSec)
+	}
+
+	// Extreme epoch saturation: never wraps negative or back to small numbers.
+	hugeEpoch := uint64(math.MaxUint64)/DefaultEpochDurationSec + 10
+	for _, ep := range []uint64{hugeEpoch, math.MaxInt64, math.MaxUint64} {
+		s, e := tk.EpochBounds(ep)
+		if s != math.MaxUint64 || e != math.MaxUint64 {
+			t.Fatalf("EpochBounds(%d) = (%d, %d), want (MaxUint64, MaxUint64)", ep, s, e)
+		}
+		si, ei := tk.EpochBoundsInt64(ep)
+		if si != math.MaxInt64 || ei != math.MaxInt64 {
+			t.Fatalf("EpochBoundsInt64(%d) = (%d, %d), want (MaxInt64, MaxInt64)", ep, si, ei)
+		}
+		if tk.IsEpochDue(ep, 3_600, math.MaxUint64) {
+			t.Fatalf("IsEpochDue(%d, 3600, MaxUint64) = true, want false on overflow", ep)
+		}
+	}
+
+	// IsEpochDue exact cutoff boundary and grace-addition overflow.
+	cutoff0 := T0 + DefaultEpochDurationSec + 3_600
+	if tk.IsEpochDue(0, 3_600, cutoff0-1) {
+		t.Fatalf("IsEpochDue(0, 3600, cutoff0-1) = true, want false")
+	}
+	if !tk.IsEpochDue(0, 3_600, cutoff0) {
+		t.Fatalf("IsEpochDue(0, 3600, cutoff0) = false, want true")
+	}
+	// Overflow specifically on end + graceSec (where T0 + (epoch+1)*D fits in uint64).
+	nearEnd := Ticker{GenesisTs: math.MaxUint64 - DefaultEpochDurationSec - 10, EpochDuration: DefaultEpochDurationSec}
+	if nearEnd.IsEpochDue(0, 11, math.MaxUint64) {
+		t.Fatalf("IsEpochDue with end+grace overflow = true, want false")
+	}
+	if !nearEnd.IsEpochDue(0, 10, math.MaxUint64) {
+		t.Fatalf("IsEpochDue with exact MaxUint64 cutoff = false, want true")
 	}
 }
 

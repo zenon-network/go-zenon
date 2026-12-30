@@ -7,13 +7,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // ApplyMomentumOptions controls header, block, ChangesHash, and consensus seal
@@ -22,8 +22,14 @@ type ApplyMomentumOptions struct {
 	// NowUnix is the local wall-clock Unix timestamp (seconds) passed to
 	// verifier.VerifyMomentum when !SkipHeaderVerify and NowUnix > 0.
 	NowUnix uint64
-	// SealVerifier optionally validates the momentum producer / consensus seal
-	// via verifier.VerifyMomentumTransaction after ChangesHash matches.
+	// SealVerifier validates the momentum hash, Ed25519 signature and producer
+	// / consensus seal via verifier.VerifyMomentumTransaction after ChangesHash
+	// matches. When nil, ApplyMomentum performs NONE of those checks: that is
+	// correct only for callers that build or re-execute momentums they already
+	// trust (Pillar candidate synthesis with BuildChangesHash, ReorgManager
+	// canonical restore). Every import of peer-supplied momentums goes through
+	// pipeline.New / protocol.NewReorgManager, which unconditionally refuse a
+	// nil or typed-nil SealVerifier.
 	SealVerifier engine.SealVerifier
 	// StoreLoader resolves historical canonical MomentumStores when ChainCache is nil.
 	StoreLoader verifier.MomentumStoreLoader
@@ -108,7 +114,7 @@ func (mvm *MomentumVM) ApplyMomentum(
 	}
 
 	// Momentum-level staging overlay over immutable parentStore (pooled; P4-08).
-	parentReader := &momentumStoreKVReader{ms: parentStore}
+	parentReader := parentStore.KVReader()
 	momOverlay := storage.AcquireOverlay(parentReader, nil, nil)
 	defer storage.ReleaseOverlay(momOverlay)
 	momStore := chain.NewMomentumStoreOverlay(momOverlay, nil, nil)
@@ -159,20 +165,12 @@ func (mvm *MomentumVM) ApplyMomentum(
 		// earlier block in this same momentum already advanced blk.Address's chain.
 		evalStore := parentStore
 		if acctOv, exists := perAccountOverlays[blk.Address]; exists {
-			ovReader := &accountOverrideKVReader{
-				parent:      parentReader,
-				addrPrefix:  chain.AccountStorePrefix(blk.Address),
-				acctOverlay: acctOv,
-			}
-			evalStore = parentStore.WithReader(ovReader)
+			evalStore = parentStore.WithAccountOverlay(blk.Address, acctOv)
 		}
 
-		blockVctx := verifier.NewStoreContext(evalStore, nil, nil, params)
-		if opts.StoreLoader != nil {
-			blockVctx = blockVctx.WithMomentumStoreLoader(opts.StoreLoader)
-		}
-		if opts.Preverified != nil {
-			blockVctx = blockVctx.WithPreverifiedMomentum(opts.Preverified)
+		blockVctx := parentVctx
+		if evalStore != parentStore {
+			blockVctx = parentVctx.WithMomentumStore(evalStore)
 		}
 
 		applyOpts := ApplyOptions{
@@ -205,7 +203,7 @@ func (mvm *MomentumVM) ApplyMomentum(
 				}
 				acctOv, exists := perAccountOverlays[blk.Address]
 				if !exists {
-					acctOv = storage.AcquireOverlay(&accountStoreKVReader{as: parentStore.GetAccountStore(blk.Address)}, nil, nil)
+					acctOv = storage.AcquireOverlay(parentStore.GetAccountStore(blk.Address).KVReader(), nil, nil)
 					perAccountOverlays[blk.Address] = acctOv
 				}
 				applyPatchToOverlay(acctOv, storedAccountPatch)
@@ -224,6 +222,21 @@ func (mvm *MomentumVM) ApplyMomentum(
 		}
 
 		executedBlocks[i] = tx.Block
+	}
+
+	if m.Version >= params.Config().MomentumVersionV2 && !opts.SkipHeaderVerify {
+		maxContentBytes := uint64(params.Config().MaxMomentumContentBytes)
+		var totalExecProto uint64
+		for _, execBlk := range executedBlocks {
+			raw, err := execBlk.SerializeProto()
+			if err != nil {
+				return nil, vmerr.InternalError(err)
+			}
+			totalExecProto += uint64(len(raw))
+			if totalExecProto > maxContentBytes {
+				return nil, vmerr.UncommittedBodyError(vmerr.ErrMContentTooBig)
+			}
+		}
 	}
 
 	// Canonical Momentum.ChangesHash EXCLUDES momentum's own [0x00/0x01/0x02]
@@ -634,47 +647,4 @@ func (r *momentumStoreKVReader) NewIter(lower, upper []byte) (storage.KVIterator
 		}, nil
 	}
 	return emptyKVIterator{}, nil
-}
-
-// accountOverrideKVReader redirects reads under [0x03]||addr to an in-momentum
-// per-account FlatOverlay while delegating all other keys to immutable parent.
-type accountOverrideKVReader struct {
-	parent      storage.KVReader
-	addrPrefix  [1 + types.AddressSize]byte
-	acctOverlay *storage.FlatOverlay
-}
-
-func (r *accountOverrideKVReader) Get(key []byte) ([]byte, io.Closer, error) {
-	if bytes.HasPrefix(key, r.addrPrefix[:]) {
-		val, ok, err := r.acctOverlay.Get(key[len(r.addrPrefix):])
-		if err != nil {
-			return nil, nopCloser{}, err
-		}
-		if !ok {
-			return nil, nopCloser{}, storage.ErrNotFound
-		}
-		return val, nopCloser{}, nil
-	}
-	return r.parent.Get(key)
-}
-
-func (r *accountOverrideKVReader) NewIter(lower, upper []byte) (storage.KVIterator, error) {
-	if bytes.HasPrefix(lower, r.addrPrefix[:]) {
-		relLower := lower[len(r.addrPrefix):]
-		var relUpper []byte
-		if len(upper) >= len(r.addrPrefix) && bytes.HasPrefix(upper, r.addrPrefix[:]) {
-			relUpper = upper[len(r.addrPrefix):]
-		}
-		inner, err := r.acctOverlay.NewIter(relLower, relUpper)
-		if err != nil {
-			return nil, err
-		}
-		return &prefixAddIterator{
-			inner:  inner,
-			prefix: r.addrPrefix[:],
-			lower:  append([]byte(nil), lower...),
-			upper:  append([]byte(nil), upper...),
-		}, nil
-	}
-	return r.parent.NewIter(lower, upper)
 }

@@ -7,11 +7,11 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
 )
 
 // buildIntraChunkMAChain constructs a count-momentum chain where every momentum
@@ -160,6 +160,8 @@ func TestPipeline_P6_09_IntraChunkHistoricalLookupMatchesSerialBitForBit(t *test
 		MomentumVM:   serialNode.mvm,
 		Params:       serialNode.params,
 		Clock:        serialNode.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("serial pipeline.New: %v", err)
@@ -171,6 +173,8 @@ func TestPipeline_P6_09_IntraChunkHistoricalLookupMatchesSerialBitForBit(t *test
 		MomentumVM:   pipeNode.mvm,
 		Params:       pipeNode.params,
 		Clock:        pipeNode.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("pipelined pipeline.New: %v", err)
@@ -241,6 +245,8 @@ func BenchmarkPipeline_P6_09_256ChunkIntraChunkMA(b *testing.B) {
 			MomentumVM:   node.mvm,
 			Params:       node.params,
 			Clock:        node.clock,
+
+			SealVerifier: nopSealVerifier{},
 		})
 		if err != nil {
 			node.close()
@@ -357,6 +363,8 @@ func TestPipeline_P6_09_ChunkWiresChainCacheAndReleasesMemoizedViews(t *testing.
 		MomentumVM:   serialNode.mvm,
 		Params:       serialNode.params,
 		Clock:        serialNode.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -368,6 +376,8 @@ func TestPipeline_P6_09_ChunkWiresChainCacheAndReleasesMemoizedViews(t *testing.
 		MomentumVM:   pipeNode.mvm,
 		Params:       pipeNode.params,
 		Clock:        pipeNode.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatal(err)

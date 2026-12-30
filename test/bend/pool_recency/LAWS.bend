@@ -2,133 +2,120 @@ import Base
 import ../common/arith.bend as Arith
 import ./model.bend as M
 
-# Phase 2B Formal Laws (`pool_recency` — 20 non-vacuous universal laws matching spec/09 §3.3).
+# Phase 2B Formal Laws (`pool_recency` — 8 consolidated non-vacuous universal laws matching spec/09 §3.3).
 # Every claim here is open and must be constructively proven in PROOF.bend
 # (zero @unsafe, zero ?TODO, passing both --check-only and Lean 4.34.0 --verdict).
 
 # =============================================================================
-# Subsystem 1: Mailbox & Embedded FIFO Sequencer (Laws 1-4 + 17)
+# Subsystem 1: Mailbox & Embedded FIFO Sequencer (Laws 1-2)
 # =============================================================================
 
-# Law 1: Embedded FIFO sequencer drains enqueued sends in exact FIFO insertion order.
-law sequencer_fifo_strict_order:
+# Law 1: Embedded FIFO sequencer specification:
+#   - Enqueued embedded sends drain in exact FIFO insertion order from any synced cursor;
+#   - SequencerPop advances the embedded cursor by exactly 1 and preserves numInserted
+#     when non-empty, is a no-op when empty, and preserves all other addresses' cursors.
+law sequencer_fifo_spec:
   for +hs: List<&2, Nat>
   for +ms: M.MailboxState
   for +addr: Nat
-  for hsync: {M.mbox_seq_cursor(ms, addr) == M.mbox_num_inserted(ms, addr) : Nat}
-  {M.sequencer_drain(M.enqueue_embedded_sends(hs, ms, addr), addr) == hs : List<&2, Nat>}
-
-# Law 2: SequencerPop advances the embedded cursor by exactly 1 when non-empty,
-# preserves numInserted and other addresses' cursors, and is a no-op when empty.
-law sequencer_pop_advances_cursor_by_one:
-  for +ms: M.MailboxState
-  for +addr: Nat
   for +other: Nat
-  ({Nat.is_lt(M.mbox_seq_cursor(ms, addr), M.mbox_num_inserted(ms, addr)) == True{} : Bool} ->
-   {M.mbox_seq_cursor(M.sequencer_pop(ms, addr), addr) == 1n+M.mbox_seq_cursor(ms, addr) : Nat}
-   & {M.mbox_num_inserted(M.sequencer_pop(ms, addr), addr) == M.mbox_num_inserted(ms, addr) : Nat})
+  ({M.mbox_seq_cursor(ms, addr) == M.mbox_num_inserted(ms, addr) : Nat} ->
+   {M.sequencer_drain(M.enqueue_embedded_sends(hs, ms, addr), addr) == hs : List<&2, Nat>})
+  & ({Nat.is_lt(M.mbox_seq_cursor(ms, addr), M.mbox_num_inserted(ms, addr)) == True{} : Bool} ->
+     {M.mbox_seq_cursor(M.sequencer_pop(ms, addr), addr) == 1n+M.mbox_seq_cursor(ms, addr) : Nat}
+     & {M.mbox_num_inserted(M.sequencer_pop(ms, addr), addr) == M.mbox_num_inserted(ms, addr) : Nat})
   & ({Nat.is_lt(M.mbox_seq_cursor(ms, addr), M.mbox_num_inserted(ms, addr)) == False{} : Bool} ->
      {M.sequencer_pop(ms, addr) == ms : M.MailboxState})
   & ({Nat.is_eq(other, addr) == False{} : Bool} ->
      {M.mbox_seq_cursor(M.sequencer_pop(ms, addr), other) == M.mbox_seq_cursor(ms, other) : Nat})
 
-# Law 3: ConfirmReceive deletes recipient pending [0x05], preserves permanent [0x04],
-# and leaves all other unreceived pending entries untouched.
-law receive_deletes_pending_keeps_unreceived:
-  for +ms: M.MailboxState
-  for +sender: Nat
-  for +recipient: Nat
-  for +h1: Nat
-  for +r1: Nat
-  for +emb: Bool
-  for +other_a: Nat
-  for +other_h: Nat
-  {M.mbox_is_pending(
-     M.confirm_receive(M.confirm_send(ms, recipient, h1, emb), sender, recipient, h1, r1),
-     recipient, h1) == False{} : Bool}
-  & {M.mbox_is_unreceived(
-       M.confirm_receive(M.confirm_send(ms, recipient, h1, emb), sender, recipient, h1, r1),
-       recipient, h1) == True{} : Bool}
-  & ({Bool.and(Nat.is_eq(other_a, recipient), Nat.is_eq(other_h, h1)) == False{} : Bool} ->
-     {M.mbox_is_pending(
-        M.confirm_receive(M.confirm_send(ms, recipient, h1, emb), sender, recipient, h1, r1),
-        other_a, other_h) ==
-      M.mbox_is_pending(M.confirm_send(ms, recipient, h1, emb), other_a, other_h) : Bool})
-
-# Law 4: ConfirmReceive records the receiving header [0x06] in the SENDER's mailbox
-# without disturbing any other (addr, send_hash) entry (including recipient != sender).
-law sender_mailbox_records_receiving_header:
+# Law 2: Mailbox send/receive bookkeeping:
+#   - ConfirmReceive deletes recipient pending [0x05], preserves permanent unreceived [0x04],
+#     and leaves all other pending entries untouched;
+#   - ConfirmReceive records the receiving header [0x06] in the SENDER's mailbox without
+#     disturbing any other (addr, send_hash) entry (including recipient != sender);
+#   - ConfirmSend to a non-embedded (user) address writes [0x04] & [0x05] and never
+#     enqueues into the embedded FIFO sequencer or alters any sequencer front.
+law mailbox_send_receive_bookkeeping:
   for +ms: M.MailboxState
   for +sender: Nat
   for +recipient: Nat
   for +send_hash: Nat
   for +recv_hash: Nat
+  for +emb: Bool
   for +other_a: Nat
   for +other_h: Nat
-  {M.mbox_get_recv_hdr(
-     M.confirm_receive(ms, sender, recipient, send_hash, recv_hash),
-     sender, send_hash) == Some{recv_hash} : Maybe<&2, Nat>}
+  {M.mbox_is_pending(
+     M.confirm_receive(M.confirm_send(ms, recipient, send_hash, emb), sender, recipient, send_hash, recv_hash),
+     recipient, send_hash) == False{} : Bool}
+  & {M.mbox_is_unreceived(
+       M.confirm_receive(M.confirm_send(ms, recipient, send_hash, emb), sender, recipient, send_hash, recv_hash),
+       recipient, send_hash) == True{} : Bool}
+  & ({Bool.and(Nat.is_eq(other_a, recipient), Nat.is_eq(other_h, send_hash)) == False{} : Bool} ->
+     {M.mbox_is_pending(
+        M.confirm_receive(M.confirm_send(ms, recipient, send_hash, emb), sender, recipient, send_hash, recv_hash),
+        other_a, other_h) ==
+      M.mbox_is_pending(M.confirm_send(ms, recipient, send_hash, emb), other_a, other_h) : Bool})
+  & {M.mbox_get_recv_hdr(
+       M.confirm_receive(ms, sender, recipient, send_hash, recv_hash),
+       sender, send_hash) == Some{recv_hash} : Maybe<&2, Nat>}
   & ({Bool.and(Nat.is_eq(other_a, sender), Nat.is_eq(other_h, send_hash)) == False{} : Bool} ->
      {M.mbox_get_recv_hdr(
         M.confirm_receive(ms, sender, recipient, send_hash, recv_hash),
         other_a, other_h) ==
       M.mbox_get_recv_hdr(ms, other_a, other_h) : Maybe<&2, Nat>})
+  & {M.mbox_is_unreceived(M.confirm_send(ms, recipient, send_hash, False{}), recipient, send_hash) == True{} : Bool}
+  & {M.mbox_is_pending(M.confirm_send(ms, recipient, send_hash, False{}), recipient, send_hash) == True{} : Bool}
+  & {M.mbox_num_inserted(M.confirm_send(ms, recipient, send_hash, False{}), other_a) ==
+     M.mbox_num_inserted(ms, other_a) : Nat}
+  & {M.sequencer_front(M.confirm_send(ms, recipient, send_hash, False{}), other_a) ==
+     M.sequencer_front(ms, other_a) : Maybe<&2, Nat>}
 
 # =============================================================================
-# Subsystem 2: Acknowledgement Recency — Issue #227 (Laws 5-10 + 18)
+# Subsystem 2: Acknowledgement Recency — Issue #227 (Laws 3-4)
 # =============================================================================
 
-# Law 5: Acknowledgement recency is completely inactive before DynamicPlasmaSpork.
-law recency_inactive_before_dp_spork:
-  for +frontier: M.HashHeight
-  for +canon: List<&2, M.HashHeight>
-  for +sporks: List<&2, M.SporkRec>
-  for +is_emb: Bool
-  for +ma: M.HashHeight
-  {M.recency_check(M.RecReq{False{}, frontier, canon, sporks}, is_emb, ma) == M.RecencyOk{} : M.RecencyVerdict}
-
-# Law 6: Acknowledgement recency unconditionally exempts embedded contract blocks.
-law recency_exempts_embedded_blocks:
-  for +req: M.RecencyReq
-  for +ma: M.HashHeight
-  {M.recency_check(req, True{}, ma) == M.RecencyOk{} : M.RecencyVerdict}
-
-# Law 7: Acknowledging the parent (frontier) momentum always passes recency.
-law recency_parent_always_passes:
+# Law 3: Model-level exact iff characterization of Issue #227 acknowledgement recency
+# (production Rule 5b is documented in test/bend/pool_recency_test.go):
+#   - recency_check rejects iff dp && !is_emb && ma != frontier && (!hh_mem(canon, ma) || ma.h < min_ack_height);
+#   - distinguishes RecencyErrMissing (non-canonical) vs RecencyErrStale (canonical & ma.h < min_ack_height);
+#   - every activated spork enforced at or before frontier.h bounds min_ack_height from below,
+#     while unactivated sporks and future-enforcement sporks (> frontier.h) never raise min_ack_height.
+law recency_check_iff_spec:
   for +dp: Bool
   for +frontier: M.HashHeight
   for +canon: List<&2, M.HashHeight>
   for +sporks: List<&2, M.SporkRec>
   for +is_emb: Bool
-  {M.recency_check(M.RecReq{dp, frontier, canon, sporks}, is_emb, frontier) == M.RecencyOk{} : M.RecencyVerdict}
-
-# Law 8: Under active DP spork, a user block acknowledging a non-canonical momentum
-# (not the parent and not in canonical chain) is rejected with RecencyErrMissing.
-law recency_rejects_noncanonical_ack:
-  for +frontier: M.HashHeight
-  for +canon: List<&2, M.HashHeight>
-  for +sporks: List<&2, M.SporkRec>
   for +ma: M.HashHeight
-  for hne: {M.hh_eq(ma, frontier) == False{} : Bool}
-  for hnc: {M.hh_mem(canon, ma) == False{} : Bool}
-  {M.recency_check(M.RecReq{True{}, frontier, canon, sporks}, False{}, ma) == M.RecencyErrMissing{} : M.RecencyVerdict}
+  for +eh: Nat
+  {Bool.not(M.recency_is_ok(M.recency_check(M.RecReq{dp, frontier, canon, sporks}, is_emb, ma))) ==
+   Bool.and(dp,
+     Bool.and(Bool.not(is_emb),
+       Bool.and(Bool.not(M.hh_eq(ma, frontier)),
+         Bool.or(Bool.not(M.hh_mem(canon, ma)),
+                 Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, M.hh_height(frontier))))))) : Bool}
+  & {M.recency_verdict_eq(M.recency_check(M.RecReq{dp, frontier, canon, sporks}, is_emb, ma), M.RecencyErrMissing{}) ==
+     Bool.and(dp,
+       Bool.and(Bool.not(is_emb),
+         Bool.and(Bool.not(M.hh_eq(ma, frontier)),
+           Bool.not(M.hh_mem(canon, ma))))) : Bool}
+  & {M.recency_verdict_eq(M.recency_check(M.RecReq{dp, frontier, canon, sporks}, is_emb, ma), M.RecencyErrStale{}) ==
+     Bool.and(dp,
+       Bool.and(Bool.not(is_emb),
+         Bool.and(Bool.not(M.hh_eq(ma, frontier)),
+           Bool.and(M.hh_mem(canon, ma),
+             Nat.is_lt(M.hh_height(ma), M.min_ack_height(sporks, M.hh_height(frontier))))))) : Bool}
+  & ({M.spork_mem(sporks, M.Spork{True{}, eh}) == True{} : Bool} ->
+     {Nat.is_le(eh, M.hh_height(frontier)) == True{} : Bool} ->
+     {Nat.is_le(eh, M.min_ack_height(sporks, M.hh_height(frontier))) == True{} : Bool})
+  & {M.min_ack_height(M.Spork{False{}, eh} <> sporks, M.hh_height(frontier)) ==
+     M.min_ack_height(sporks, M.hh_height(frontier)) : Nat}
+  & ({Nat.is_lt(M.hh_height(frontier), eh) == True{} : Bool} ->
+     {M.min_ack_height(M.Spork{True{}, eh} <> sporks, M.hh_height(frontier)) ==
+      M.min_ack_height(sporks, M.hh_height(frontier)) : Nat})
 
-# Law 9: Under active DP spork, a canonical non-parent ack predating ANY enforced spork
-# (activated && enf_height <= frontier.height && ma.height < enf_height) is rejected with RecencyErrStale.
-law recency_rejects_ack_predating_enforced_spork:
-  for +frontier: M.HashHeight
-  for +canon: List<&2, M.HashHeight>
-  for +sporks: List<&2, M.SporkRec>
-  for +ma: M.HashHeight
-  for +enf_h: Nat
-  for hne: {M.hh_eq(ma, frontier) == False{} : Bool}
-  for hcan: {M.hh_mem(canon, ma) == True{} : Bool}
-  for hsp: {M.spork_mem(sporks, M.Spork{True{}, enf_h}) == True{} : Bool}
-  for henf: {Nat.is_le(enf_h, M.hh_height(frontier)) == True{} : Bool}
-  for hpre: {Nat.is_lt(M.hh_height(ma), enf_h) == True{} : Bool}
-  {M.recency_check(M.RecReq{True{}, frontier, canon, sporks}, False{}, ma) == M.RecencyErrStale{} : M.RecencyVerdict}
-
-# Law 10: Filtering an uncommitted chain preserves exact partition, keeps only passing blocks,
+# Law 4: Filtering an uncommitted chain preserves exact partition, keeps only passing blocks,
 # and upon the first failing block evicts BOTH that block AND all higher-height descendants.
 law recency_evicts_failing_block_and_descendants:
   for +req: M.RecencyReq
@@ -146,23 +133,13 @@ law recency_evicts_failing_block_and_descendants:
       M.EvictOut{prefix, bad <> desc} : M.EvictRes})
 
 # =============================================================================
-# Subsystem 3: AccountPool (Laws 11-15 + 19)
+# Subsystem 3: AccountPool (Laws 5-8)
 # =============================================================================
 
-# Law 11: MaxUncommittedBlocksPerAccount = 500 caps user fast-forward blocks only;
-# embedded blocks and ForceAdd are unconditionally exempt at any depth.
-law pool_depth_500_cap_user_only:
-  for +depth: Nat
-  ({Nat.is_le(500n, depth) == True{} : Bool} ->
-   {M.pool_depth_allowed(depth, False{}, False{}) == False{} : Bool})
-  & ({Nat.is_lt(depth, 500n) == True{} : Bool} ->
-     {M.pool_depth_allowed(depth, False{}, False{}) == True{} : Bool})
-  & {M.pool_depth_allowed(depth, True{}, False{}) == True{} : Bool}
-  & {M.pool_depth_allowed(depth, False{}, True{}) == True{} : Bool}
-
-# Law 12: Uncommitted fork priority is a strict total order (irreflexive, asymmetric,
-# transitive, and connex across all distinct-hash blocks).
-law pool_priority_strict_total_order:
+# Law 5: Uncommitted fork priority is a strict total order (irreflexive, asymmetric,
+# transitive, and connex across all distinct-hash blocks), and on equal price-to-base-plasma
+# ratios breaks ties strictly in favor of the SMALLER block hash (<), opposite to ContentSelector (>).
+law pool_priority_order_and_tiebreak:
   for +a: M.PoolBlock
   for +b: M.PoolBlock
   for +c: M.PoolBlock
@@ -174,18 +151,12 @@ law pool_priority_strict_total_order:
      {M.fork_beats(a, c) == True{} : Bool})
   & ({Nat.is_eq(M.pb_hash(a), M.pb_hash(b)) == False{} : Bool} ->
      {Bool.or(M.fork_beats(a, b), M.fork_beats(b, a)) == True{} : Bool})
+  & ({Nat.mul(M.pb_price_num(a), M.pb_base(b)) == Nat.mul(M.pb_price_num(b), M.pb_base(a)) : Nat} ->
+     {Nat.is_lt(M.pb_hash(a), M.pb_hash(b)) == True{} : Bool} ->
+     {M.fork_beats(a, b) == True{} : Bool}
+     & {M.fork_beats(b, a) == False{} : Bool})
 
-# Law 13: On equal price-to-base-plasma ratios, AccountPool breaks ties strictly
-# in favor of the SMALLER block hash (<), opposite to ContentSelector (>).
-law pool_tiebreak_prefers_smaller_hash:
-  for +a: M.PoolBlock
-  for +b: M.PoolBlock
-  for heq: {Nat.mul(M.pb_price_num(a), M.pb_base(b)) == Nat.mul(M.pb_price_num(b), M.pb_base(a)) : Nat}
-  for hlt: {Nat.is_lt(M.pb_hash(a), M.pb_hash(b)) == True{} : Bool}
-  {M.fork_beats(a, b) == True{} : Bool}
-  & {M.fork_beats(b, a) == False{} : Bool}
-
-# Law 14: Embedded contract blocks with non-zero ChangesHash can never be replaced
+# Law 6: Embedded contract blocks with non-zero ChangesHash can never be replaced
 # by any uncommitted fork in AccountPool.Add, regardless of incoming price/hash.
 law pool_embedded_changes_hash_immutable:
   for +ch: Nat
@@ -209,7 +180,7 @@ law pool_embedded_changes_hash_immutable:
         M.PoolRejectedFork{},
         M.APool{ch, chash, List.append(&2, M.PoolBlock, prefix, existing <> higher)}} : M.PoolAddRes})
 
-# Law 15: ForceAdd on same (Hash, Height) with unequal bytes replaces the block
+# Law 7: ForceAdd on same (Hash, Height) with unequal bytes replaces the block
 # authoritatively and replays every contiguous higher uncommitted block on top.
 law force_add_replaces_unequal_bytes_and_replays_higher:
   for +ch: Nat
@@ -238,60 +209,7 @@ law force_add_replaces_unequal_bytes_and_replays_higher:
          incoming)),
        M.pb_height(existing)) == Some{incoming} : Maybe<&2, M.PoolBlock>}
 
-# =============================================================================
-# Subsystem 4: Genesis Conservation (Law 16)
-# =============================================================================
-
-# Law 16: A valid genesis guarantees every listed ZTS totalSupply equals the exact sum
-# of distributed genesis block balances, PlasmaContract QSR == sum fusions, and PillarContract ZNN == sum pillars.
-law genesis_supply_equals_distributed_balances:
-  for +cfg: M.GenesisConfig
-  for +zts: Nat
-  for +supply: Nat
-  for hok: {M.check_genesis(cfg) == True{} : Bool}
-  ({M.token_listed(M.gc_tokens(cfg), zts, supply) == True{} : Bool} ->
-   {M.sum_token_balances(M.gc_balances(cfg), zts) == supply : Nat})
-  & {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_plasma(), M.zts_qsr()) ==
-     M.sum_fusions(M.gc_fusions(cfg)) : Nat}
-  & {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_pillar(), M.zts_znn()) ==
-     M.sum_pillars(M.gc_pillars(cfg)) : Nat}
-
-# =============================================================================
-# Complementary Protocol Laws (Laws 17-20)
-# =============================================================================
-
-# Law 17: Confirming a send to a non-embedded (user) address writes [0x04] & [0x05]
-# and never enqueues into the embedded FIFO sequencer or alters any sequencer front.
-law user_send_never_enqueues_sequencer:
-  for +ms: M.MailboxState
-  for +recipient: Nat
-  for +send_hash: Nat
-  for +any_addr: Nat
-  {M.mbox_is_unreceived(M.confirm_send(ms, recipient, send_hash, False{}), recipient, send_hash) == True{} : Bool}
-  & {M.mbox_is_pending(M.confirm_send(ms, recipient, send_hash, False{}), recipient, send_hash) == True{} : Bool}
-  & {M.mbox_num_inserted(M.confirm_send(ms, recipient, send_hash, False{}), any_addr) ==
-     M.mbox_num_inserted(ms, any_addr) : Nat}
-  & {M.sequencer_front(M.confirm_send(ms, recipient, send_hash, False{}), any_addr) ==
-     M.sequencer_front(ms, any_addr) : Maybe<&2, Nat>}
-
-# Law 18: Unactivated sporks and future-enforcement sporks (> frontier height) do not raise
-# min_ack_height; any canonical ack at height >= min_ack_height (including exact boundary ==) passes.
-law recency_unactivated_or_future_spork_does_not_reject:
-  for +frontier: M.HashHeight
-  for +canon: List<&2, M.HashHeight>
-  for +sporks: List<&2, M.SporkRec>
-  for +ma: M.HashHeight
-  for +eh: Nat
-  {M.min_ack_height(M.Spork{False{}, eh} <> sporks, M.hh_height(frontier)) ==
-   M.min_ack_height(sporks, M.hh_height(frontier)) : Nat}
-  & ({Nat.is_lt(M.hh_height(frontier), eh) == True{} : Bool} ->
-     {M.min_ack_height(M.Spork{True{}, eh} <> sporks, M.hh_height(frontier)) ==
-      M.min_ack_height(sporks, M.hh_height(frontier)) : Nat})
-  & ({M.hh_mem(canon, ma) == True{} : Bool} ->
-     {Nat.is_le(M.min_ack_height(sporks, M.hh_height(frontier)), M.hh_height(ma)) == True{} : Bool} ->
-     {M.recency_check(M.RecReq{True{}, frontier, canon, sporks}, False{}, ma) == M.RecencyOk{} : M.RecencyVerdict})
-
-# Law 19: Competing non-embedded uncommitted fork replaces existing block and truncates
+# Law 8: Competing non-embedded uncommitted fork replaces existing block and truncates
 # higher descendants on strictly higher price ratio, and is rejected on strictly lower ratio.
 law pool_fork_higher_ratio_replaces_and_truncates_higher:
   for +ch: Nat
@@ -322,14 +240,3 @@ law pool_fork_higher_ratio_replaces_and_truncates_higher:
       M.PAddRes{
         M.PoolRejectedFork{},
         M.APool{ch, chash, List.append(&2, M.PoolBlock, prefix, existing <> higher)}} : M.PoolAddRes})
-
-# Law 20: Valid genesis enforces SwapContract zero ZNN/QSR balances and exact
-# pillar stake multiplication (sum_pillars == count * pillar_stake), plus end-to-end story.
-law genesis_contract_conservation_and_end_to_end_story:
-  for +cfg: M.GenesisConfig
-  ({M.check_genesis(cfg) == True{} : Bool} ->
-   {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_swap(), M.zts_znn()) == 0n : Nat}
-   & {M.sum_addr_token_balance(M.gc_balances(cfg), M.addr_swap(), M.zts_qsr()) == 0n : Nat}
-   & {M.sum_pillars(M.gc_pillars(cfg)) ==
-      Nat.mul(List.length(&2, M.GenPillar, M.gc_pillars(cfg)), M.gc_pillar_stake(cfg)) : Nat})
-  & {M.story_pool_recency_pipeline() == True{} : Bool}

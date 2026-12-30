@@ -1,9 +1,9 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://0x3639.com/go-zenon-v1/sitemap.xml
+Sitemap: https://zenon-network.github.io/go-zenon-v1/sitemap.xml
 
 # LLM-friendly documentation index and Markdown corpora (llmstxt.org)
-# Index: https://0x3639.com/go-zenon-v1/llms.txt
-# Clean-room validator spec corpus (spec/01-10): https://0x3639.com/go-zenon-v1/llms-spec.txt
-# Full corpus (docs + spec): https://0x3639.com/go-zenon-v1/llms-full.txt
+# Index: https://zenon-network.github.io/go-zenon-v1/llms.txt
+# Clean-room validator spec corpus (spec/01-10): https://zenon-network.github.io/go-zenon-v1/llms-spec.txt
+# Full corpus (docs + spec): https://zenon-network.github.io/go-zenon-v1/llms-full.txt

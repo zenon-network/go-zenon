@@ -8,11 +8,11 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/codec/rlp"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // "eth"/61 subprotocol identity, message codes, and wire bounds (spec/08 §2.1).
@@ -451,12 +451,31 @@ func splitRawRLPItem(b []byte) (item, rest []byte, err error) {
 // with all confirmed AccountBlocks referenced in Momentum.Content.
 // Returns (nil, nil) if hash is not present in ms.
 func LoadCanonicalDetailedMomentum(ms *chain.MomentumStore, hash types.Hash) (*nom.DetailedMomentum, error) {
+	return loadCanonicalDetailedMomentum(ms, hash, false)
+}
+
+// loadBlocksMsgDetailedMomentum loads the canonical Momentum at hash with only
+// the AccountBlocks a BlocksMsg (0x16) reply puts on the wire. Genesis
+// (Height == 1) goes out with empty Content and AccountBlocks
+// (EncodeBlocksMsgWireRLP, spec/08 §2.1), so its confirmed blocks are not read:
+// on mainnet that skips 14,094 account-block reads per genesis request whose
+// results the encoder would discard (LUP-192). The encoded reply is unchanged.
+// Every other height loads exactly as LoadCanonicalDetailedMomentum does.
+func loadBlocksMsgDetailedMomentum(ms *chain.MomentumStore, hash types.Hash) (*nom.DetailedMomentum, error) {
+	return loadCanonicalDetailedMomentum(ms, hash, true)
+}
+
+func loadCanonicalDetailedMomentum(ms *chain.MomentumStore, hash types.Hash, skipGenesisBlocks bool) (*nom.DetailedMomentum, error) {
 	if ms == nil {
 		return nil, nil
 	}
 	m, err := ms.ByHash(hash)
 	if err != nil || m == nil {
 		return nil, err
+	}
+	// Must match the strip condition in nom.DetailedMomentum.EncodeBlocksMsgWireRLP.
+	if skipGenesisBlocks && m.Height == 1 {
+		return &nom.DetailedMomentum{Momentum: m}, nil
 	}
 	blocks, err := LoadMomentumAccountBlocks(ms, m)
 	if err != nil {
@@ -499,7 +518,7 @@ func CollectBlockHashesBackward(ms *chain.MomentumStore, origin types.Hash, amou
 	if amount > MaxHashFetch {
 		amount = MaxHashFetch
 	}
-	start, err := ms.ByHash(origin)
+	start, err := ms.HeaderByHash(origin)
 	if err != nil || start == nil || start.Height == 0 {
 		return nil, err
 	}
@@ -510,7 +529,7 @@ func CollectBlockHashesBackward(ms *chain.MomentumStore, origin types.Hash, amou
 	count := start.Height - low + 1
 	out := make([]types.Hash, 0, count)
 	for h := low; h < start.Height; h++ {
-		m, err := ms.ByHeight(h)
+		m, err := ms.HeaderByHeight(h)
 		if err != nil {
 			return nil, err
 		}
@@ -568,7 +587,7 @@ func CollectBlockHashesAscending(ms *chain.MomentumStore, number, amount uint64)
 	avail := stopH - startH + 1
 	out := make([]types.Hash, 0, avail)
 	for h := startH; h <= stopH; h++ {
-		m, err := ms.ByHeight(h)
+		m, err := ms.HeaderByHeight(h)
 		if err != nil {
 			return nil, err
 		}
@@ -600,7 +619,8 @@ func CollectBlockHashesFromNumber(ms *chain.MomentumStore, number, amount uint64
 //   - emits up to MaxBlocksResponse (128) blocks,
 //   - checks SoftResponseLimit (2,097,152 B) AFTER appending each encoded block,
 //   - strips Genesis height-1 Content & AccountBlocks via EncodeBlocksMsgWireRLP
-//     and stops emitting further blocks after genesis (P6-13),
+//     and stops emitting further blocks after genesis (P6-13); genesis account
+//     blocks are never read, since the reply would discard them (LUP-192),
 //   - returns the raw BlocksMsg RLP payload plus exact lookup stats (uniqueCount, missCount).
 func BuildBlocksResponse(ms *chain.MomentumStore, hashes []types.Hash) (payload []byte, blockCount int, uniqueCount uint64, missCount uint64, err error) {
 	if len(hashes) > MaxBlockFetch {
@@ -616,7 +636,7 @@ func BuildBlocksResponse(ms *chain.MomentumStore, hashes []types.Hash) (payload 
 		seen[h] = struct{}{}
 		uniqueCount++
 
-		dm, loadErr := LoadCanonicalDetailedMomentum(ms, h)
+		dm, loadErr := loadBlocksMsgDetailedMomentum(ms, h)
 		if loadErr != nil {
 			return nil, 0, uniqueCount, missCount, loadErr
 		}
@@ -638,6 +658,8 @@ func BuildBlocksResponse(ms *chain.MomentumStore, hashes []types.Hash) (payload 
 			break
 		}
 		// Spec/08 §2.1: SoftResponseLimit (2,097,152 B) is checked AFTER append!
+		// The comparison is strict: a body of exactly SoftResponseLimit bytes
+		// goes on to the next hash; only a larger body ends the reply.
 		if blockCount >= MaxBlocksResponse || len(body) > SoftResponseLimit {
 			break
 		}

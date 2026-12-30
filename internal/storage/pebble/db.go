@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
 	"sync/atomic"
 
 	cpebble "github.com/cockroachdb/pebble/v2"
+	"github.com/cockroachdb/pebble/v2/vfs"
+	"github.com/cockroachdb/pebble/v2/vfs/atomicfs"
 )
 
 var (
@@ -17,6 +20,9 @@ var (
 	ErrNotFound = errors.New("pebble: key not found")
 	// ErrClosed is returned when an operation is attempted on a closed DB, Snapshot, Batch, or Iterator.
 	ErrClosed = errors.New("pebble: closed")
+	// ErrDBDoesNotExist is returned by Open when ReadOnly or ErrorIfNotExists is set
+	// and the target directory does not contain an initialized Pebble database.
+	ErrDBDoesNotExist = cpebble.ErrDBDoesNotExist
 )
 
 const (
@@ -61,9 +67,43 @@ type DB struct {
 
 // Open opens or creates a persistent Pebble v2 database at dir with cfg.
 func Open(dir string, cfg Config) (*DB, error) {
-	if !cfg.ReadOnly {
+	if !cfg.ReadOnly && !cfg.ErrorIfNotExists {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
+		}
+	}
+	if cfg.ErrorIfNotExists || cfg.ReadOnly {
+		// Pebble creates a LOCK file in dir before checking ErrorIfNotExists/ReadOnly.
+		// Match Pebble v2's active manifest-marker requirement upfront so neither
+		// ErrorIfNotExists nor ReadOnly creates a stray LOCK file on missing, empty,
+		// or orphan-MANIFEST directories.
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: dirname=%q", ErrDBDoesNotExist, dir)
+			}
+			return nil, err
+		}
+		ls := make([]string, len(entries))
+		hasLegacyCurrent := false
+		for i, e := range entries {
+			name := e.Name()
+			ls[i] = name
+			if name == "CURRENT" {
+				hasLegacyCurrent = true
+			}
+		}
+		if !hasLegacyCurrent {
+			marker, manifestFilename, err := atomicfs.LocateMarkerInListing(vfs.Default, dir, "manifest", ls)
+			if marker != nil {
+				_ = marker.Close()
+			}
+			if err != nil {
+				return nil, err
+			}
+			if manifestFilename == "" {
+				return nil, fmt.Errorf("%w: dirname=%q", ErrDBDoesNotExist, dir)
+			}
 		}
 	}
 	opts, cleanup, err := buildPebbleOptions(cfg, false)

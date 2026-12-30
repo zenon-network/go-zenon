@@ -1,20 +1,22 @@
 name: Test
 
-# Runs Go format, vet, acyclic package DAG, build, full & race test suite,
-# govulncheck vulnerability audit, and release version-script checks.
+# Runs Go format, vet, acyclic package DAG, build (incl. Windows cross-vet and
+# cross-build), full & race test suite, Windows DataPath lock tests, govulncheck
+# vulnerability audit, and release version-script checks.
 #
-# NOTE: Pull requests targeting `develop` or `dev` intentionally do NOT trigger
-# builds. Only PRs and pushes to `main`, `testnet`, and `release/**` (plus
-# manual workflow_dispatch) trigger CI.
+# Runs on PRs and pushes to `main`, `dev`, `testnet`, and `release/**` (plus
+# manual workflow_dispatch).
 on:
   pull_request:
     branches:
       - main
+      - dev
       - testnet
       - "release/**"
   push:
     branches:
       - main
+      - dev
       - testnet
       - "release/**"
   workflow_dispatch:
@@ -65,13 +67,17 @@ jobs:
             exit 1
           fi
       - name: Run go vet
-        run: go vet ./...
+        run: |
+          set -euo pipefail
+          go vet ./...
+          GOOS=windows go vet ./...
       - name: Verify acyclic package DAG
         run: go test -count=1 ./test/dag/...
       - name: Build all commands & packages
         run: |
           set -euo pipefail
           go build ./...
+          GOOS=windows go build ./...
           CGO_ENABLED=1 go build -buildmode=c-shared -o /tmp/libznn-check.so ./cmd/libznn
           rm -f /tmp/libznn-check.so /tmp/libznn-check.h
           go test -tags bendrules -c -o /tmp/bendrules.test ./test/bend
@@ -106,6 +112,28 @@ jobs:
             ./internal/rpc/... \
             ./internal/node/... \
             ./cmd/mixed-testnet-fuzzer/...
+
+  windows_lock:
+    name: Windows DataPath Lock Tests
+    needs: harden_security
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.26.x"
+          cache: true
+      - name: Run LockFileEx exclusion and crash-restart tests
+        shell: bash
+        run: |
+          go test -count=1 \
+            -run '^(TestDirLock.*|TestDataDirFlockPreventsDoubleStartAndReopensCleanly|TestNodeNomStoreCrashDurabilityUnderSIGKILL)$' \
+            ./internal/node/
 
   security_audit:
     name: Go Vulnerability Audit (govulncheck)

@@ -82,6 +82,8 @@ def show_err(e: M.EscrowErr) -> String:
       "ErrStakeAlreadyRevoked"
     case M.EErrDescendantFailed{}:
       "ErrDescendantFailed"
+    case M.EErrMaxDescendantDepth{}:
+      "ErrMaxDescendantDepth"
 
 def apply_vm(ts: TraceState, +step: M.EscrowStep, desc_ok: Bool) -> M.VmExecRes & TraceState:
   match ts:

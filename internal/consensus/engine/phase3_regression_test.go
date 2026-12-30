@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // naiveEpochDelegationsOracle computes GetPillarDelegationsByEpoch by doing a
@@ -307,12 +307,12 @@ func TestPhase3_P301_EpochDelegationsDifferentialOracle(t *testing.T) {
 // performance gating.
 func build95Pillar10kBackerFixture(tb testing.TB, undoWindow uint64) (*chain.MomentumPool, *LegacyDposV1, func()) {
 	tb.Helper()
+	const T0 uint64 = 1_700_000_000
 	const (
-		T0          uint64 = 1_700_000_000
-		numPillars         = 95
-		numBackers         = 10_000
-		numTicks           = 288
-		momsPerTick        = 2 // 576 momentums spanning all 288 ticks + closing tick 288
+		numPillars  = 95
+		numBackers  = 10_000
+		numTicks    = 288
+		momsPerTick = 2 // 576 momentums spanning all 288 ticks + closing tick 288
 	)
 	tk := election.NewTicker(T0)
 

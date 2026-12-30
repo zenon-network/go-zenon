@@ -54,6 +54,7 @@ Let parent momentum $M_p$ supply active prices $(P_F, P_W) = (M_p.\text{NextFusi
 - `PowPlasmaTarget` (default `1,050,000`, bounds `[1 .. MaxBasePlasmaInMomentum - FusedPlasmaTarget]`)
 - `MaxPriceChangePercent` (default `10`, bounds `[1 .. 100]`)
 - `PriceChangeDenominator` (default `20`, bounds `[1 .. 100]`)
+- *(Non-Alphanet Named Throughput Profiles for `--plasma-profile` / `devnet-keygen` / `plasma-setvars`, rejected on mainnet `ChainId == 1`)*: `default` (`4.2M / 1.05M / 1.05M`, `10%`, `20`), `flat` (`25.2M / 21M / 1.05M`, `10%`, `20`), `stress` (`25.2M / 10.5M / 1.05M`, `10%`, `20`), and `high` (`84M / 42M / 2.1M`, `10%`, `20`).
 
 For a user block $b$ with canonical base plasma $B$, fused plasma $F = b.\text{FusedPlasma}$, and PoW plasma $W = \min(210{,}000{,}000{,}000,\; \lfloor b.\text{Difficulty} / 1{,}500 \rfloor)$ (all intermediate products in exact `Uint256` arithmetic):
 1. **Price Value**: $\operatorname{priceValue}(b) = F \cdot P_W + W \cdot P_F$.
@@ -71,13 +72,14 @@ For a user block $b$ with canonical base plasma $B$, fused plasma $F = b.\text{F
      $$n_1 = \operatorname{FloorDiv}\!\big((U - T) \cdot P,\; T\big), \qquad \Delta = \operatorname{FloorDiv}\!\big(n_1,\; \text{PriceChangeDenominator}\big)$$
      $$P_1 = P + \Delta, \qquad P_{\min} = \left\lfloor \frac{P \cdot (100 - \text{MaxPriceChangePercent})}{100} \right\rfloor, \qquad P_{\max} = \left\lfloor \frac{P \cdot (100 + \text{MaxPriceChangePercent})}{100} \right\rfloor$$
      $$P_{\text{next}} = \max\!\Big(1{,}000,\; \min\!\big(\max(P_1, P_{\min}),\; P_{\max}\big)\Big)$$
+     *(64-bit Carry Saturation, `0.0.11` Hardening)*: `NextResourcePrice` evaluates intermediate products in 256-bit arithmetic and saturates at `math.MaxUint64` if `P_next` carries past 64 bits instead of wrapping modulo $2^{64}$.
 
 ---
 
 ## 2. Consensus Engine: Legacy DPoS v1, Complete `GoRandV1` & Narwhal/Tusk Seam (`internal/consensus`)
 
 ### 2.1 Tickers, Proof-Time & `GetMomentumBeforeTime`
-- **Alphanet Cadence**: `BlockTime = 10s`, `NodeCount = 30`, `RandCount = 15`, `ElectionTick = 300s` (`10 * 30`), `EpochDuration = 86,400s` (`288` election ticks per epoch).
+- **Alphanet Cadence**: `BlockTime = 10s`, `NodeCount = 30`, `RandCount = 15`, `ElectionTick = 300s` (`10 * 30`), `EpochDuration = 86,400s` (`288` election ticks per epoch). Both `internal/consensus/election` and `internal/vm/contracts/abi_common.EpochTicker` share the single unified `election.Ticker` implementation (`GenesisTimestampSec` MUST be `>= 0`; negative genesis timestamps are rejected at node startup and ticker construction).
 - **Tick Mapping** (relative to $T_0 = \text{GenesisTimestampSec}$):
   - For $t < T_0$: return `ErrElectionBeforeGenesis`.
   - $\text{tick}(t) = \lfloor (t - T_0) / \Delta \rfloor$, spanning $[S_{\text{tick}}, E_{\text{tick}}) = [T_0 + \text{tick}\cdot\Delta,\; T_0 + (\text{tick}+1)\cdot\Delta)$.
@@ -93,7 +95,7 @@ For a user block $b$ with canonical base plasma $B$, fused plasma $F = b.\text{F
 At `proofStore = GetMomentumStore(proofBlock.Identifier())`:
 1. Active pillars: all `PillarInfo` in `PillarContract` (`prefix 0x01`) with `RevokeTime == 0`, initialized with `Weight = 0`.
 2. For each `DelegationInfo(Name, Backer)` (`prefix 0x04`): if `Name` is an active pillar, add `proofStore.GetZnnBalance(Backer)` (`MomentumStore` key `[0x08] || Backer[20]`) to that pillar's `Weight`.
-   - *`go-zenon-v1` Optimization*: Maintained incrementally in $O(1)$ per block by `DelegationIndex` (verified against full-scan by Bend Suite 6!).
+   - *`go-zenon-v1` Optimization*: Maintained incrementally in $O(1)$ per block by `DelegationIndex` (verified against full-scan by Bend Suite `elections_index`!).
 3. **`SortPDByWeight(a, b)`**:
    $$a \prec b \iff (a.\text{Weight} > b.\text{Weight}) \;\lor\; (a.\text{Weight} == b.\text{Weight} \land a.\text{Name} <_{\text{byte}} b.\text{Name})$$
 
@@ -318,21 +320,21 @@ var RNG_COOKED = [607]int64{
    - Persist **only** when `isFinishedAt(store, tick)` (`frontier.Timestamp >= E_tick`); invalidate & overwrite if `finished && dbPoint.EndHash != endBlock.Hash`.
 3. **`CompoundPoints` / Epoch Points (`[0x01] || be_u64(epoch)`)**:
    - Walk period ticks **backwards** $i = 288(\text{epoch}+1) - 1$ down to $288 \cdot \text{epoch}$:
-     - Skip `nil` tail period points while `numPresent == 0`; for each present period point, increment `numPresent`, assert `p.EndHash == result.PrevHash`, set `result.PrevHash = p.PrevHash`, and sum `ExpectedNum`, `FactualNum`, and `Weight`.
+     - Skip `nil` tail period points while `numPresent == 0`; for each present period point, increment `numPresent`, assert `p.EndHash == result.PrevHash`, set `result.PrevHash = p.PrevHash`, and sum `ExpectedNum`, `FactualNum`, and `Weight` (accumulating 288-tick `Weight` sums in arbitrary-precision `*big.Int` in both `CompoundPoints` and `GetPillarDelegationsByEpoch` before dividing so sums $> 2^{256}-1$ never wrap modulo $2^{256}$).
    - Divide each pillar's accumulated `Weight` by `numPresent` using **truncated division `TruncDiv`** (`Quo`) and recompute `TotalWeight = sum(p.Weight)`.
    - Serve from DB **only** when `finished == true && dbPoint.EndHash == endBlock.Hash`.
-4. **`VerifyMomentumProducer(m)` / `VerifyMomentumProducerAt(frontierHH, m)`**:
-   - Resolve election for `tick(m.Timestamp)` on live frontier (or historical `frontierHH`); accept iff `*m.Timestamp` **equals** `StartTime` ($S_{\text{tick}} + 10k$) of a slot whose `Producer == PubKeyToAddress(m.PublicKey)`.
+4. **`VerifySeal(parent, m)` / `VerifyMomentumProducer(m)` / `VerifyMomentumProducerAt(frontierHH, m)`**:
+   - Resolve election for `tick(m.Timestamp)` against `parent` / `frontierHH` (mapping `ErrElectionBeforeGenesis` on `m.Timestamp <= parent.Timestamp` defects before `GenesisTimestampSec` only after verifier ordering, or wrapping unexpected pre-genesis parent state as fatal `vmerr.InternalError`); accept iff `m.Timestamp` **equals** `StartTime` ($S_{\text{tick}} + 10k$) of a slot whose `Producer == PubKeyToAddress(m.PublicKey)`.
 
 ---
 
-### 2.5 Future Consensus Upgrade Mapping: Narwhal & Tusk (`internal/consensus/dagbft` Seam)
+### 2.5 Future Consensus Upgrade Mapping: Narwhal & Tusk (`internal/consensus/engine` Seam)
 
-*(Do NOT implement Narwhal & Tusk in v1.0; implement the clean-room engine seam specified in [02-ARCHITECTURE-AND-SECURITY.md §5](./02-ARCHITECTURE-AND-SECURITY.md) so the following mapping slots in cleanly under a future `ConsensusV2Spork`.)*
+*(Do NOT implement Narwhal & Tusk in v1.0; implement the clean-room engine seam in `internal/consensus/engine/seam.go` specified in [02-ARCHITECTURE-AND-SECURITY.md §5](./02-ARCHITECTURE-AND-SECURITY.md) so the following mapping slots in cleanly under a future `ConsensusV2Spork`.)*
 
 1. **Committee & Stake Mapping**:
    - At each 300-second Zenon period tick (or 24h epoch), `CommitteeSet` derives the active $N = 30$ (or $3f+1$, e.g. $N = 31 \implies f = 10$) validators and voting weights directly from `DelegationIndex` at `proofBlock`, using the Pillar's existing Ed25519 `BlockProducingAddress` keypair (or optional BLS12-381 aggregate key registered via a Pillar extension method).
-2. **Narwhal Mempool Layer (`MempoolDisseminator` over `/znn/narwhal/1`)**:
+2. **Narwhal Mempool Layer (`MempoolDisseminator` over `/znn/narwhal/worker/1` & `/znn/narwhal/primary/1`)**:
    - Each validator worker batches verified `AccountBlockTransaction`s (user sends/receives + deterministic `ContractReceive`s) into `BatchDigest` payloads, gossips batches to peers, and forms round-$r$ `VertexHeader{Author, Round, PayloadDigests, Parents: >= 2f+1 Round-(r-1) Certificates}`.
    - Peers sign valid headers to form `Certificate`s ($2f+1$ stake weight), guaranteeing data availability **before** ordering and decoupling mempool throughput from consensus latency.
 3. **Tusk Zero-Overhead Asynchronous Ordering (`OrderingFinalizer`)**:
@@ -359,19 +361,23 @@ var RNG_COOKED = [607]int64{
   - `MaxUncommittedBlocksPerAccount = 500` (fast-forward user blocks only; embedded & `ForceAdd` exempt).
   - **Zero-Alloc Read Misses**: Read queries (`GetPatch`, `GetAccountStore`, `GetFrontierAccountStore`, `GetUncommittedAccountBlocksByAddress`) **never** insert into `managers` and read directly from an allocation-free `StableAccountView` over the atomic `FrontierView` snapshot (fixing both `175f305` and `e67e01e`'s `NewMemDBManager` read-miss allocations!).
   - **Uncommitted Fork Tie-Break**: Higher Dynamic Plasma `HigherPrice` (or pre-DP `TotalPlasma / BasePlasma`), ties broken by **strictly smaller 32-byte `Hash`** (`bytes.Compare(a.Hash, b.Hash) < 0`). Embedded contract blocks with `ChangesHash != ZeroHash` are immutable against non-forced uncommitted forks (`ErrEmbeddedBlockImmutable`, formally verified by Bend Law 14; authoritative replacement uses `ForceAdd`).
+  - **1-Step Gossip Dynamic Plasma Price Grace**: Post-`DynamicPlasmaSpork`, P2P `TxMsg` gossip admission may supply a 1-step parent-momentum price grace (`parent.NextFusionPrice`, `parent.NextWorkPrice`) for **Case-1** non-fork user-block appends so in-flight gossip racing a single rising-price momentum boundary is not permanently dropped; **Case-2** fork replacement priority and RPC / local admission remain strictly at the frontier `(pF, pW)` (momentum consensus rules `ContentSelector` and `VerifyMomentum` remain strictly frontier-only).
+  - **Stalled Uncommitted User-Block TTL (Post-DP)**: Post-`DynamicPlasmaSpork`, each non-embedded account tracks `headSinceHeight` (and per-entry `admittedAtHeight`); on canonical momentum commits (single-block and coalesced batches), `MomentumPool` prunes any non-embedded account whose uncommitted head has made no progress for `>= DefaultUncommittedUserBlockTTL` (`360` momentums, configurable via `AccountPoolConfig.UncommittedUserBlockTTL` / `node.Options.UncommittedUserBlockTTL`, `< 0` disables; embedded accounts exempt). Confirming the head or replacing it with a frontier-price-valid Case-2 block advances `headSinceHeight` (underpriced Case-2 replacements cannot extend TTL); `earliestExpiryHeight` provides a lock-free O(1) commit fast path, and `DeleteAccountBlock` callbacks are deferred outside `L1`/`opMu`.
+  - **Reorg Admission Fence (`LUP-196`)**: During side-chain rollback + replay (`BeginReorg` $\to$ `AbortReorg`/`FinishReorg`), external `AddAccountBlocks` calls are fenced (`ErrReorgInProgress`) so gossip and RPC transactions cannot interleave against intermediate rewound frontiers.
   - **Authoritative Byte Replacement (`ForceAdd`)**: If an uncommitted block with the same `(Hash, Height)` has `!EqualBytes(incoming)` (e.g. differing `Signature`/`PublicKey`/`ChangesHash`), pop higher uncommitted blocks, replace with `incoming`, and replay higher blocks.
-- **`MomentumPool`**:
+- **`MomentumPool` & `MomentumStore` (`momentum_store{,_blocks,_patch,_state}.go`)**:
   - Enforces `GotAllActiveSporksImplemented(height)` on every commit (including genesis height `1`, pre-commit before publishing to `NomStore`): if any spork with `Activated && EnforcementHeight <= height` is absent from `ImplementedSporksMap` (8 known sporks), rejects the commit fail-closed without transiently publishing heights `>= enforcementHeight`.
+  - **Tentative Finality Deferral (`BeginTentativeImport` / `EndTentativeImport`)**: Defers monotonic `FinalityWatermark` promotion while speculative multi-chunk batch imports or side-chain reorg replays are in flight, promoting finality only once the tentative import commits cleanly (so failed speculative batches can always roll back cleanly).
 - **`ChainCache`**:
-  - **`rollbackCacheSize = 100` momentums** (`fullDelete = true`).
+  - **`rollbackCacheSize = 100` momentums** (`PreserveEmptyValues = true`).
   - Lookup `findValue(prefix)`: reverse-iterates `prefix` from `Last()` until `be_u64(key[len-8:]) <= targetHeight`.
   - Pruning `pruneAccountCache(addr, ackHeight)`: deletes entries `< ackHeight` **except the single newest entry $\le \text{ackHeight}$**.
   - Startup `Init()`: rolls back up to `100` steps to find common ancestor with `nom` (or wipes & rebuilds from height `1` if divergence `> 100`), backfills forward patches, and runs `Compact()` **once** at the end if `backfilled > 0` (PR #344).
 
 ### 3.3 Genesis (`Alphanet` Height-1 Momentum `9e204601d1b7b1427fe12bc82622e610d8a6ad43c40abf020eb66e538bb8eeb0`)
-- Validates all `CheckGenesis` supply/conservation invariants (explicit `SporkAddress != nil` & `SwapConfig != nil`, fusions $\ge 10\text{ QSR}$ & multiples of $1\text{ QSR}$, pillars $= 15{,}000\text{ ZNN}$, `PlasmaContract` QSR == $\sum\text{fusions}$, `PillarContract` ZNN == $\sum\text{pillars}$, `SwapContract` ZNN/QSR == `0`, every ZTS `totalSupply` == $\sum\text{GenesisBlocks}$) plus defensive genesis-file guards (rejecting zero owner/beneficiary/pillar/delegation addresses, empty pillar/delegation names, duplicate producing addresses/backers/swap/spork/legacy/token IDs, `totalSupply > maxSupply`, and trailing JSON tokens).
+- Validates all `CheckGenesis` supply/conservation invariants (all 6 config sections `PlasmaConfig`, `PillarConfig`, `TokenConfig`, `SporkConfig`, `SwapConfig`, and `GenesisBlocks` non-nil plus explicit `SporkAddress != nil`, fusions $\ge 10\text{ QSR}$ & multiples of $1\text{ QSR}$, pillars $= 15{,}000\text{ ZNN}$, `PlasmaContract` QSR == $\sum\text{fusions}$ and `0` non-QSR balances, `PillarContract` ZNN == $\sum\text{pillars}$ and `0` non-ZNN balances, `SwapContract` ZNN/QSR == `0`, other embedded contract genesis balances forbidden except allowed ZTS rules, every ZTS `totalSupply` == $\sum\text{GenesisBlocks}$) plus defensive genesis-file guards (rejecting negative `GenesisTimestampSec`, zero owner/beneficiary/pillar/delegation addresses, empty pillar/delegation names, duplicate producing addresses/backers/swap/spork/legacy/token IDs, `totalSupply > maxSupply`, and trailing JSON tokens).
 - `ParseGenesisJSON` accepts canonical numeric JSON amounts, `"LegacyEntries"`/`"pillarCount"`, `"withdrawHeight"`/`"beneficiaryAddress"`, and object-form `GenesisBlocks: {"Blocks": [...]}` (plus compatibility aliases for quoted decimal amounts, bare-array `GenesisBlocks`, `"LegacyPillars"`/`"NumPillars"`, and `"ExpirationHeight"`/`"Beneficiary"`); `MarshalGenesisJSON` emits canonical numeric JSON amounts, `"LegacyEntries"`/`"pillarCount"`, `"withdrawHeight"`/`"beneficiaryAddress"`, and object-form `GenesisBlocks: {"Blocks": [...]}`.
-- Builds deterministic `BlockTypeGenesisReceive = 1` account blocks for `PillarContract`, `TokenContract`, `PlasmaContract`, `SwapContract`, `SporkContract` (iff `SporkConfig != nil`!), and remaining `GenesisBlocks` addresses, sorts `MomentumContent` by 60-byte `AccountHeader.Bytes()`, applies `MomentumVM`, and binds `"genesis-spork-address"` (`[0x6d] || "genesis-spork-address" -> addr[20]`) on first `Init()` (`ErrSporkAddressMismatch` if changed later).
+- `BuildGenesis` constructs deterministic `BlockTypeGenesisReceive = 1` account blocks and state patches directly for `PillarContract`, `TokenContract`, `PlasmaContract`, `SwapContract`, `SporkContract`, and remaining `GenesisBlocks` addresses, sorts `MomentumContent` by 60-byte `AccountHeader.Bytes()`, and binds `"genesis-spork-address"` (`[0x6d] || "genesis-spork-address" -> addr[20]`) **before** committing height-1 so any reopen of a non-empty `nom` DB missing `"genesis-spork-address"` fails closed with `ErrMissingGenesisSporkAddress` (and any mismatch fails closed with `ErrSporkAddressMismatch`).
 
 ### 3.4 Wallet (`internal/wallet`)
-- `BIP-39` (16B or 32B entropy, empty passphrase `""`) $\to$ `SLIP-0010` (`"ed25519 seed"`, hardened path `m/44'/73404'/i'`, `maxSearchIndex = 128`) $\to$ `Argon2id` (`t=1, m=65536, p=4, keyLen=32, salt=16B`) + `AES-256-GCM` (`nonce=12B`, `aad="zenon"`, encrypting raw entropy bytes) $\to$ atomic `.keyfile-*.tmp` (`0600` + `fsync` + `rename` + `dir.Sync()`).
+- `BIP-39` (16B or 32B entropy, empty passphrase `""`, zeroizable `[]byte` `PBKDF2SHA512`) $\to$ `SLIP-0010` (`"ed25519 seed"`, hardened path `m/44'/73404'/i'`, `maxSearchIndex = 128`) $\to$ `Argon2id` (`t=1, m=65536, p=4, keyLen=32, salt=16B`, followed immediately by `debug.FreeOSMemory()`) + `AES-256-GCM` (`nonce=12B`, `aad="zenon"`, encrypting raw entropy bytes) $\to$ atomic `.keyfile-*.tmp` (`0600` + `fsync` + `rename` + `dir.Sync()`).

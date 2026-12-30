@@ -5,16 +5,16 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/htlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/htlc"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type htlcTestCtx struct {
@@ -276,10 +276,10 @@ func TestHtlcReclaimBoundariesAndMakerOnly(t *testing.T) {
 		t.Fatalf("non-maker reclaim: got %v, want ErrPermissionDenied", err)
 	}
 
-	// Maker (Alice) at ExpirationTime - 1 (1999) -> ReclaimNotDue.
+	// Maker (Alice) at ExpirationTime - 1 (1999) -> ErrReclaimNotDue.
 	ctx.frontier.TimestampUnix = 1999
-	if _, err := reclaimM.ReceiveBlock(ctx, &nom.AccountBlock{Address: alice, Data: reclaimData}); !errors.Is(err, vmerr.ReclaimNotDue) {
-		t.Fatalf("early reclaim at 1999: got %v, want ReclaimNotDue", err)
+	if _, err := reclaimM.ReceiveBlock(ctx, &nom.AccountBlock{Address: alice, Data: reclaimData}); !errors.Is(err, vmerr.ErrReclaimNotDue) {
+		t.Fatalf("early reclaim at 1999: got %v, want ErrReclaimNotDue", err)
 	}
 
 	// Maker (Alice) at exact ExpirationTime (2000) -> succeeds & deletes entry!

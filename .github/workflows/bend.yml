@@ -2,20 +2,22 @@ name: Bend laws
 
 # Checks all 11 formal Bend 2.0.40 protocol suites in test/bend/
 # (arith_abi, storage_overlay, plasma, pool_recency, elections_index, ledger,
-# rewards, escrow, bridge_swap, sync_reorg, selector_rpc — 300 universal laws,
-# 1,662 proofs/lemmas, 195 witnessed mutants, and 48 Go -overlay fault-injection
+# rewards, escrow, bridge_swap, sync_reorg, selector_rpc — 163 universal laws,
+# 1,707 proofs/lemmas, 196 witnessed mutants, and 48 Go -overlay fault-injection
 # checks; see spec/09-BEND-FORMAL-VERIFICATION.md).
 #
-# Pull requests targeting `develop` or `dev` intentionally do NOT trigger this
-# workflow.
+# Runs on PRs and pushes to `main`, `dev`, and `release/**` (plus manual
+# workflow_dispatch).
 on:
   pull_request:
     branches:
       - main
+      - dev
       - "release/**"
   push:
     branches:
       - main
+      - dev
       - "release/**"
   workflow_dispatch:
     inputs:
@@ -48,7 +50,7 @@ jobs:
         uses: zgosalvez/github-actions-ensure-sha-pinned-actions@99589360fda82ecfac331cc6bfc9d7d74487359c # v2
 
   bend:
-    name: Bend laws (300 laws, 195 mutants, 48 Go faults)
+    name: Bend laws (163 laws, 196 mutants, 48 Go faults)
     needs: harden_security
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 300 || 120 }}
@@ -68,8 +70,8 @@ jobs:
         # Step 2 (Lean 4.34.0 --verdict) builds a large Lean container image.
         # A Bend proof can only stop checking when files under test/bend change,
         # so run Step 2 whenever test/bend or this workflow changes (and always
-        # on manual workflow_dispatch or pushes to main/release). Steps 0–1 and
-        # 3–6 (version pin, proofs, 195 mutants, Go -tags bendrules differential
+        # on manual workflow_dispatch or pushes to main/dev/release). Steps 0–1 and
+        # 3–6 (version pin, proofs, 196 mutants, Go -tags bendrules differential
         # traces, 48 -overlay faults, and exhaustive traces) run unconditionally.
         run: |
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ] && git diff --quiet HEAD^1 HEAD -- test/bend .github/workflows/bend.yml; then

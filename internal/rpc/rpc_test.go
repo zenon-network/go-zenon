@@ -24,28 +24,28 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/htlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/sentinel"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/swap"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/htlc"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/sentinel"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
 )
 
 // -----------------------------------------------------------------------------
@@ -835,6 +835,11 @@ func TestAll12EmbeddedNamespacesAndJSONQuirks(t *testing.T) {
 	pehRaw, _ := pillar.ABI().PackVariable("pillarEpochHistory", uint8(10), uint8(20), int32(55), int32(60), common.FromUint64(1_000_000))
 	pehk := pillar.PillarEpochHistoryKey(7, "Alpha")
 	p.Put(contractStorageKey(types.PillarContract, pehk), pehRaw)
+	// getPillarEpochHistory walks epochs down from lastEpochUpdate (go-zenon
+	// parity, LUP-191); without it the method returns count 0 and an empty list.
+	leRaw, _ := abi_common.CommonABI().PackVariable("lastEpochUpdate", int64(8))
+	lek := abi_common.LastEpochUpdateKey()
+	p.Put(contractStorageKey(types.PillarContract, lek[:]), leRaw)
 
 	lpeHash := makeHash(500)
 	lpeRaw, _ := pillar.ABI().PackVariable("LegacyPillarEntry", uint8(3))
@@ -1009,7 +1014,15 @@ func TestAll12EmbeddedNamespacesAndJSONQuirks(t *testing.T) {
 	if res, err := callRPC(t, d, "embedded.pillar.getDelegatedPillar", []any{backer.addr.String()}); err != nil || !strings.Contains(string(res), `"Alpha"`) {
 		t.Fatalf("pillar.getDelegatedPillar = (%s, %v)", res, err)
 	}
-	if res, err := callRPC(t, d, "embedded.pillar.getPillarEpochHistory", []any{"Alpha", 0, 10}); err != nil || !strings.Contains(string(res), `"producedBlockNum":55`) {
+	// count = lastEpochUpdate+1 = 9; one entry per epoch 8..0, newest first;
+	// epochs without a record for Alpha are zero-filled (go-zenon parity).
+	if res, err := callRPC(t, d, "embedded.pillar.getPillarEpochHistory", []any{"Alpha", 0, 10}); err != nil ||
+		!strings.HasPrefix(string(res), `{"count":9,"list":[`+
+			`{"name":"Alpha","epoch":8,"giveBlockRewardPercentage":0,"giveDelegateRewardPercentage":0,"producedBlockNum":0,"expectedBlockNum":0,"weight":"0"},`+
+			`{"name":"Alpha","epoch":7,"giveBlockRewardPercentage":10,"giveDelegateRewardPercentage":20,"producedBlockNum":55,"expectedBlockNum":60,"weight":"1000000"},`+
+			`{"name":"Alpha","epoch":6,`) ||
+		strings.Count(string(res), `"name":"Alpha"`) != 9 ||
+		!strings.HasSuffix(string(res), `{"name":"Alpha","epoch":0,"giveBlockRewardPercentage":0,"giveDelegateRewardPercentage":0,"producedBlockNum":0,"expectedBlockNum":0,"weight":"0"}]}`) {
 		t.Fatalf("pillar.getPillarEpochHistory = (%s, %v)", res, err)
 	}
 	if res, err := callRPC(t, d, "embedded.pillar.getPillarsHistoryByEpoch", []any{7, 0, 10}); err != nil || !strings.Contains(string(res), `"Alpha"`) {
@@ -1126,6 +1139,44 @@ func TestAll12EmbeddedNamespacesAndJSONQuirks(t *testing.T) {
 	}
 	if res, err := callRPC(t, d, "embedded.accelerator.getPillarVotes", []any{"Alpha", []string{projID.String(), makeHash(9999).String()}}); err != nil || !strings.Contains(string(res), ",null]") {
 		t.Fatalf("accelerator.getPillarVotes = (%s, %v), want [vote, null]", res, err)
+	}
+	// Hash-list boundaries and errors through the bounded decoder (LUP-203, #66).
+	pillarVoteHashes := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = makeHash(uint64(20_000 + i)).String()
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		arg  any
+		want string
+	}{
+		{"null", json.RawMessage(`null`), `[]`},
+		{"empty", json.RawMessage(`[]`), `[]`},
+		{"one unknown", pillarVoteHashes(1), `[null]`},
+		{"null entry is ZeroHash", json.RawMessage(`[null]`), `[null]`},
+		{"1024 unknown", pillarVoteHashes(rpc.MaxPillarVoteHashes), "[" + strings.TrimSuffix(strings.Repeat("null,", rpc.MaxPillarVoteHashes), ",") + "]"},
+	} {
+		if res, err := callRPC(t, d, "embedded.accelerator.getPillarVotes", []any{"Alpha", tc.arg}); err != nil || string(res) != tc.want {
+			t.Fatalf("accelerator.getPillarVotes(%s) = (%.80s, %v), want %.80s", tc.name, res, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		arg  any
+		code int
+		msg  string
+	}{
+		{"1025 hashes", pillarVoteHashes(rpc.MaxPillarVoteHashes + 1), rpc.ErrCodeDefault, "hashes count 1025 exceeds max 1024"},
+		{"invalid hash", []any{projID.String(), nil, "zz"}, rpc.ErrCodeInvalidParams, "invalid argument 1: invalid hash at index 2: " + types.ErrInvalidHashHex.Error()},
+		{"number entry", []any{nil, 7}, rpc.ErrCodeInvalidParams, "invalid argument 1: cannot unmarshal number into expected type"},
+		{"non-array", projID.String(), rpc.ErrCodeInvalidParams, "invalid argument 1: cannot unmarshal string into expected type"},
+	} {
+		if _, err := callRPC(t, d, "embedded.accelerator.getPillarVotes", []any{"Alpha", tc.arg}); err == nil || err.Code != tc.code || err.Message != tc.msg {
+			t.Fatalf("accelerator.getPillarVotes(%s) error = %v, want (%d, %q)", tc.name, err, tc.code, tc.msg)
+		}
 	}
 
 	// --- Verify embedded.htlc (2) & embedded.ptlc (2) ---
@@ -1622,7 +1673,7 @@ func TestWebSocketRFC6455SubscriptionsCapsFrameCapPerIPAndGracefulShutdown(t *te
 	subReqs := []string{
 		`{"jsonrpc":"2.0","id":101,"method":"ledger.subscribe","params":["momentums"]}`,
 		`{"jsonrpc":"2.0","id":102,"method":"ledger.subscribe","params":["allAccountBlocks"]}`,
-		fmt.Sprintf(`{"jsonrpc":"2.0","id":103,"method":"ledger.subscribe","params":["accountBlocksByAddress",%q]}`, bob.addr.String()),
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":103,"method":"ledger.subscribe","params":["accountBlocksByAddress",%q]}`, alice.addr.String()),
 		fmt.Sprintf(`{"jsonrpc":"2.0","id":104,"method":"ledger.subscribe","params":["unreceivedAccountBlocksByAddress",%q]}`, bob.addr.String()),
 	}
 	subIDs := make([]string, len(subReqs))
@@ -1639,7 +1690,7 @@ func TestWebSocketRFC6455SubscriptionsCapsFrameCapPerIPAndGracefulShutdown(t *te
 			Error  *rpc.RPCError `json:"error"`
 		}
 		_ = json.Unmarshal(raw, &envResp)
-		if envResp.Error != nil || !strings.HasPrefix(envResp.Result, "0x") || len(envResp.Result) != 34 {
+		if envResp.Error != nil || !strings.HasPrefix(envResp.Result, "0x") || len(envResp.Result) < 3 || len(envResp.Result) > 34 {
 			t.Fatalf("subscribe %d unexpected response: %s", i, raw)
 		}
 		subIDs[i] = envResp.Result
@@ -1940,18 +1991,14 @@ func TestPlasmaDeltaAfterLifetimeConfirmedChainPlasmaAndHighPriceOverflowSafe(t 
 		t.Fatalf("commit v2 high-price momentum: %v", err)
 	}
 
-	res, rpcErr = callRPC(t, d, "embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
+	_, rpcErr = callRPC(t, d, "embedded.plasma.getRequiredPoWForAccountBlock", []any{map[string]any{
 		"address":   alice.addr.String(),
 		"blockType": nom.BlockTypeUserSend,
 		"toAddress": bob.addr.String(),
 		"data":      "",
 	}})
-	if rpcErr != nil {
-		t.Fatalf("getRequiredPoWForAccountBlock(extreme pF/pW): %v", rpcErr)
-	}
-	_ = json.Unmarshal(res, &powResp)
-	if powResp.RequiredFusedPlasma != math.MaxUint64 || powResp.RequiredDifficulty != math.MaxUint64 {
-		t.Fatalf("extreme pF/pW MUST saturate cleanly at MaxUint64 without wraparound, got %+v", powResp)
+	if rpcErr == nil || rpcErr.Code != rpc.ErrCodeDefault || rpcErr.Message != "forbidden parameter" {
+		t.Fatalf("extreme pF/pW MUST return ErrForbiddenParam (-32000) matching go-zenon, got %+v", rpcErr)
 	}
 }
 
@@ -2080,18 +2127,18 @@ func TestWebSocketConfirmedUnreceivedAndContractSendDescendants(t *testing.T) {
 	}
 
 	// 2. Commit send1 in Momentum 2:
-	//    NOW fires allAccountBlocks, accountBlocksByAddress(alice & bob), AND
+	//    Fires allAccountBlocks, accountBlocksByAddress(alice), AND
 	//    unreceivedAccountBlocksByAddress(bob) cleanly on confirmation!
 	m2 := env.commitMomentumWithBlocks(t, []*nom.AccountBlock{send1}, 10)
 	gotConfirmed := make(map[string]rpc.SubAccountBlockEvent)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		pe, err := readPush(2 * time.Second)
 		if err != nil {
-			t.Fatalf("expected 4 confirmed notifications for send1, failed at %d: %v", i, err)
+			t.Fatalf("expected 3 confirmed notifications for send1, failed at %d: %v", i, err)
 		}
 		gotConfirmed[pe.sub] = pe.ev
 	}
-	for _, sid := range []string{subAll, subAliceAddr, subBobAddr, subBobUnrecv} {
+	for _, sid := range []string{subAll, subAliceAddr, subBobUnrecv} {
 		if gotConfirmed[sid].Hash != send1.Hash.String() {
 			t.Fatalf("missing confirmed push on %s: %+v", sid, gotConfirmed[sid])
 		}
@@ -2117,14 +2164,14 @@ func TestWebSocketConfirmedUnreceivedAndContractSendDescendants(t *testing.T) {
 	m3 := env.commitMomentumWithBlocks(t, []*nom.AccountBlock{syncedSend}, 10)
 
 	gotSynced := make(map[string]rpc.SubAccountBlockEvent)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 3; i++ {
 		pe, err := readPush(2 * time.Second)
 		if err != nil {
-			t.Fatalf("expected 4 notifications for syncedSend, failed at %d: %v", i, err)
+			t.Fatalf("expected 3 notifications for syncedSend, failed at %d: %v", i, err)
 		}
 		gotSynced[pe.sub] = pe.ev
 	}
-	for _, sid := range []string{subAll, subBobAddr, subAliceAddr, subAliceUnrecv} {
+	for _, sid := range []string{subAll, subBobAddr, subAliceUnrecv} {
 		if gotSynced[sid].Hash != syncedSend.Hash.String() {
 			t.Fatalf("syncedSend missing push on %s: %+v", sid, gotSynced[sid])
 		}
@@ -2170,10 +2217,10 @@ func TestWebSocketConfirmedUnreceivedAndContractSendDescendants(t *testing.T) {
 	})
 
 	gotDesc := make(map[string][]rpc.SubAccountBlockEvent)
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 2; i++ {
 		pb, err := readPushBatch(2 * time.Second)
 		if err != nil {
-			t.Fatalf("expected 3 batched descendant notifications, failed at %d: %v", i, err)
+			t.Fatalf("expected 2 batched descendant notifications, failed at %d: %v", i, err)
 		}
 		gotDesc[pb.sub] = pb.events
 	}
@@ -2181,14 +2228,12 @@ func TestWebSocketConfirmedUnreceivedAndContractSendDescendants(t *testing.T) {
 	if len(gotDesc[subAll]) != 2 || gotDesc[subAll][0].Hash != contractRecv.Hash.String() || gotDesc[subAll][1].Hash != contractSend.Hash.String() {
 		t.Fatalf("allAccountBlocks batched events mismatch: %+v", gotDesc[subAll])
 	}
-	for _, sid := range []string{subAliceAddr, subAliceUnrecv} {
-		evs := gotDesc[sid]
-		if len(evs) != 1 || evs[0].Hash != contractSend.Hash.String() ||
-			evs[0].BlockType != nom.BlockTypeContractSend ||
-			evs[0].Address != types.StakeContract.String() ||
-			evs[0].ToAddress != alice.addr.String() {
-			t.Fatalf("ContractSend descendant mismatch on %s: %+v", sid, evs)
-		}
+	evs := gotDesc[subAliceUnrecv]
+	if len(evs) != 1 || evs[0].Hash != contractSend.Hash.String() ||
+		evs[0].BlockType != nom.BlockTypeContractSend ||
+		evs[0].Address != types.StakeContract.String() ||
+		evs[0].ToAddress != alice.addr.String() {
+		t.Fatalf("ContractSend descendant mismatch on %s: %+v", subAliceUnrecv, evs)
 	}
 	if pe, err := readPush(60 * time.Millisecond); err == nil {
 		t.Fatalf("unexpected extra notification after ContractSend descendant: %+v", pe)
@@ -2440,5 +2485,895 @@ func TestHTTPCrossOriginCSRFGuardAndBatchContextCancellation(t *testing.T) {
 	var partial []map[string]any
 	if err := json.Unmarshal(respBytes, &partial); err != nil || len(partial) != 2 {
 		t.Fatalf("expected 2 valid JSON-RPC responses, got (%s, %v)", respBytes, err)
+	}
+}
+
+// -----------------------------------------------------------------------------
+// LUP-205 (#67): server-wide MaxConcurrentWSRequests gate across WS connections
+// -----------------------------------------------------------------------------
+
+func startWSGlobalGateServer(t *testing.T, disp *rpc.Dispatcher, maxConcurrent int) *rpc.WSServer {
+	t.Helper()
+	return startWSGlobalGateServerWithLogger(t, disp, maxConcurrent, nil)
+}
+
+func startWSGlobalGateServerWithLogger(t *testing.T, disp *rpc.Dispatcher, maxConcurrent int, logger common.Logger) *rpc.WSServer {
+	t.Helper()
+	cfg := rpc.DefaultConfig()
+	cfg.EnableHTTP = false
+	cfg.WSPort = 0
+	cfg.MaxWSConnectionsPerIP = 0
+	cfg.MaxConcurrentWSRequests = maxConcurrent
+	cfg.Logger = logger
+	srv := rpc.NewWSServer(cfg, disp, rpc.NewSubscriptionManager(rpc.DefaultMaxSubsPerConn, rpc.DefaultMaxSubsGlobal))
+	if err := srv.Start(context.Background()); err != nil {
+		t.Fatalf("WSServer.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Stop() })
+	if got := rpc.WSGlobalCallCap(srv); got != maxConcurrent {
+		t.Fatalf("WSGlobalCallCap = %d, want %d", got, maxConcurrent)
+	}
+	return srv
+}
+
+func dialWSGlobalGate(t *testing.T, srv *rpc.WSServer) *testWSClient {
+	t.Helper()
+	c, status, err := dialTestWS(srv.Addr(), "")
+	if err != nil || status != http.StatusSwitchingProtocols {
+		t.Fatalf("dial WS: status=%d err=%v", status, err)
+	}
+	t.Cleanup(c.close)
+	return c
+}
+
+func sendWSText(t *testing.T, c *testWSClient, payload string) {
+	t.Helper()
+	if err := c.writeMaskedFrame(0x1, true, []byte(payload)); err != nil {
+		t.Fatalf("write WS frame %s: %v", payload, err)
+	}
+}
+
+// readWSText returns the next text frame, skipping control frames.
+func readWSText(t *testing.T, c *testWSClient) []byte {
+	t.Helper()
+	for {
+		op, data, err := c.readServerFrame(5 * time.Second)
+		if err != nil {
+			t.Fatalf("read WS frame: %v", err)
+		}
+		if op == 0x1 {
+			return data
+		}
+	}
+}
+
+func expectWSOverload(t *testing.T, raw []byte, wantID string) {
+	t.Helper()
+	expectWSError(t, raw, rpc.ErrCodeLimitExceeded, wantID)
+}
+
+// expectWSError asserts raw is a single JSON-RPC error with code and id.
+func expectWSError(t *testing.T, raw []byte, code int, wantID string) {
+	t.Helper()
+	var resp rpc.RPCResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	if resp.Error == nil || resp.Error.Code != code || string(resp.ID) != wantID {
+		t.Fatalf("response = %s, want error %d with id %s", raw, code, wantID)
+	}
+}
+
+// expectWSBatchErrors asserts raw is a batch reply holding exactly one error
+// with code per wanted id, in order.
+func expectWSBatchErrors(t *testing.T, raw []byte, code int, wantIDs ...string) {
+	t.Helper()
+	var batch []rpc.RPCResponse
+	if err := json.Unmarshal(raw, &batch); err != nil || len(batch) != len(wantIDs) {
+		t.Fatalf("batch reply = %s (err=%v), want %d errors %d", raw, err, len(wantIDs), code)
+	}
+	for i, wantID := range wantIDs {
+		if batch[i].Error == nil || batch[i].Error.Code != code || string(batch[i].ID) != wantID {
+			t.Fatalf("batch reply[%d] = %s, want error %d with id %s", i, raw, code, wantID)
+		}
+	}
+}
+
+// countWSCallGoroutines counts goroutines inside (*wsConn).runCall, i.e. live
+// WS call workers, in a full goroutine dump.
+func countWSCallGoroutines() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	return bytes.Count(buf, []byte("rpc.(*wsConn).runCall("))
+}
+
+func expectWSResult(t *testing.T, raw []byte, wantID, wantResult string) {
+	t.Helper()
+	var resp rpc.RPCResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	if resp.Error != nil || string(resp.ID) != wantID || resp.Result != wantResult {
+		t.Fatalf("response = %s, want id %s result %q", raw, wantID, wantResult)
+	}
+}
+
+func waitWSGlobalCallsInFlight(t *testing.T, srv *rpc.WSServer, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := rpc.WSGlobalCallsInFlight(srv)
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("WSGlobalCallsInFlight = %d, want %d", got, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func waitStarted(t *testing.T, started <-chan struct{}, n int) {
+	t.Helper()
+	for i := 0; i < n; i++ {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for blocked WS call %d/%d", i+1, n)
+		}
+	}
+}
+
+// newWSGlobalGateDispatcher registers test.block (holds its call until a token
+// arrives on release or the call context ends) and test.ping.
+func newWSGlobalGateDispatcher(started chan<- struct{}, release <-chan struct{}) *rpc.Dispatcher {
+	disp := rpc.NewDispatcher(rpc.MaxBatchCalls, rpc.MaxBatchResponseBytes)
+	disp.RegisterMethod("test.block", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			return "done", nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	disp.RegisterMethod("test.ping", func(context.Context, json.RawMessage) (any, error) {
+		return "pong", nil
+	})
+	return disp
+}
+
+// TestWSGlobalConcurrencyCapAcrossConnections verifies LUP-205: in-flight WS
+// calls are capped across all connections by MaxConcurrentWSRequests, and a
+// call refused by that cap gets -32005 with its own id (singles and batches)
+// even when its own connection has free per-connection slots.
+func TestWSGlobalConcurrencyCapAcrossConnections(t *testing.T) {
+	// Registered before the server starts, so cleanup stops the server first.
+	t.Cleanup(rpc.SetWSCallBackpressureTimeout(100 * time.Millisecond))
+
+	if rpc.DefaultMaxConcurrentWSRequests != 256 || rpc.DefaultConfig().MaxConcurrentWSRequests != rpc.DefaultMaxConcurrentWSRequests {
+		t.Fatalf("default MaxConcurrentWSRequests = (%d, %d), want 256",
+			rpc.DefaultMaxConcurrentWSRequests, rpc.DefaultConfig().MaxConcurrentWSRequests)
+	}
+	for _, v := range []int{0, -1} {
+		cfg := rpc.DefaultConfig()
+		cfg.MaxConcurrentWSRequests = v
+		if got := rpc.WSGlobalCallCap(rpc.NewWSServer(cfg, rpc.NewDispatcher(0, 0), nil)); got != rpc.DefaultMaxConcurrentWSRequests {
+			t.Fatalf("MaxConcurrentWSRequests=%d -> cap %d, want default %d", v, got, rpc.DefaultMaxConcurrentWSRequests)
+		}
+	}
+
+	const globalCap = 3
+	started := make(chan struct{}, 16)
+	release := make(chan struct{}, 16)
+	srv := startWSGlobalGateServer(t, newWSGlobalGateDispatcher(started, release), globalCap)
+
+	holders := make([]*testWSClient, globalCap)
+	for i := range holders {
+		holders[i] = dialWSGlobalGate(t, srv)
+		sendWSText(t, holders[i], fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"test.block"}`, i+1))
+	}
+	waitStarted(t, started, globalCap)
+	if got := rpc.WSGlobalCallsInFlight(srv); got != globalCap {
+		t.Fatalf("WSGlobalCallsInFlight = %d, want %d", got, globalCap)
+	}
+	if got := countWSCallGoroutines(); got != globalCap {
+		t.Fatalf("live WS call goroutines = %d, want %d blocked holders", got, globalCap)
+	}
+
+	// A holder has 63 free per-connection slots, but the global cap still refuses it.
+	sendWSText(t, holders[0], `{"jsonrpc":"2.0","id":10,"method":"test.ping"}`)
+	expectWSOverload(t, readWSText(t, holders[0]), "10")
+
+	// A fresh connection: string id, notification (no reply), and a batch.
+	other := dialWSGlobalGate(t, srv)
+	sendWSText(t, other, `{"jsonrpc":"2.0","id":"c4-str","method":"test.ping"}`)
+	expectWSOverload(t, readWSText(t, other), `"c4-str"`)
+	sendWSText(t, other, `{"jsonrpc":"2.0","method":"test.ping"}`)
+	sendWSText(t, other, `[{"jsonrpc":"2.0","id":41,"method":"test.ping"},{"jsonrpc":"2.0","method":"test.ping"},{"jsonrpc":"2.0","id":"b-42","method":"test.ping"}]`)
+	rawBatch := readWSText(t, other) // the notification produced no frame
+	var batch []rpc.RPCResponse
+	if err := json.Unmarshal(rawBatch, &batch); err != nil || len(batch) != 2 {
+		t.Fatalf("batch overload = %s (err=%v), want 2 errors skipping the notification", rawBatch, err)
+	}
+	for i, wantID := range []string{"41", `"b-42"`} {
+		if batch[i].Error == nil || batch[i].Error.Code != rpc.ErrCodeLimitExceeded || string(batch[i].ID) != wantID {
+			t.Fatalf("batch overload[%d] = %s, want -32005 id %s", i, rawBatch, wantID)
+		}
+	}
+	if got := rpc.WSGlobalCallsInFlight(srv); got != globalCap {
+		t.Fatalf("rejected calls changed WSGlobalCallsInFlight to %d, want %d", got, globalCap)
+	}
+
+	// Freeing one global slot admits the next call on any connection.
+	release <- struct{}{}
+	waitWSGlobalCallsInFlight(t, srv, globalCap-1)
+	sendWSText(t, other, `{"jsonrpc":"2.0","id":43,"method":"test.ping"}`)
+	expectWSResult(t, readWSText(t, other), "43", "pong")
+
+	for i := 1; i < globalCap; i++ {
+		release <- struct{}{}
+	}
+	for i, c := range holders {
+		expectWSResult(t, readWSText(t, c), fmt.Sprint(i+1), "done")
+	}
+	waitWSGlobalCallsInFlight(t, srv, 0)
+}
+
+// TestWSGlobalConcurrencyCapReleasesSlotsOnTimeoutDisconnectAndShutdown
+// verifies that no per-connection or global slot leaks when a call times out
+// on the global gate, when a client holding a global slot disconnects, or when
+// the server stops with a call in flight.
+func TestWSGlobalConcurrencyCapReleasesSlotsOnTimeoutDisconnectAndShutdown(t *testing.T) {
+	// Registered before the server starts, so cleanup stops the server first.
+	t.Cleanup(rpc.SetWSCallBackpressureTimeout(20 * time.Millisecond))
+
+	started := make(chan struct{}, 16)
+	release := make(chan struct{}, 16)
+	srv := startWSGlobalGateServer(t, newWSGlobalGateDispatcher(started, release), 1)
+
+	holder := dialWSGlobalGate(t, srv)
+	sendWSText(t, holder, `{"jsonrpc":"2.0","id":1,"method":"test.block"}`)
+	waitStarted(t, started, 1)
+
+	// Timeout path: more global-gate rejections than one connection has
+	// per-connection slots. A leaked per-connection slot per rejection would
+	// leave the victim connection unable to run any call afterwards.
+	victim := dialWSGlobalGate(t, srv)
+	rejections := rpc.MaxWSCallsPerConn + 8
+	for i := 0; i < rejections; i++ {
+		sendWSText(t, victim, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"test.ping"}`, 1000+i))
+	}
+	for i := 0; i < rejections; i++ {
+		expectWSOverload(t, readWSText(t, victim), fmt.Sprint(1000+i))
+	}
+	if got := rpc.WSGlobalCallsInFlight(srv); got != 1 {
+		t.Fatalf("WSGlobalCallsInFlight after rejections = %d, want 1", got)
+	}
+	release <- struct{}{}
+	expectWSResult(t, readWSText(t, holder), "1", "done")
+	waitWSGlobalCallsInFlight(t, srv, 0)
+	sendWSText(t, victim, `{"jsonrpc":"2.0","id":2000,"method":"test.ping"}`)
+	expectWSResult(t, readWSText(t, victim), "2000", "pong")
+
+	// Disconnect path: the client holding the only global slot goes away.
+	dropper := dialWSGlobalGate(t, srv)
+	sendWSText(t, dropper, `{"jsonrpc":"2.0","id":3,"method":"test.block"}`)
+	waitStarted(t, started, 1)
+	if got := rpc.WSGlobalCallsInFlight(srv); got != 1 {
+		t.Fatalf("WSGlobalCallsInFlight with dropper call = %d, want 1", got)
+	}
+	dropper.close()
+	waitWSGlobalCallsInFlight(t, srv, 0)
+	sendWSText(t, victim, `{"jsonrpc":"2.0","id":2001,"method":"test.ping"}`)
+	expectWSResult(t, readWSText(t, victim), "2001", "pong")
+
+	// Shutdown path: Stop cancels the in-flight call and returns its slot.
+	sendWSText(t, holder, `{"jsonrpc":"2.0","id":4,"method":"test.block"}`)
+	waitStarted(t, started, 1)
+	if err := srv.Stop(); err != nil {
+		t.Fatalf("WSServer.Stop: %v", err)
+	}
+	if got := rpc.WSGlobalCallsInFlight(srv); got != 0 {
+		t.Fatalf("WSGlobalCallsInFlight after Stop = %d, want 0", got)
+	}
+}
+
+// TestWSSlowReadersDoNotStarveGlobalCallSlots verifies the LUP-205 slow-reader
+// fix. Several clients pipeline large-response calls and never read, so their
+// reply queues fill. Each such connection must then wait for reply room in its
+// read loop, before admission, instead of parking up to 64 call goroutines
+// behind its full queue: live call goroutines across all connections stay
+// within MaxConcurrentWSRequests, the stalled connections hold no call slot or
+// call goroutine, another client is served without -32005 while they stay
+// open, and each of them resumes as soon as its client reads.
+func TestWSSlowReadersDoNotStarveGlobalCallSlots(t *testing.T) {
+	const (
+		globalCap     = 8
+		slowConns     = 4
+		callsPerConn  = 2048
+		responseBytes = 16 * 1024
+	)
+	// Keep the stalled connections open for the whole test: the liveness
+	// checks below must not race the default 10s write deadline. Registered
+	// before the server starts, so cleanup stops the server first.
+	t.Cleanup(rpc.SetWSWriteTimeout(2 * time.Minute))
+
+	bigResult := strings.Repeat("z", responseBytes)
+	var handled [slowConns]atomic.Int64
+	disp := rpc.NewDispatcher(rpc.MaxBatchCalls, rpc.MaxBatchResponseBytes)
+	for i := 0; i < slowConns; i++ {
+		n := &handled[i]
+		disp.RegisterMethod(fmt.Sprintf("test.big%d", i), func(context.Context, json.RawMessage) (any, error) {
+			n.Add(1)
+			return bigResult, nil
+		})
+	}
+	disp.RegisterMethod("test.ping", func(context.Context, json.RawMessage) (any, error) {
+		return "pong", nil
+	})
+	srv := startWSGlobalGateServer(t, disp, globalCap)
+	baseGoroutines := runtime.NumGoroutine()
+
+	var writers sync.WaitGroup
+	slow := make([]*testWSClient, slowConns)
+	for i := range slow {
+		slow[i] = dialWSGlobalGate(t, srv)
+		if tc, ok := slow[i].conn.(*net.TCPConn); ok {
+			// Keep kernel buffering (and test memory) small while staying at
+			// or above Linux loopback's MSS (64 KiB): a 4 KiB SO_RCVBUF on
+			// Linux triggers Silly Window Syndrome / 40 ms delayed-ACK stalls
+			// while draining 16 KiB replies from an auto-tuned loopback send
+			// buffer, causing the resume check below to exceed its deadline.
+			_ = tc.SetReadBuffer(64 * 1024)
+		}
+		writers.Add(1)
+		go func(c *testWSClient, method string) {
+			defer writers.Done()
+			_ = c.conn.SetWriteDeadline(time.Now().Add(time.Minute))
+			for id := 1; id <= callsPerConn; id++ {
+				req := fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":%q}`, id, method)
+				if err := c.writeMaskedFrame(0x1, true, []byte(req)); err != nil {
+					return // the test closed the conn
+				}
+			}
+		}(slow[i], fmt.Sprintf("test.big%d", i))
+	}
+	defer func() {
+		for _, c := range slow {
+			c.close()
+		}
+		writers.Wait()
+	}()
+
+	// Wait until every slow connection stops making progress for well over
+	// the backpressure window, sampling live call goroutines on every poll.
+	var last [slowConns]int64
+	maxCallGoroutines := 0
+	stableSince := time.Now()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if n := countWSCallGoroutines(); n > maxCallGoroutines {
+			maxCallGoroutines = n
+		}
+		changed := false
+		for i := range last {
+			if n := handled[i].Load(); n != last[i] {
+				last[i], changed = n, true
+			}
+		}
+		if changed {
+			stableSince = time.Now()
+		} else if time.Since(stableSince) > 1500*time.Millisecond {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slow connections never stalled: handled=%v", last)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	extraGoroutines := runtime.NumGoroutine() - baseGoroutines
+	t.Logf("slow connections stalled after handling %v calls; peak live call goroutines %d; %d extra goroutines",
+		last, maxCallGoroutines, extraGoroutines)
+	for i, n := range last {
+		if n >= callsPerConn {
+			t.Fatalf("slow conn %d handled all %d calls; its reply queue never filled", i, n)
+		}
+		if n < int64(rpc.WSOutboundQueueCap) {
+			t.Fatalf("slow conn %d stalled after %d calls, before its %d-reply queue filled", i, n, rpc.WSOutboundQueueCap)
+		}
+	}
+
+	// (a) Live call goroutines never exceeded the global cap, and a stalled
+	// connection parks none at all: it waits for reply room in its read loop.
+	if maxCallGoroutines > globalCap {
+		t.Fatalf("peak live WS call goroutines = %d, want <= MaxConcurrentWSRequests (%d)", maxCallGoroutines, globalCap)
+	}
+	if n := countWSCallGoroutines(); n != 0 {
+		t.Fatalf("stalled slow connections hold %d live call goroutines, want 0", n)
+	}
+	if limit := 4 * slowConns; extraGoroutines > limit {
+		t.Fatalf("%d extra goroutines with %d stalled connections, want <= %d (read loop, writer and client writer each), not up to %d parked workers each",
+			extraGoroutines, slowConns, limit, rpc.MaxWSCallsPerConn)
+	}
+	if got := rpc.WSGlobalCallsInFlight(srv); got != 0 {
+		t.Fatalf("WSGlobalCallsInFlight with stalled slow readers = %d, want 0", got)
+	}
+	// (b) The slow connections are open, not reaped by write deadlines.
+	if got := srv.ActiveConnections(); got != slowConns {
+		t.Fatalf("ActiveConnections with stalled slow readers = %d, want %d", got, slowConns)
+	}
+
+	// Another client gets through, for more calls than the global cap.
+	fast := dialWSGlobalGate(t, srv)
+	for i := 0; i < 2*globalCap; i++ {
+		sendWSText(t, fast, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"test.ping"}`, 9000+i))
+	}
+	seen := make(map[string]bool, 2*globalCap)
+	for i := 0; i < 2*globalCap; i++ {
+		raw := readWSText(t, fast)
+		var resp rpc.RPCResponse
+		if err := json.Unmarshal(raw, &resp); err != nil || resp.Error != nil || resp.Result != "pong" {
+			t.Fatalf("fast client call %d starved by slow readers: %s (err=%v)", i, raw, err)
+		}
+		seen[string(resp.ID)] = true
+	}
+	if len(seen) != 2*globalCap {
+		t.Fatalf("fast client got %d distinct responses, want %d", len(seen), 2*globalCap)
+	}
+
+	// The slow connections stayed open, and stalled, while it was served.
+	if got := srv.ActiveConnections(); got != slowConns+1 {
+		t.Fatalf("ActiveConnections after the fast client's calls = %d, want %d", got, slowConns+1)
+	}
+	for i := range handled {
+		if n := handled[i].Load(); n != last[i] {
+			t.Fatalf("slow conn %d went from %d to %d calls while its client was not reading", i, last[i], n)
+		}
+	}
+
+	// Each slow connection is live, not wedged: once its client reads, its
+	// queued replies arrive intact and its read loop admits calls again.
+	for i, c := range slow {
+		resumeBy := time.Now().Add(10 * time.Second)
+		for handled[i].Load() <= last[i] {
+			if time.Now().After(resumeBy) {
+				t.Fatalf("slow conn %d did not resume after its client started reading", i)
+			}
+			raw := readWSText(t, c)
+			var resp rpc.RPCResponse
+			if err := json.Unmarshal(raw, &resp); err != nil || resp.Error != nil || resp.Result != bigResult {
+				t.Fatalf("slow conn %d reply while resuming = %.120s (err=%v)", i, raw, err)
+			}
+		}
+	}
+}
+
+// TestWSOverloadRepliesFollowDispatchClassification verifies that a payload
+// refused for overload is answered exactly as normal dispatch would classify
+// it: incoming response envelopes and notifications stay silent, an "id":null
+// call gets -32005 with id null, empty and over-limit batches get -32600, and
+// a valid batch gets -32005 per call that expects a reply.
+func TestWSOverloadRepliesFollowDispatchClassification(t *testing.T) {
+	// Registered before the server starts, so cleanup stops the server first.
+	t.Cleanup(rpc.SetWSCallBackpressureTimeout(20 * time.Millisecond))
+
+	started := make(chan struct{}, 4)
+	release := make(chan struct{}, 4)
+	srv := startWSGlobalGateServer(t, newWSGlobalGateDispatcher(started, release), 1)
+	holder := dialWSGlobalGate(t, srv)
+	sendWSText(t, holder, `{"jsonrpc":"2.0","id":1,"method":"test.block"}`)
+	waitStarted(t, started, 1)
+
+	// Replies are queued in read order, so each expected frame also proves
+	// that the payloads sent before it produced none.
+	c := dialWSGlobalGate(t, srv)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":1,"result":"ok"}`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":2,"error":{"code":-1,"message":"x"}}`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","method":"test.ping"}`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":null,"method":"test.ping"}`)
+	expectWSOverload(t, readWSText(t, c), "null")
+
+	sendWSText(t, c, `[]`)
+	expectWSError(t, readWSText(t, c), rpc.ErrCodeInvalidRequest, "null")
+	call := `{"jsonrpc":"2.0","id":1,"method":"test.ping"}`
+	overLimit := "[" + strings.Repeat(call+",", rpc.MaxBatchCalls) + call + "]"
+	sendWSText(t, c, overLimit)
+	expectWSError(t, readWSText(t, c), rpc.ErrCodeInvalidRequest, "null")
+	sendWSText(t, c, `[{"jsonrpc":"2.0","id":5,"result":"ok"},{"jsonrpc":"2.0","method":"test.ping"},{"jsonrpc":"2.0","id":null,"method":"test.ping"},{"jsonrpc":"2.0","id":"b6","method":"test.ping"}]`)
+	expectWSBatchErrors(t, readWSText(t, c), rpc.ErrCodeLimitExceeded, "null", `"b6"`)
+	sendWSText(t, c, `[{"jsonrpc":"2.0","id":7,"result":"ok"},{"jsonrpc":"2.0","method":"test.ping"}]`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":8,"method":"test.ping"}`)
+	expectWSOverload(t, readWSText(t, c), "8")
+
+	if got := rpc.WSGlobalCallsInFlight(srv); got != 1 {
+		t.Fatalf("overload replies changed WSGlobalCallsInFlight to %d, want 1", got)
+	}
+	release <- struct{}{}
+	expectWSResult(t, readWSText(t, holder), "1", "done")
+	waitWSGlobalCallsInFlight(t, srv, 0)
+
+	// Normal dispatch classifies the same envelopes the same way.
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":1,"result":"ok"}`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","method":"test.ping"}`)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":null,"method":"test.ping"}`)
+	expectWSResult(t, readWSText(t, c), "null", "pong")
+}
+
+// -----------------------------------------------------------------------------
+// Handler panics: recovered per call with -32000, as upstream go-zenon does
+// (rpc/server/service.go callback.call, json.go errorMessage)
+// -----------------------------------------------------------------------------
+
+// handlerCrashedReply is the exact reply upstream go-zenon gives a call whose
+// handler panicked.
+func handlerCrashedReply(id string) string {
+	return `{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32000,"message":"method handler crashed"}}`
+}
+
+// crashingRPCHandler is a named handler so a logged stack can be checked for it.
+func crashingRPCHandler(context.Context, json.RawMessage) (any, error) {
+	panic("handler panic")
+}
+
+// crashingResult is a handler result whose JSON encoding panics, i.e. a panic
+// in dispatch outside any handler.
+type crashingResult struct{}
+
+func (crashingResult) MarshalJSON() ([]byte, error) { panic("encode panic") }
+
+// newHandlerPanicDispatcher returns a dispatcher that logs to logger and
+// serves test.before / test.after / test.ping (results "before", "after",
+// "pong"; every run is counted in ran), test.panic (crashingRPCHandler) and
+// test.badresult (a crashingResult).
+func newHandlerPanicDispatcher(logger common.Logger) (disp *rpc.Dispatcher, ran *atomic.Int64) {
+	disp = rpc.NewDispatcher(rpc.MaxBatchCalls, rpc.MaxBatchResponseBytes)
+	disp.SetLogger(logger)
+	ran = new(atomic.Int64)
+	for method, result := range map[string]string{"test.before": "before", "test.after": "after", "test.ping": "pong"} {
+		disp.RegisterMethod(method, func(context.Context, json.RawMessage) (any, error) {
+			ran.Add(1)
+			return result, nil
+		})
+	}
+	disp.RegisterMethod("test.panic", crashingRPCHandler)
+	disp.RegisterMethod("test.badresult", func(context.Context, json.RawMessage) (any, error) {
+		return crashingResult{}, nil
+	})
+	return disp, ran
+}
+
+// handlerPanicCases are payloads with a panicking handler, the exact reply
+// each must get ("" for none), how many sibling handlers must still run and
+// how many panics must be logged.
+var handlerPanicCases = []struct {
+	name       string
+	payload    string
+	wantReply  string
+	wantRan    int64
+	wantPanics int
+}{
+	{
+		name:       "single call",
+		payload:    `{"jsonrpc":"2.0","id":1,"method":"test.panic"}`,
+		wantReply:  handlerCrashedReply("1"),
+		wantPanics: 1,
+	},
+	{
+		name:       "single call with string id and params",
+		payload:    `{"jsonrpc":"2.0","id":"a","method":"test.panic","params":[1,2]}`,
+		wantReply:  handlerCrashedReply(`"a"`),
+		wantPanics: 1,
+	},
+	{
+		name:       "single call with null id",
+		payload:    `{"jsonrpc":"2.0","id":null,"method":"test.panic"}`,
+		wantReply:  handlerCrashedReply("null"),
+		wantPanics: 1,
+	},
+	{
+		name:       "notification",
+		payload:    `{"jsonrpc":"2.0","method":"test.panic"}`,
+		wantPanics: 1,
+	},
+	{
+		name: "batch before, panic, after",
+		payload: `[{"jsonrpc":"2.0","id":1,"method":"test.before"},` +
+			`{"jsonrpc":"2.0","id":2,"method":"test.panic"},` +
+			`{"jsonrpc":"2.0","id":3,"method":"test.after"}]`,
+		wantReply: `[{"jsonrpc":"2.0","id":1,"result":"before"},` +
+			handlerCrashedReply("2") + `,` +
+			`{"jsonrpc":"2.0","id":3,"result":"after"}]`,
+		wantRan:    2,
+		wantPanics: 1,
+	},
+	{
+		name: "batch with panicking first and last calls",
+		payload: `[{"jsonrpc":"2.0","id":1,"method":"test.panic"},` +
+			`{"jsonrpc":"2.0","id":2,"method":"test.ping"},` +
+			`{"jsonrpc":"2.0","id":3,"method":"test.panic"}]`,
+		wantReply: `[` + handlerCrashedReply("1") + `,` +
+			`{"jsonrpc":"2.0","id":2,"result":"pong"},` +
+			handlerCrashedReply("3") + `]`,
+		wantRan:    1,
+		wantPanics: 2,
+	},
+	{
+		name: "batch with a panicking notification between calls",
+		payload: `[{"jsonrpc":"2.0","id":1,"method":"test.before"},` +
+			`{"jsonrpc":"2.0","method":"test.panic"},` +
+			`{"jsonrpc":"2.0","id":3,"method":"test.after"}]`,
+		wantReply: `[{"jsonrpc":"2.0","id":1,"result":"before"},` +
+			`{"jsonrpc":"2.0","id":3,"result":"after"}]`,
+		wantRan:    2,
+		wantPanics: 1,
+	},
+	{
+		name:       "batch of panicking notifications only",
+		payload:    `[{"jsonrpc":"2.0","method":"test.panic"},{"jsonrpc":"2.0","method":"test.panic"}]`,
+		wantPanics: 2,
+	},
+}
+
+// expectHandlerPanicsLogged asserts logger holds exactly want records, each
+// naming test.panic, the panic value and a stack that reaches the handler.
+func expectHandlerPanicsLogged(t *testing.T, logger *rpc.ErrorLogRecorder, want int) {
+	t.Helper()
+	records := logger.Take()
+	if len(records) != want {
+		t.Fatalf("logged %d handler panics, want %d: %+v", len(records), want, records)
+	}
+	for i, rec := range records {
+		if rec.Msg != "RPC method crashed" || rec.Fields["method"] != "test.panic" || rec.Fields["panic"] != "handler panic" {
+			t.Fatalf("panic log[%d] = msg %q method %q panic %q, want \"RPC method crashed\" / test.panic / handler panic",
+				i, rec.Msg, rec.Fields["method"], rec.Fields["panic"])
+		}
+		if stack := rec.Fields["stack"]; !strings.Contains(stack, "crashingRPCHandler") || !strings.Contains(stack, "goroutine ") {
+			t.Fatalf("panic log[%d] stack does not reach the handler:\n%s", i, stack)
+		}
+	}
+}
+
+// TestHandlerPanicIsRecoveredPerCall verifies the upstream go-zenon contract
+// on the dispatcher, HTTP and WS: a panicking handler fails its own call with
+// -32000 "method handler crashed" and is logged with its method and stack,
+// while every other call of the batch runs and keeps its normal reply.
+func TestHandlerPanicIsRecoveredPerCall(t *testing.T) {
+	t.Run("dispatcher", func(t *testing.T) {
+		logger := new(rpc.ErrorLogRecorder)
+		disp, ran := newHandlerPanicDispatcher(logger)
+		for _, tc := range handlerPanicCases {
+			ran.Store(0)
+			raw, hasResp := disp.HandlePayload(context.Background(), []byte(tc.payload))
+			if hasResp != (tc.wantReply != "") || string(raw) != tc.wantReply {
+				t.Fatalf("%s: reply = (%s, %v), want %q", tc.name, raw, hasResp, tc.wantReply)
+			}
+			if got := ran.Load(); got != tc.wantRan {
+				t.Fatalf("%s: %d sibling handlers ran, want %d", tc.name, got, tc.wantRan)
+			}
+			expectHandlerPanicsLogged(t, logger, tc.wantPanics)
+		}
+	})
+
+	t.Run("http", func(t *testing.T) {
+		logger := new(rpc.ErrorLogRecorder)
+		disp, ran := newHandlerPanicDispatcher(logger)
+		cfg := rpc.DefaultConfig()
+		cfg.HTTPVirtualHosts = []string{"localhost"}
+		h := rpc.NewHTTPServer(cfg, disp).Handler()
+		for _, tc := range handlerPanicCases {
+			ran.Store(0)
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tc.payload))
+			req.Host = "localhost"
+			req.Header.Set("Content-Type", "application/json")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			wantBody := tc.wantReply
+			if wantBody != "" {
+				wantBody += "\n"
+			}
+			if rec.Code != http.StatusOK || rec.Body.String() != wantBody {
+				t.Fatalf("%s: HTTP %d body %q, want 200 %q", tc.name, rec.Code, rec.Body.String(), wantBody)
+			}
+			if got := ran.Load(); got != tc.wantRan {
+				t.Fatalf("%s: %d sibling handlers ran, want %d", tc.name, got, tc.wantRan)
+			}
+			expectHandlerPanicsLogged(t, logger, tc.wantPanics)
+		}
+	})
+
+	t.Run("ws", func(t *testing.T) {
+		logger := new(rpc.ErrorLogRecorder)
+		disp, ran := newHandlerPanicDispatcher(logger)
+		// A global cap of one: a slot leaked by any panic stalls the next call.
+		srv := startWSGlobalGateServer(t, disp, 1)
+		c := dialWSGlobalGate(t, srv)
+		for i, tc := range handlerPanicCases {
+			ran.Store(0)
+			sendWSText(t, c, tc.payload)
+			// Replies are queued in read order, so the ping reply arriving
+			// first proves the payload before it produced none.
+			pingID := fmt.Sprint(1000 + i)
+			sendWSText(t, c, `{"jsonrpc":"2.0","id":`+pingID+`,"method":"test.ping"}`)
+			if tc.wantReply != "" {
+				if got := string(readWSText(t, c)); got != tc.wantReply {
+					t.Fatalf("%s: reply = %s, want %s", tc.name, got, tc.wantReply)
+				}
+			}
+			expectWSResult(t, readWSText(t, c), pingID, "pong")
+			if got := ran.Load(); got != tc.wantRan+1 {
+				t.Fatalf("%s: %d sibling handlers ran, want %d", tc.name, got, tc.wantRan+1)
+			}
+			expectHandlerPanicsLogged(t, logger, tc.wantPanics)
+		}
+
+		// More panics than the connection has call slots or queued replies:
+		// no call slot and no reply reservation may leak.
+		for i := 0; i < rpc.WSOutboundQueueCap+rpc.MaxWSCallsPerConn; i++ {
+			id := fmt.Sprint(2000 + i)
+			sendWSText(t, c, `{"jsonrpc":"2.0","id":`+id+`,"method":"test.panic"}`)
+			if got := string(readWSText(t, c)); got != handlerCrashedReply(id) {
+				t.Fatalf("panic %d: reply = %s, want %s", i, got, handlerCrashedReply(id))
+			}
+			sendWSText(t, c, `{"jsonrpc":"2.0","method":"test.panic"}`)
+		}
+		sendWSText(t, c, `{"jsonrpc":"2.0","id":5,"method":"test.ping"}`)
+		expectWSResult(t, readWSText(t, c), "5", "pong")
+		waitWSGlobalCallsInFlight(t, srv, 0)
+		if got := srv.ActiveConnections(); got != 1 {
+			t.Fatalf("ActiveConnections after handler panics = %d, want 1", got)
+		}
+		expectHandlerPanicsLogged(t, logger, 2*(rpc.WSOutboundQueueCap+rpc.MaxWSCallsPerConn))
+	})
+}
+
+// TestHandlerPanicValuesAndLoggerFailures covers the recovery itself: error
+// and runtime-error panic values are answered like any other, a large panic
+// value is logged truncated, and a missing or failing logger changes nothing
+// about the reply.
+func TestHandlerPanicValuesAndLoggerFailures(t *testing.T) {
+	const call = `{"jsonrpc":"2.0","id":7,"method":"test.crash"}`
+	huge := strings.Repeat("x", 1<<20)
+	for _, tc := range []struct {
+		name      string
+		handler   rpc.HandlerFunc
+		wantPanic string // exact logged value; "" to skip
+	}{
+		{"error value", func(context.Context, json.RawMessage) (any, error) { panic(fmt.Errorf("boom %d", 7)) }, "boom 7"},
+		{"runtime error", func(context.Context, json.RawMessage) (any, error) {
+			var m map[string]int
+			//lint:ignore SA5000 intentional nil-map write to trigger runtime error panic
+			m["x"] = 1
+			return nil, nil
+		}, "assignment to entry in nil map"},
+		{"nil value", func(context.Context, json.RawMessage) (any, error) { panic(nil) }, ""},
+		{"huge value", func(context.Context, json.RawMessage) (any, error) { panic(huge) }, ""},
+	} {
+		logger := new(rpc.ErrorLogRecorder)
+		disp := rpc.NewDispatcher(rpc.MaxBatchCalls, rpc.MaxBatchResponseBytes)
+		disp.SetLogger(logger)
+		disp.RegisterMethod("test.crash", tc.handler)
+		raw, hasResp := disp.HandlePayload(context.Background(), []byte(call))
+		if !hasResp || string(raw) != handlerCrashedReply("7") {
+			t.Fatalf("%s: reply = (%s, %v), want %s", tc.name, raw, hasResp, handlerCrashedReply("7"))
+		}
+		records := logger.Take()
+		if len(records) != 1 || records[0].Fields["method"] != "test.crash" {
+			t.Fatalf("%s: logged %+v, want one record for test.crash", tc.name, records)
+		}
+		logged := records[0].Fields["panic"]
+		if tc.wantPanic != "" && !strings.Contains(logged, tc.wantPanic) {
+			t.Fatalf("%s: logged panic %q, want it to contain %q", tc.name, logged, tc.wantPanic)
+		}
+		if len(logged) > 8<<10 {
+			t.Fatalf("%s: logged a %d B panic value, want it truncated", tc.name, len(logged))
+		}
+	}
+
+	// No logger, a logger that panics and a typed-nil logger: same reply.
+	var typedNil *common.RingLogger
+	for name, logger := range map[string]common.Logger{
+		"no logger":        nil,
+		"panicking logger": panickingLogger{},
+		"typed-nil logger": typedNil,
+	} {
+		disp := rpc.NewDispatcher(rpc.MaxBatchCalls, rpc.MaxBatchResponseBytes)
+		disp.SetLogger(logger)
+		disp.RegisterMethod("test.crash", crashingRPCHandler)
+		disp.RegisterMethod("test.ping", func(context.Context, json.RawMessage) (any, error) { return "pong", nil })
+		raw, _ := disp.HandlePayload(context.Background(), []byte(`[`+call+`,{"jsonrpc":"2.0","id":8,"method":"test.ping"}]`))
+		if want := `[` + handlerCrashedReply("7") + `,{"jsonrpc":"2.0","id":8,"result":"pong"}]`; string(raw) != want {
+			t.Fatalf("%s: reply = %s, want %s", name, raw, want)
+		}
+	}
+}
+
+// panickingLogger is a common.Logger whose every method panics.
+type panickingLogger struct{}
+
+func (panickingLogger) Crit(string, ...any)       { panic("logger panic") }
+func (panickingLogger) Error(string, ...any)      { panic("logger panic") }
+func (panickingLogger) Warn(string, ...any)       { panic("logger panic") }
+func (panickingLogger) Info(string, ...any)       { panic("logger panic") }
+func (panickingLogger) Debug(string, ...any)      { panic("logger panic") }
+func (panickingLogger) With(...any) common.Logger { panic("logger panic") }
+
+// TestWSDispatchPanicOutsideHandlerIsContained verifies the WS safety net for
+// a panic outside any handler (here a result whose encoding panics): it is
+// logged, every call of the payload that expects a reply gets -32603
+// "internal error", nothing leaks and the connection keeps serving calls.
+func TestWSDispatchPanicOutsideHandlerIsContained(t *testing.T) {
+	handlerLog := new(rpc.ErrorLogRecorder)
+	serverLog := new(rpc.ErrorLogRecorder)
+	disp, _ := newHandlerPanicDispatcher(handlerLog)
+	srv := startWSGlobalGateServerWithLogger(t, disp, 1, serverLog)
+	c := dialWSGlobalGate(t, srv)
+
+	expectInternalError := func(raw []byte, wantIDs ...string) {
+		t.Helper()
+		var replies []rpc.RPCResponse
+		if len(wantIDs) == 1 && !bytes.HasPrefix(raw, []byte("[")) {
+			replies = make([]rpc.RPCResponse, 1)
+			if err := json.Unmarshal(raw, &replies[0]); err != nil {
+				t.Fatalf("unmarshal %s: %v", raw, err)
+			}
+		} else if err := json.Unmarshal(raw, &replies); err != nil {
+			t.Fatalf("unmarshal %s: %v", raw, err)
+		}
+		if len(replies) != len(wantIDs) {
+			t.Fatalf("reply = %s, want %d internal errors", raw, len(wantIDs))
+		}
+		for i, wantID := range wantIDs {
+			r := replies[i]
+			if r.Error == nil || r.Error.Code != rpc.ErrCodeInternalError || r.Error.Message != "internal error" || string(r.ID) != wantID {
+				t.Fatalf("reply[%d] = %s, want -32603 \"internal error\" with id %s", i, raw, wantID)
+			}
+		}
+	}
+	expectLogged := func(want int) {
+		t.Helper()
+		records := serverLog.Take()
+		if len(records) != want {
+			t.Fatalf("server logged %d dispatch panics, want %d: %+v", len(records), want, records)
+		}
+		for _, rec := range records {
+			if rec.Msg != "WS RPC dispatch crashed outside a method handler" || rec.Fields["panic"] != "encode panic" ||
+				!strings.Contains(rec.Fields["stack"], "crashingResult") {
+				t.Fatalf("dispatch panic log = %q panic %q stack:\n%s", rec.Msg, rec.Fields["panic"], rec.Fields["stack"])
+			}
+		}
+	}
+
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":1,"method":"test.badresult"}`)
+	expectInternalError(readWSText(t, c), "1")
+	expectLogged(1)
+
+	// A notification's result is never encoded, so it cannot panic there.
+	sendWSText(t, c, `{"jsonrpc":"2.0","method":"test.badresult"}`)
+	sendWSText(t, c, `[{"jsonrpc":"2.0","id":2,"method":"test.ping"},{"jsonrpc":"2.0","id":3,"method":"test.badresult"},{"jsonrpc":"2.0","method":"test.ping"},{"jsonrpc":"2.0","id":"p4","method":"test.ping"}]`)
+	expectInternalError(readWSText(t, c), "2", "3", `"p4"`)
+	expectLogged(1)
+
+	for i := 0; i < rpc.WSOutboundQueueCap+rpc.MaxWSCallsPerConn; i++ {
+		id := fmt.Sprint(100 + i)
+		sendWSText(t, c, `{"jsonrpc":"2.0","id":`+id+`,"method":"test.badresult"}`)
+		expectInternalError(readWSText(t, c), id)
+	}
+	expectLogged(rpc.WSOutboundQueueCap + rpc.MaxWSCallsPerConn)
+	sendWSText(t, c, `{"jsonrpc":"2.0","id":5,"method":"test.ping"}`)
+	expectWSResult(t, readWSText(t, c), "5", "pong")
+	waitWSGlobalCallsInFlight(t, srv, 0)
+	if got := srv.ActiveConnections(); got != 1 {
+		t.Fatalf("ActiveConnections after dispatch panics = %d, want 1", got)
+	}
+	if records := handlerLog.Take(); len(records) != 0 {
+		t.Fatalf("a panic outside any handler was logged as a handler panic: %+v", records)
 	}
 }

@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive proofs for all 18 Phase 0 laws in test/bend/arith_abi/LAWS.bend.
+# Constructive proofs for all 15 Phase 0 laws in test/bend/arith_abi/LAWS.bend.
 # Zero @unsafe, zero ?TODO, strict left-to-right structural termination.
 
 # =============================================================================
@@ -68,6 +68,20 @@ law sub_out_cong:
 def sub_out_cong(a, b, x, y, ev, eb):
   %ev : {M.SubOut{a, x} == M.SubOut{_, y} : M.SubRes}
   %eb : {M.SubOut{a, x} == M.SubOut{a, _} : M.SubRes}
+  {==}
+
+law add_out_cong:
+  for -a: M.U256
+  for -b: M.U256
+  for -x: Nat
+  for -y: Nat
+  for ev: {a == b : M.U256}
+  for ec: {x == y : Nat}
+  {M.AddOut{a, x} == M.AddOut{b, y} : M.AddRes}
+
+def add_out_cong(a, b, x, y, ev, ec):
+  %ev : {M.AddOut{a, x} == M.AddOut{_, y} : M.AddRes}
+  %ec : {M.AddOut{a, x} == M.AddOut{a, _} : M.AddRes}
   {==}
 
 law nat_sub_le_self:
@@ -300,7 +314,7 @@ def Laws.trunc_vs_floor_negative_exact(p, bp):
   trunc_vs_floor_neg_go(p, bp, Nat.mod(1n+p, 1n+bp), {==})
 
 # =============================================================================
-# Section 2: Laws 3, 4, 5 — Multi-Limb U256 Addition & Subtraction
+# Section 2: Laws 3 & 4 — Multi-Limb U256 Addition & Subtraction
 # =============================================================================
 
 law horner4_tail:
@@ -1173,7 +1187,7 @@ def u256_sub_spec(bm, a, b, ha, hb):
         u256_valid_unpack(1n+bm, a0, a1, a2, a3, ha),
         u256_valid_unpack(1n+bm, b0, b1, b2, b3, hb))
 
-# Law 4: u256_overflow_detected
+# Law 3 helper: addition overflow detection
 def overflow_from_eq(
   +b4: Nat, +sv: Nat, +c: Nat, +ab: Nat,
   eq: {Nat.add(sv, Nat.mul(b4, c)) == ab : Nat},
@@ -1223,10 +1237,7 @@ def u256_overflow_go(
     eq,
     u256_val_lt_radix4(bm, M.add_res_val(M.u256_add(1n+bm, a, b)), hv))
 
-def Laws.u256_overflow_detected(bm, a, b, ha, hb):
-  u256_overflow_go(bm, a, b, u256_add_spec(bm, a, b, ha, hb))
-
-# Law 5: u256_underflow_detected
+# Law 4: u256_underflow_detected (borrow iff + no-borrow sub/add cancellation)
 def underflow_from_eq(
   +b4: Nat, +dv: Nat, +av: Nat, +bv: Nat, +br: Nat,
   eq: {Nat.add(dv, bv) == Nat.add(av, Nat.mul(b4, br)) : Nat},
@@ -1290,10 +1301,120 @@ def u256_underflow_go(
     eq,
     u256_val_lt_radix4(bm, M.sub_res_val(M.u256_sub(1n+bm, a, b)), hv))
 
-def Laws.u256_underflow_detected(bm, a, b, ha, hb):
-  u256_underflow_go(bm, a, b, u256_sub_spec(bm, a, b, ha, hb))
+def sub_cancel_from_eq(
+  +bm: Nat, +a: M.U256, +sum: M.U256, +c: Nat,
+  ha: {M.u256_valid(1n+bm, a) == True{} : Bool},
+  hs: {M.u256_valid(1n+bm, sum) == True{} : Bool},
+  eq: {Nat.add(M.u256_val(1n+bm, sum), Nat.mul(M.u256_radix4(1n+bm), c)) == M.u256_val(1n+bm, a) : Nat}
+) -> {M.AddOut{sum, c} == M.AddOut{a, 0n} : M.AddRes}:
+  match c:
+    case 0n:
+      eq_va = Equal.trans(Nat, M.u256_val(1n+bm, sum),
+                Nat.add(M.u256_val(1n+bm, sum), Nat.mul(M.u256_radix4(1n+bm), 0n)),
+                M.u256_val(1n+bm, a),
+                Equal.trans(Nat, M.u256_val(1n+bm, sum), Nat.add(M.u256_val(1n+bm, sum), 0n),
+                  Nat.add(M.u256_val(1n+bm, sum), Nat.mul(M.u256_radix4(1n+bm), 0n)),
+                  Equal.sym(Nat, Nat.add(M.u256_val(1n+bm, sum), 0n), M.u256_val(1n+bm, sum), Arith.add_zero_r(M.u256_val(1n+bm, sum))),
+                  Equal.cong(Nat, Nat, v => Nat.add(M.u256_val(1n+bm, sum), v), 0n, Nat.mul(M.u256_radix4(1n+bm), 0n),
+                    Equal.sym(Nat, Nat.mul(M.u256_radix4(1n+bm), 0n), 0n, Arith.mul_zero_r(M.u256_radix4(1n+bm))))),
+                eq)
+      add_out_cong(sum, a, 0n, 0n, u256_val_inj(bm, sum, a, hs, ha, eq_va), {==})
+    case 1n+cp:
+      +b4 = M.u256_radix4(1n+bm)
+      +av = M.u256_val(1n+bm, a)
+      +sv = M.u256_val(1n+bm, sum)
+      h_av_lt = u256_val_lt_radix4(bm, a, ha)
+      e1 = Equal.trans(Nat, Nat.add(sv, Nat.mul(b4, 1n+cp)), Nat.add(sv, Nat.add(b4, Nat.mul(b4, cp))), Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp))),
+             Equal.cong(Nat, Nat, v => Nat.add(sv, v), Nat.mul(b4, 1n+cp), Nat.add(b4, Nat.mul(b4, cp)), Arith.mul_succ_r(b4, cp)),
+             Equal.trans(Nat, Nat.add(sv, Nat.add(b4, Nat.mul(b4, cp))), Nat.add(Nat.add(sv, b4), Nat.mul(b4, cp)), Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp))),
+               Equal.sym(Nat, Nat.add(Nat.add(sv, b4), Nat.mul(b4, cp)), Nat.add(sv, Nat.add(b4, Nat.mul(b4, cp))), Arith.add_assoc(sv, b4, Nat.mul(b4, cp))),
+               Equal.trans(Nat, Nat.add(Nat.add(sv, b4), Nat.mul(b4, cp)), Nat.add(Nat.add(b4, sv), Nat.mul(b4, cp)), Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp))),
+                 Equal.cong(Nat, Nat, v => Nat.add(v, Nat.mul(b4, cp)), Nat.add(sv, b4), Nat.add(b4, sv), Arith.add_comm(sv, b4)),
+                 Arith.add_assoc(b4, sv, Nat.mul(b4, cp)))))
+      e_av = Equal.trans(Nat, av, Nat.add(sv, Nat.mul(b4, 1n+cp)), Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp))),
+               Equal.sym(Nat, Nat.add(sv, Nat.mul(b4, 1n+cp)), av, eq), e1)
+      h_le = Equal.trans(Bool, Nat.is_le(b4, av), Nat.is_le(b4, Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp)))), True{},
+               Equal.cong(Nat, Bool, v => Nat.is_le(b4, v), av, Nat.add(b4, Nat.add(sv, Nat.mul(b4, cp))), e_av),
+               Arith.nat_le_add_r(b4, Nat.add(sv, Nat.mul(b4, cp))))
+      Arith.absurd({M.AddOut{sum, 1n+cp} == M.AddOut{a, 0n} : M.AddRes}, Arith.nat_lt_not_le(av, b4, h_av_lt, h_le))
 
-# Law 3: u256_add_sub_cancel
+def sub_cancel_add_unpack(
+  +bm: Nat, +a: M.U256, +b: M.U256, +diff: M.U256, +ar: M.AddRes,
+  ha: {M.u256_valid(1n+bm, a) == True{} : Bool},
+  eq_diff: {Nat.add(M.u256_val(1n+bm, diff), M.u256_val(1n+bm, b)) == M.u256_val(1n+bm, a) : Nat},
+  padd: {Nat.add(M.u256_val(1n+bm, M.add_res_val(ar)), Nat.mul(M.u256_radix4(1n+bm), M.add_res_carry(ar)))
+         == Nat.add(M.u256_val(1n+bm, diff), M.u256_val(1n+bm, b)) : Nat}
+        & {M.u256_valid(1n+bm, M.add_res_val(ar)) == True{} : Bool}
+) -> {ar == M.AddOut{a, 0n} : M.AddRes}:
+  match ar:
+    case M.AddOut{+sum, +c}:
+      (eq_add0, hs) = padd
+      eq_a = Equal.trans(Nat,
+               Nat.add(M.u256_val(1n+bm, sum), Nat.mul(M.u256_radix4(1n+bm), c)),
+               Nat.add(M.u256_val(1n+bm, diff), M.u256_val(1n+bm, b)),
+               M.u256_val(1n+bm, a),
+               eq_add0, eq_diff)
+      sub_cancel_from_eq(bm, a, sum, c, ha, hs, eq_a)
+
+def sub_cancel_go2(
+  +bm: Nat, +a: M.U256, +b: M.U256,
+  ha: {M.u256_valid(1n+bm, a) == True{} : Bool},
+  hb: {M.u256_valid(1n+bm, b) == True{} : Bool},
+  hno: {M.sub_res_borrow(M.u256_sub(1n+bm, a, b)) == 0n : Nat},
+  psub: {Nat.add(M.u256_val(1n+bm, M.sub_res_val(M.u256_sub(1n+bm, a, b))), M.u256_val(1n+bm, b))
+         == Nat.add(M.u256_val(1n+bm, a), Nat.mul(M.u256_radix4(1n+bm), M.sub_res_borrow(M.u256_sub(1n+bm, a, b)))) : Nat}
+        & {M.u256_valid(1n+bm, M.sub_res_val(M.u256_sub(1n+bm, a, b))) == True{} : Bool}
+) -> {M.u256_add(1n+bm, M.sub_res_val(M.u256_sub(1n+bm, a, b)), b) == M.AddOut{a, 0n} : M.AddRes}:
+  (eq_sub, h_diff_v) = psub
+  +diff = M.sub_res_val(M.u256_sub(1n+bm, a, b))
+  e_z = Equal.trans(Nat, Nat.mul(M.u256_radix4(1n+bm), M.sub_res_borrow(M.u256_sub(1n+bm, a, b))), Nat.mul(M.u256_radix4(1n+bm), 0n), 0n,
+          Equal.cong(Nat, Nat, v => Nat.mul(M.u256_radix4(1n+bm), v), M.sub_res_borrow(M.u256_sub(1n+bm, a, b)), 0n, hno),
+          Arith.mul_zero_r(M.u256_radix4(1n+bm)))
+  eq_diff = Equal.trans(Nat,
+              Nat.add(M.u256_val(1n+bm, diff), M.u256_val(1n+bm, b)),
+              Nat.add(M.u256_val(1n+bm, a), Nat.mul(M.u256_radix4(1n+bm), M.sub_res_borrow(M.u256_sub(1n+bm, a, b)))),
+              M.u256_val(1n+bm, a),
+              eq_sub,
+              Equal.trans(Nat,
+                Nat.add(M.u256_val(1n+bm, a), Nat.mul(M.u256_radix4(1n+bm), M.sub_res_borrow(M.u256_sub(1n+bm, a, b)))),
+                Nat.add(M.u256_val(1n+bm, a), 0n),
+                M.u256_val(1n+bm, a),
+                Equal.cong(Nat, Nat, v => Nat.add(M.u256_val(1n+bm, a), v),
+                  Nat.mul(M.u256_radix4(1n+bm), M.sub_res_borrow(M.u256_sub(1n+bm, a, b))), 0n, e_z),
+                Arith.add_zero_r(M.u256_val(1n+bm, a))))
+  sub_cancel_add_unpack(bm, a, b, diff, M.u256_add(1n+bm, diff, b), ha, eq_diff, u256_add_spec(bm, diff, b, h_diff_v, hb))
+
+def sub_cancel_go1(
+  +bm: Nat, +a: M.U256, +b: M.U256,
+  pas: {M.u256_valid(1n+bm, a) == True{} : Bool} & {M.u256_valid(1n+bm, a) == True{} : Bool},
+  pbs: {M.u256_valid(1n+bm, b) == True{} : Bool} & {M.u256_valid(1n+bm, b) == True{} : Bool},
+  hno: {M.sub_res_borrow(M.u256_sub(1n+bm, a, b)) == 0n : Nat}
+) -> {M.u256_add(1n+bm, M.sub_res_val(M.u256_sub(1n+bm, a, b)), b) == M.AddOut{a, 0n} : M.AddRes}:
+  (ha1, ha2) = pas
+  (hb1, hb2) = pbs
+  sub_cancel_go2(bm, a, b, ha2, hb2, hno, u256_sub_spec(bm, a, b, ha1, hb1))
+
+def u256_sub_uf_cancel_go(
+  +bm: Nat, +a: M.U256, +b: M.U256,
+  pas: {M.u256_valid(1n+bm, a) == True{} : Bool} & {M.u256_valid(1n+bm, a) == True{} : Bool},
+  pbs: {M.u256_valid(1n+bm, b) == True{} : Bool} & {M.u256_valid(1n+bm, b) == True{} : Bool}
+) -> {Nat.is_gt(M.sub_res_borrow(M.u256_sub(1n+bm, a, b)), 0n) == Nat.is_lt(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b)) : Bool}
+     & ({M.sub_res_borrow(M.u256_sub(1n+bm, a, b)) == 0n : Nat} ->
+        {M.u256_add(1n+bm, M.sub_res_val(M.u256_sub(1n+bm, a, b)), b) == M.AddOut{a, 0n} : M.AddRes}):
+  (ha1, ha2) = pas
+  (hb1, hb2) = pbs
+  (u256_underflow_go(bm, a, b, u256_sub_spec(bm, a, b, ha1, hb1)),
+   hno => sub_cancel_go1(bm, a, b,
+     eq_dup(Bool, M.u256_valid(1n+bm, a), True{}, ha2),
+     eq_dup(Bool, M.u256_valid(1n+bm, b), True{}, hb2),
+     hno))
+
+def Laws.u256_underflow_detected(bm, a, b, ha, hb):
+  u256_sub_uf_cancel_go(bm, a, b,
+    eq_dup(Bool, M.u256_valid(1n+bm, a), True{}, ha),
+    eq_dup(Bool, M.u256_valid(1n+bm, b), True{}, hb))
+
+# Law 3 helper: no-carry add/sub cancellation
 def cancel_from_eq(
   +bm: Nat, +a: M.U256, +diff: M.U256, +br: Nat,
   ha: {M.u256_valid(1n+bm, a) == True{} : Bool},
@@ -1391,14 +1512,29 @@ def cancel_go1(
   (hb1, hb2) = pbs
   cancel_go2(bm, a, b, ha2, hb2, hno, u256_add_spec(bm, a, b, ha1, hb1))
 
-def Laws.u256_add_sub_cancel(bm, a, b, ha, hb, hno):
-  cancel_go1(bm, a, b,
+def u256_add_ov_cancel_go(
+  +bm: Nat, +a: M.U256, +b: M.U256,
+  pas: {M.u256_valid(1n+bm, a) == True{} : Bool} & {M.u256_valid(1n+bm, a) == True{} : Bool},
+  pbs: {M.u256_valid(1n+bm, b) == True{} : Bool} & {M.u256_valid(1n+bm, b) == True{} : Bool}
+) -> {Nat.is_gt(M.add_res_carry(M.u256_add(1n+bm, a, b)), 0n) ==
+      Nat.is_le(M.u256_radix4(1n+bm), Nat.add(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b))) : Bool}
+     & ({M.add_res_carry(M.u256_add(1n+bm, a, b)) == 0n : Nat} ->
+        {M.u256_sub(1n+bm, M.add_res_val(M.u256_add(1n+bm, a, b)), b) == M.SubOut{a, 0n} : M.SubRes}):
+  (ha1, ha2) = pas
+  (hb1, hb2) = pbs
+  (u256_overflow_go(bm, a, b, u256_add_spec(bm, a, b, ha1, hb1)),
+   hno => cancel_go1(bm, a, b,
+     eq_dup(Bool, M.u256_valid(1n+bm, a), True{}, ha2),
+     eq_dup(Bool, M.u256_valid(1n+bm, b), True{}, hb2),
+     hno))
+
+def Laws.u256_add_overflow_and_cancel(bm, a, b, ha, hb):
+  u256_add_ov_cancel_go(bm, a, b,
     eq_dup(Bool, M.u256_valid(1n+bm, a), True{}, ha),
-    eq_dup(Bool, M.u256_valid(1n+bm, b), True{}, hb),
-    hno)
+    eq_dup(Bool, M.u256_valid(1n+bm, b), True{}, hb))
 
 # =============================================================================
-# Section 3: Laws 6, 7, 8 — ToBytes32 & ToMinimalBytes
+# Section 3: Laws 5 & 6 — ToBytes32 & ToMinimalBytes
 # =============================================================================
 
 def all_lt_app_step(
@@ -1623,7 +1759,7 @@ def Laws.bytes32_roundtrip_canonical(rm, bs, k, n):
         from_bytes_be_rev(M.to_bytes_le(k, rad, n), rad),
         from_bytes_le_to_bytes_le(k, rm, n, hlt))))
 
-# Law 7: minimal_bytes_zero_is_empty
+# Law 6: minimal_bytes_canonical
 law all_zero_app:
   for xs: List<&2, Nat>
   for ys: List<&2, Nat>
@@ -1683,10 +1819,6 @@ def strip_all_zeros(bs, hz):
     case Con{1n+p, rest}:
       Arith.absurd({Con{1n+p, rest} == Nil{} : List<&2, Nat>}, Arith.bool_false_ne_true(hz))
 
-def Laws.minimal_bytes_zero_is_empty(k, rm):
-  strip_all_zeros(M.to_bytes_be(k, 1n+rm, 0n), all_zero_rev(M.to_bytes_le(k, 1n+rm, 0n), to_bytes_le_zero_all_zero(k, rm)))
-
-# Law 8: minimal_bytes_no_leading_zero
 law strip_no_leading_zero:
   for bs: List<&2, Nat>
   {M.has_no_leading_zero(M.strip_leading_zeros(bs)) == True{} : Bool}
@@ -1714,12 +1846,14 @@ def from_bytes_be_strip(bs, rad):
     case Con{1n+_, _}:
       {==}
 
-def Laws.minimal_bytes_no_leading_zero(k, rm, n):
+def Laws.minimal_bytes_canonical(k, rm, n):
   (strip_no_leading_zero(M.to_bytes_be(k, 1n+rm, n)),
-   from_bytes_be_strip(M.to_bytes_be(k, 1n+rm, n), 1n+rm))
+   (from_bytes_be_strip(M.to_bytes_be(k, 1n+rm, n), 1n+rm),
+    strip_all_zeros(M.to_bytes_be(k, 1n+rm, 0n),
+      all_zero_rev(M.to_bytes_le(k, 1n+rm, 0n), to_bytes_le_zero_all_zero(k, rm)))))
 
 # =============================================================================
-# Section 4: Laws 9 & 10 — Bech32 ConvertBits (5<->8, pad=True)
+# Section 4: Laws 7 & 8 — Bech32 ConvertBits (5<->8, pad=True)
 # =============================================================================
 
 # Compact predecessor constants so 256/128/64/32 never duplicate Succ chains in BendTT
@@ -2439,7 +2573,7 @@ def Laws.bech32_convert_bits_5_8_roundtrip(cs, hv):
         bool_and_split(M.chunk5_valid(M.C5{b0, b1, b2, b3, b4}), M.chunks5_valid(rest), hv),
         hrest => Laws.bech32_convert_bits_5_8_roundtrip(rest, hrest))
 
-# Law 10: bech32_pad_true_extra_group_lengthens
+# Law 8: bech32_pad_true_extra_group_lengthens
 def dec_group8_len(
   +g0: Nat, +g1: Nat, +g2: Nat, +g3: Nat, +g4: Nat, +g5: Nat, +g6: Nat, +g7: Nat,
   +tail: List<&2, Nat>
@@ -2487,10 +2621,10 @@ def Laws.bech32_pad_true_extra_group_lengthens(gs, extra):
               5n+List.length(&2, Nat, M.bech32_decode_groups(rflat)), e_r))))
 
 # =============================================================================
-# Section 5: Laws 11–16 — Zenon Binary ABI
+# Section 5: Laws 9–13 — Zenon Binary ABI
 # =============================================================================
 
-# Law 11: abi_aliased_dynamic_elements_refused
+# Law 9: abi_dynamic_elements_aliasing_guard
 law bool_and_false_r:
   for a: Bool
   {Bool.and(a, False{}) == False{} : Bool}
@@ -2502,90 +2636,188 @@ def bool_and_false_r(a):
     case True{}:
       {==}
 
-law abi_aliased_go:
+law bool_and_true_r:
+  for a: Bool
+  {Bool.and(a, True{}) == a : Bool}
+
+def bool_and_true_r(a):
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+law bool_and_assoc:
+  for a: Bool
+  for b: Bool
+  for c: Bool
+  {Bool.and(Bool.and(a, b), c) == Bool.and(a, Bool.and(b, c)) : Bool}
+
+def bool_and_assoc(a, b, c):
+  match a:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+law abi_dynamic_iff_go:
   for +elems: List<&2, M.DynElem>
   for +buf_len: Nat
   for +decoded: Nat
   for hle: {Nat.is_le(decoded, buf_len) == True{} : Bool}
-  for hov: {Nat.is_lt(buf_len, Nat.add(decoded, M.sum_elem_lens(elems))) == True{} : Bool}
-  {M.abi_check_dynamic_go(elems, buf_len, decoded) == False{} : Bool}
+  {M.abi_check_dynamic_go(elems, buf_len, decoded) ==
+   Bool.and(M.all_elems_in_bounds(elems, buf_len),
+            Nat.is_le(Nat.add(decoded, M.sum_elem_lens(elems)), buf_len)) : Bool}
 
-def abi_aliased_step(
+def abi_dynamic_iff_false(
+  +buf_len: Nat, +decoded: Nat, +offset: Nat, +len: Nat, +rest: List<&2, M.DynElem>,
+  hle: {Nat.is_le(decoded, buf_len) == True{} : Bool},
+  pebud: {Nat.is_le(len, Nat.sub(buf_len, decoded)) == False{} : Bool}
+         & {Nat.is_le(len, Nat.sub(buf_len, decoded)) == False{} : Bool}
+) -> {Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.abi_budget_check(buf_len, decoded, len)),
+               M.abi_check_dynamic_go(rest, buf_len, M.abi_next_decoded(decoded, len))) ==
+      Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.all_elems_in_bounds(rest, buf_len)),
+               Nat.is_le(Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest))), buf_len)) : Bool}:
+  (ebud1, ebud2) = pebud
+  +ib = Nat.is_le(Nat.add(offset, len), buf_len)
+  +rec = M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))
+  +rest_ib = M.all_elems_in_bounds(rest, buf_len)
+  +rest_sum = M.sum_elem_lens(rest)
+  e_l1 = Equal.cong(Bool, Bool, v => Bool.and(Bool.and(ib, v), rec),
+           Nat.is_le(len, Nat.sub(buf_len, decoded)), False{}, ebud1)
+  e_l2 = Equal.cong(Bool, Bool, v => Bool.and(v, rec),
+           Bool.and(ib, False{}), False{}, bool_and_false_r(ib))
+  e_lhs = Equal.trans(Bool,
+            Bool.and(Bool.and(ib, Nat.is_le(len, Nat.sub(buf_len, decoded))), rec),
+            Bool.and(Bool.and(ib, False{}), rec), False{}, e_l1, e_l2)
+  h_sub_lt = Arith.nat_le_false_implies_lt(len, Nat.sub(buf_len, decoded), ebud2)
+  h_add_lt = Arith.nat_add_lt_compat_l(decoded, Nat.sub(buf_len, decoded), len, h_sub_lt)
+  e_dec = Arith.nat_le_add_sub(buf_len, decoded, hle)
+  h_buf_lt_dl = Equal.trans(Bool,
+                  Nat.is_lt(buf_len, Nat.add(decoded, len)),
+                  Nat.is_lt(Nat.add(decoded, Nat.sub(buf_len, decoded)), Nat.add(decoded, len)),
+                  True{},
+                  Equal.cong(Nat, Bool, v => Nat.is_lt(v, Nat.add(decoded, len)),
+                    buf_len, Nat.add(decoded, Nat.sub(buf_len, decoded)),
+                    Equal.sym(Nat, Nat.add(decoded, Nat.sub(buf_len, decoded)), buf_len, e_dec)),
+                  h_add_lt)
+  h_buf_lt_dlr = Arith.nat_lt_trans_le(buf_len, Nat.add(decoded, len), Nat.add(Nat.add(decoded, len), rest_sum),
+                   h_buf_lt_dl, Arith.nat_le_add_r(Nat.add(decoded, len), rest_sum))
+  h_buf_lt_sum = Equal.trans(Bool,
+                   Nat.is_lt(buf_len, Nat.add(decoded, Nat.add(len, rest_sum))),
+                   Nat.is_lt(buf_len, Nat.add(Nat.add(decoded, len), rest_sum)),
+                   True{},
+                   Equal.cong(Nat, Bool, v => Nat.is_lt(buf_len, v),
+                     Nat.add(decoded, Nat.add(len, rest_sum)),
+                     Nat.add(Nat.add(decoded, len), rest_sum),
+                     Equal.sym(Nat, Nat.add(Nat.add(decoded, len), rest_sum), Nat.add(decoded, Nat.add(len, rest_sum)),
+                       Arith.add_assoc(decoded, len, rest_sum))),
+                   h_buf_lt_dlr)
+  h_sum_false = Arith.nat_le_false_of_lt(buf_len, Nat.add(decoded, Nat.add(len, rest_sum)), h_buf_lt_sum)
+  e_rhs = Equal.trans(Bool,
+            Bool.and(Bool.and(ib, rest_ib), Nat.is_le(Nat.add(decoded, Nat.add(len, rest_sum)), buf_len)),
+            Bool.and(Bool.and(ib, rest_ib), False{}),
+            False{},
+            Equal.cong(Bool, Bool, v => Bool.and(Bool.and(ib, rest_ib), v),
+              Nat.is_le(Nat.add(decoded, Nat.add(len, rest_sum)), buf_len), False{}, h_sum_false),
+            bool_and_false_r(Bool.and(ib, rest_ib)))
+  Equal.trans(Bool,
+    Bool.and(Bool.and(ib, Nat.is_le(len, Nat.sub(buf_len, decoded))), rec),
+    False{},
+    Bool.and(Bool.and(ib, rest_ib), Nat.is_le(Nat.add(decoded, Nat.add(len, rest_sum)), buf_len)),
+    e_lhs,
+    Equal.sym(Bool, Bool.and(Bool.and(ib, rest_ib), Nat.is_le(Nat.add(decoded, Nat.add(len, rest_sum)), buf_len)), False{}, e_rhs))
+
+def abi_dynamic_iff_true(
+  +buf_len: Nat, +decoded: Nat, +offset: Nat, +len: Nat, +rest: List<&2, M.DynElem>,
+  hle: {Nat.is_le(decoded, buf_len) == True{} : Bool},
+  pebud: {Nat.is_le(len, Nat.sub(buf_len, decoded)) == True{} : Bool}
+         & {Nat.is_le(len, Nat.sub(buf_len, decoded)) == True{} : Bool},
+  ih: {Nat.is_le(Nat.add(decoded, len), buf_len) == True{} : Bool} ->
+      {M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len)) ==
+       Bool.and(M.all_elems_in_bounds(rest, buf_len),
+                Nat.is_le(Nat.add(Nat.add(decoded, len), M.sum_elem_lens(rest)), buf_len)) : Bool}
+) -> {Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.abi_budget_check(buf_len, decoded, len)),
+               M.abi_check_dynamic_go(rest, buf_len, M.abi_next_decoded(decoded, len))) ==
+      Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.all_elems_in_bounds(rest, buf_len)),
+               Nat.is_le(Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest))), buf_len)) : Bool}:
+  (ebud1, ebud2) = pebud
+  +ib = Nat.is_le(Nat.add(offset, len), buf_len)
+  +rec = M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))
+  +rest_ib = M.all_elems_in_bounds(rest, buf_len)
+  +rest_sum = M.sum_elem_lens(rest)
+  +sum_ok = Nat.is_le(Nat.add(decoded, Nat.add(len, rest_sum)), buf_len)
+  hle_next = Arith.nat_add_le_of_le_sub(len, decoded, buf_len, hle, ebud2)
+  e_rec0 = ih(hle_next)
+  e_rec = Equal.trans(Bool,
+            rec,
+            Bool.and(rest_ib, Nat.is_le(Nat.add(Nat.add(decoded, len), rest_sum), buf_len)),
+            Bool.and(rest_ib, sum_ok),
+            e_rec0,
+            Equal.cong(Nat, Bool, v => Bool.and(rest_ib, Nat.is_le(v, buf_len)),
+              Nat.add(Nat.add(decoded, len), rest_sum),
+              Nat.add(decoded, Nat.add(len, rest_sum)),
+              Arith.add_assoc(decoded, len, rest_sum)))
+  e_l1 = Equal.cong(Bool, Bool, v => Bool.and(Bool.and(ib, v), rec),
+           Nat.is_le(len, Nat.sub(buf_len, decoded)), True{}, ebud1)
+  e_l2 = Equal.cong(Bool, Bool, v => Bool.and(v, rec),
+           Bool.and(ib, True{}), ib, bool_and_true_r(ib))
+  e_l3 = Equal.cong(Bool, Bool, v => Bool.and(ib, v), rec, Bool.and(rest_ib, sum_ok), e_rec)
+  e_l4 = Equal.sym(Bool, Bool.and(Bool.and(ib, rest_ib), sum_ok), Bool.and(ib, Bool.and(rest_ib, sum_ok)),
+           bool_and_assoc(ib, rest_ib, sum_ok))
+  Equal.trans(Bool,
+    Bool.and(Bool.and(ib, Nat.is_le(len, Nat.sub(buf_len, decoded))), rec),
+    Bool.and(ib, Bool.and(rest_ib, sum_ok)),
+    Bool.and(Bool.and(ib, rest_ib), sum_ok),
+    Equal.trans(Bool,
+      Bool.and(Bool.and(ib, Nat.is_le(len, Nat.sub(buf_len, decoded))), rec),
+      Bool.and(ib, rec),
+      Bool.and(ib, Bool.and(rest_ib, sum_ok)),
+      Equal.trans(Bool,
+        Bool.and(Bool.and(ib, Nat.is_le(len, Nat.sub(buf_len, decoded))), rec),
+        Bool.and(Bool.and(ib, True{}), rec),
+        Bool.and(ib, rec), e_l1, e_l2),
+      e_l3),
+    e_l4)
+
+def abi_dynamic_iff_step(
   +buf_len: Nat, +decoded: Nat, +offset: Nat, +len: Nat, +rest: List<&2, M.DynElem>,
   +bud: Bool,
   hle: {Nat.is_le(decoded, buf_len) == True{} : Bool},
-  hov: {Nat.is_lt(buf_len, Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest)))) == True{} : Bool},
   ebud: {Nat.is_le(len, Nat.sub(buf_len, decoded)) == bud : Bool},
   ih: {Nat.is_le(Nat.add(decoded, len), buf_len) == True{} : Bool} ->
-      {Nat.is_lt(buf_len, Nat.add(Nat.add(decoded, len), M.sum_elem_lens(rest))) == True{} : Bool} ->
-      {M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len)) == False{} : Bool}
+      {M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len)) ==
+       Bool.and(M.all_elems_in_bounds(rest, buf_len),
+                Nat.is_le(Nat.add(Nat.add(decoded, len), M.sum_elem_lens(rest)), buf_len)) : Bool}
 ) -> {Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.abi_budget_check(buf_len, decoded, len)),
-               M.abi_check_dynamic_go(rest, buf_len, M.abi_next_decoded(decoded, len))) == False{} : Bool}:
+               M.abi_check_dynamic_go(rest, buf_len, M.abi_next_decoded(decoded, len))) ==
+      Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.all_elems_in_bounds(rest, buf_len)),
+               Nat.is_le(Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest))), buf_len)) : Bool}:
   match bud:
     case False{}:
-      e1 = Equal.cong(Bool, Bool, v => Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), v), M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))),
-             Nat.is_le(len, Nat.sub(buf_len, decoded)), False{}, ebud)
-      e2 = Equal.cong(Bool, Bool, v => Bool.and(v, M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))),
-             Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), False{}), False{},
-             bool_and_false_r(Nat.is_le(Nat.add(offset, len), buf_len)))
-      Equal.trans(Bool,
-        Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), Nat.is_le(len, Nat.sub(buf_len, decoded))), M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))),
-        Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), False{}), M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))),
-        False{}, e1, e2)
+      abi_dynamic_iff_false(buf_len, decoded, offset, len, rest, hle,
+        eq_dup(Bool, Nat.is_le(len, Nat.sub(buf_len, decoded)), False{}, ebud))
     case True{}:
-      hle_next = Arith.nat_add_le_of_le_sub(len, decoded, buf_len, hle, ebud)
-      hov_next = Equal.trans(Bool,
-                   Nat.is_lt(buf_len, Nat.add(Nat.add(decoded, len), M.sum_elem_lens(rest))),
-                   Nat.is_lt(buf_len, Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest)))),
-                   True{},
-                   Equal.cong(Nat, Bool, v => Nat.is_lt(buf_len, v),
-                     Nat.add(Nat.add(decoded, len), M.sum_elem_lens(rest)),
-                     Nat.add(decoded, Nat.add(len, M.sum_elem_lens(rest))),
-                     Arith.add_assoc(decoded, len, M.sum_elem_lens(rest))),
-                   hov)
-      e_rec = ih(hle_next, hov_next)
-      Equal.trans(Bool,
-        Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), Nat.is_le(len, Nat.sub(buf_len, decoded))), M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len))),
-        Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), Nat.is_le(len, Nat.sub(buf_len, decoded))), False{}),
-        False{},
-        Equal.cong(Bool, Bool, v => Bool.and(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), Nat.is_le(len, Nat.sub(buf_len, decoded))), v),
-          M.abi_check_dynamic_go(rest, buf_len, Nat.add(decoded, len)), False{}, e_rec),
-        bool_and_false_r(Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), Nat.is_le(len, Nat.sub(buf_len, decoded)))))
+      abi_dynamic_iff_true(buf_len, decoded, offset, len, rest, hle,
+        eq_dup(Bool, Nat.is_le(len, Nat.sub(buf_len, decoded)), True{}, ebud), ih)
 
-def abi_aliased_go(elems, buf_len, decoded, hle, hov):
+def abi_dynamic_iff_go(elems, buf_len, decoded, hle):
   match elems:
     case Nil{}:
-      h_lt = Equal.trans(Bool, Nat.is_lt(buf_len, decoded), Nat.is_lt(buf_len, Nat.add(decoded, 0n)), True{},
-               Equal.cong(Nat, Bool, v => Nat.is_lt(buf_len, v), decoded, Nat.add(decoded, 0n), Equal.sym(Nat, Nat.add(decoded, 0n), decoded, Arith.add_zero_r(decoded))),
-               hov)
-      Arith.absurd({True{} == False{} : Bool}, Arith.nat_lt_not_le(buf_len, decoded, h_lt, hle))
+      Equal.sym(Bool,
+        Nat.is_le(Nat.add(decoded, 0n), buf_len),
+        True{},
+        Equal.trans(Bool,
+          Nat.is_le(Nat.add(decoded, 0n), buf_len),
+          Nat.is_le(decoded, buf_len),
+          True{},
+          Equal.cong(Nat, Bool, v => Nat.is_le(v, buf_len), Nat.add(decoded, 0n), decoded, Arith.add_zero_r(decoded)),
+          hle))
     case M.DE{+offset, +len} <> rest:
-      abi_aliased_step(buf_len, decoded, offset, len, rest, Nat.is_le(len, Nat.sub(buf_len, decoded)), hle, hov, {==},
-        hn => ho => abi_aliased_go(rest, buf_len, Nat.add(decoded, len), hn, ho))
+      abi_dynamic_iff_step(buf_len, decoded, offset, len, rest, Nat.is_le(len, Nat.sub(buf_len, decoded)), hle, {==},
+        hn => abi_dynamic_iff_go(rest, buf_len, Nat.add(decoded, len), hn))
 
-law nat_gt_is_lt_swap:
-  for a: Nat
-  for b: Nat
-  {Nat.is_gt(a, b) == Nat.is_lt(b, a) : Bool}
-
-def nat_gt_is_lt_swap(a, b):
-  match a b:
-    case 0n 0n:
-      {==}
-    case 0n 1n+bp:
-      {==}
-    case 1n+ap 0n:
-      {==}
-    case 1n+ap 1n+bp:
-      nat_gt_is_lt_swap(ap, bp)
-
-def Laws.abi_aliased_dynamic_elements_refused(buf_len, elems, hov):
-  h_lt = Equal.trans(Bool, Nat.is_lt(buf_len, M.sum_elem_lens(elems)), Nat.is_gt(M.sum_elem_lens(elems), buf_len), True{},
-           Equal.sym(Bool, Nat.is_gt(M.sum_elem_lens(elems), buf_len), Nat.is_lt(buf_len, M.sum_elem_lens(elems)), nat_gt_is_lt_swap(M.sum_elem_lens(elems), buf_len)),
-           hov)
-  abi_aliased_go(elems, buf_len, 0n, Arith.nat_le_zero(buf_len), h_lt)
-
-# Law 12: abi_disjoint_dynamic_elements_accepted
+# Law 9 helper: disjoint in-bounds layout accepted
 law abi_disjoint_go:
   for +elems: List<&2, M.DynElem>
   for +cursor: Nat
@@ -2674,10 +2906,11 @@ def abi_disjoint_go(elems, cursor, buf_len, decoded, hdc, hdis):
         bool_and_split(Nat.is_le(cursor, offset), Bool.and(Nat.is_le(Nat.add(offset, len), buf_len), M.disjoint_layout(rest, Nat.add(offset, len), buf_len)), hdis),
         h1 => h2 => abi_disjoint_go(rest, Nat.add(offset, len), buf_len, Nat.add(decoded, len), h1, h2))
 
-def Laws.abi_disjoint_dynamic_elements_accepted(buf_len, elems, hdis):
-  abi_disjoint_go(elems, 0n, buf_len, 0n, {==}, hdis)
+def Laws.abi_dynamic_elements_aliasing_guard(buf_len, elems):
+  (abi_dynamic_iff_go(elems, buf_len, 0n, Arith.nat_le_zero(buf_len)),
+   hdis => abi_disjoint_go(elems, 0n, buf_len, 0n, {==}, hdis))
 
-# Laws 13 & 14: abi_repack_idempotent & abi_trailing_bytes_detected
+# Laws 10 & 11: abi_repack_idempotent & abi_trailing_bytes_detected
 law split_at_append:
   for xs: List<&2, Nat>
   for ys: List<&2, Nat>
@@ -2827,11 +3060,11 @@ def Laws.abi_trailing_bytes_detected(args, s0, s1, s2, s3, b, extra):
               Arith.nat_eq_add_succ_false(Nat.add(plen, 4n), elen))
   (p_clean, p_trail)
 
-# Law 15: abi_strict_bool_refuses_dirty_pad
+# Law 12: abi_strict_bool_refuses_dirty_pad
 def Laws.abi_strict_bool_refuses_dirty_pad(hi, lo, hdirty):
   Equal.cong(Bool, Maybe<&2, Bool>, ok => M.abi_decode_bool_go(ok, lo), M.all_zero(hi), False{}, hdirty)
 
-# Law 16: abi_array_dynamic_no_outer_offset
+# Law 13: abi_array_dynamic_no_outer_offset
 law abi_dyn_offsets_len:
   for +elems: List<&2, List<&2, Nat>>
   for +cursor: Nat
@@ -2852,7 +3085,7 @@ def Laws.abi_array_dynamic_no_outer_offset(e0, rest):
   (abi_dyn_offsets_len(e0 <> rest, Nat.mul(32n, 1n+List.length(&2, List<&2, Nat>, rest))), {==})
 
 # =============================================================================
-# Section 6: Laws 17 & 18 — U256 Multiplication Overflow & Amount 77-Digit Cap
+# Section 6: Laws 14 & 15 — U256 Multiplication Overflow & Amount 77-Digit Cap
 # =============================================================================
 
 # Polynomial multiplication helper: (a0 + b*A) * (b0 + b*B) == a0*b0 + b*(a0*B + A*b0 + b*(A*B))
@@ -3367,31 +3600,14 @@ def u256_mul_proof_go(
   u256_mul_fin(bm, r0, r1, r2, r3, hi_total, ab, h_valid_r,
     eq_dup(Nat, Nat.add(pv, Nat.mul(M.u256_radix4(b), hi_total)), ab, e_eq))
 
-def u256_mul_pack(
-  +bm: Nat, +a: M.U256, +b: M.U256,
-  p: {M.mul_res_overflow(M.u256_mul(1n+bm, a, b)) ==
-      Nat.is_le(M.u256_radix4(1n+bm), Nat.mul(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b))) : Bool}
-     & ({M.mul_res_overflow(M.u256_mul(1n+bm, a, b)) == False{} : Bool} ->
-        {M.u256_val(1n+bm, M.mul_res_val(M.u256_mul(1n+bm, a, b))) ==
-         Nat.mul(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b)) : Nat})
-) -> {M.mul_res_overflow(M.u256_mul(1n+bm, a, b)) ==
-      Nat.is_le(M.u256_radix4(1n+bm), Nat.mul(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b))) : Bool}
-     & ({M.mul_res_overflow(M.u256_mul(1n+bm, a, b)) == False{} : Bool} ->
-        {M.u256_val(1n+bm, M.mul_res_val(M.u256_mul(1n+bm, a, b))) ==
-         Nat.mul(M.u256_val(1n+bm, a), M.u256_val(1n+bm, b)) : Nat})
-     & {M.story_u256_mul_bytes32_abi() == True{} : Bool}:
-  (h1, h2) = p
-  (h1, (h2, {==}))
-
-def Laws.u256_mul_overflow_and_pipeline_story(bm, a, b):
+def Laws.u256_mul_exact_and_overflow(bm, a, b):
   match a b:
     case M.U4{+a0, +a1, +a2, +a3} M.U4{+b0, +b1, +b2, +b3}:
-      u256_mul_pack(bm, M.U4{a0, a1, a2, a3}, M.U4{b0, b1, b2, b3},
-        u256_mul_proof_go(bm, a0, a1, a2, a3, b0, b1, b2, b3))
+      u256_mul_proof_go(bm, a0, a1, a2, a3, b0, b1, b2, b3)
 
-# Law 18: amount_decimal_cap_and_codec_story
-def Laws.amount_decimal_cap_and_codec_story(k, extra):
+# Law 15: amount_decimal_cap_enforced
+def Laws.amount_decimal_cap_enforced(k, extra):
   (hlt =>
      Equal.trans(Bool, Nat.is_le(1n+k, 77n), Nat.is_lt(k, 77n), True{},
        Equal.sym(Bool, Nat.is_lt(k, 77n), Nat.is_le(1n+k, 77n), Arith.nat_lt_to_succ_le(k, 77n)), hlt),
-   ({==}, {==}))
+   {==})

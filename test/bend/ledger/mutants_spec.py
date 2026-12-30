@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
-"""Witnessed model mutant definitions and self-verification runner for `ledger`.
+"""Standalone mutant self-verification runner for `ledger`.
 
-Defines LEDGER_MUTANTS (16 Mutant specs matching test/bend/mutants.py's
-Mutant dataclass fields: name, rel_path, old, new, description) so
-test/bend/mutants.py can register `ledger` cleanly without conflicts.
-
-Running directly (`python3 test/bend/ledger/mutants_spec.py`) verifies:
-  1. Unmutated PROOF.bend --check-only passes (`ALL PROOFS CHECK`).
-  2. Unmutated witness.bend exits 0 and prints `True{}`.
-  3. Every one of the 16 mutants in an isolated temp directory:
-     - matches exactly 1 occurrence in `rel_path`,
-     - mutated `model.bend` itself typechecks cleanly (`ALL PROOFS CHECK`),
-     - fails PROOF.bend --check-only with `SOME PROOFS FAIL`, AND
-     - flips witness.bend cleanly from `True{}` to `False{}`.
+Loads the active `ledger` mutant specs directly from the central
+registry (`test/bend/mutants.py`) so standalone execution stays strictly
+in sync with `test/bend/run.sh`.
 """
 
 import argparse
-import dataclasses
 import os
 import shutil
 import subprocess
@@ -24,130 +14,13 @@ import sys
 import tempfile
 from typing import List, Optional, Tuple
 
+_BEND_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _BEND_DIR not in sys.path:
+    sys.path.insert(0, _BEND_DIR)
 
-@dataclasses.dataclass(frozen=True)
-class Mutant:
-    name: str
-    rel_path: str
-    old: str
-    new: str
-    description: str
+from mutants import MUTANTS, Mutant  # noqa: E402
 
-
-LEDGER_MUTANTS: List[Mutant] = [
-    Mutant(
-        name="send-does-not-debit",
-        rel_path="model.bend",
-        old="def send_debit_amount(amt: Nat) -> Nat:\n  amt",
-        new="def send_debit_amount(amt: Nat) -> Nat:\n  0n",
-        description="Send creates unreceived entry without debiting sender balance (violates value conservation)",
-    ),
-    Mutant(
-        name="send-allows-overspend",
-        rel_path="model.bend",
-        old="def send_balance_ok(bal: Nat, amt: Nat) -> Bool:\n  Nat.is_le(amt, bal)",
-        new="def send_balance_ok(bal: Nat, amt: Nat) -> Bool:\n  True{}",
-        description="Send skips balance >= amount check and permits overspending",
-    ),
-    Mutant(
-        name="send-skips-height-contig",
-        rel_path="model.bend",
-        old="def send_height_ok(h: Nat, cur_h: Nat) -> Bool:\n  Nat.is_eq(h, 1n+cur_h)",
-        new="def send_height_ok(h: Nat, cur_h: Nat) -> Bool:\n  True{}",
-        description="Send skips strict 1 + height account contiguity check",
-    ),
-    Mutant(
-        name="send-auto-confirms",
-        rel_path="model.bend",
-        old="def send_initial_confirmed() -> Bool:\n  False{}",
-        new="def send_initial_confirmed() -> Bool:\n  True{}",
-        description="Send enqueues send block as already confirmed without a momentum",
-    ),
-    Mutant(
-        name="receive-skips-height-contig",
-        rel_path="model.bend",
-        old="def recv_height_ok(h: Nat, cur_h: Nat) -> Bool:\n  Nat.is_eq(h, 1n+cur_h)",
-        new="def recv_height_ok(h: Nat, cur_h: Nat) -> Bool:\n  True{}",
-        description="Receive skips strict 1 + height account contiguity check",
-    ),
-    Mutant(
-        name="receive-allows-unconfirmed",
-        rel_path="model.bend",
-        old="def recv_check_confirmed(conf: Bool) -> Bool:\n  conf",
-        new="def recv_check_confirmed(conf: Bool) -> Bool:\n  True{}",
-        description="Receive allows claiming an unconfirmed send before momentum confirmation",
-    ),
-    Mutant(
-        name="receive-allows-double-spend",
-        rel_path="model.bend",
-        old="def recv_mark_done() -> Bool:\n  True{}",
-        new="def recv_mark_done() -> Bool:\n  False{}",
-        description="Receive fails to mark send as received, permitting double-receive",
-    ),
-    Mutant(
-        name="receive-ignores-strict-addressee",
-        rel_path="model.bend",
-        old="def recv_addressee_ok(strict: Bool, recv: Nat, to: Nat) -> Bool:\n  Bool.or(Bool.not(strict), Nat.is_eq(recv, to))",
-        new="def recv_addressee_ok(strict: Bool, recv: Nat, to: Nat) -> Bool:\n  True{}",
-        description="Receive ignores strict addressee match and lets wrong account claim send",
-    ),
-    Mutant(
-        name="mainnet-gate-allows-non-mainnet-mismatch",
-        rel_path="model.bend",
-        old="def allow_mismatch_chain_ok(chain_id: Nat) -> Bool:\n  Nat.is_eq(chain_id, 1n)",
-        new="def allow_mismatch_chain_ok(chain_id: Nat) -> Bool:\n  True{}",
-        description="Mainnet 10,109,240 receiver-mismatch exemption leaks to non-mainnet chains",
-    ),
-    Mutant(
-        name="mainnet-gate-uses-le-instead-of-lt",
-        rel_path="model.bend",
-        old="def allow_mismatch_height_ok(frontier_h: Nat, gate_h: Nat) -> Bool:\n  Nat.is_lt(frontier_h, gate_h)",
-        new="def allow_mismatch_height_ok(frontier_h: Nat, gate_h: Nat) -> Bool:\n  Nat.is_le(frontier_h, gate_h)",
-        description="Mainnet 10,109,240 gate uses <= instead of < (off-by-one at gate height)",
-    ),
-    Mutant(
-        name="momentum-credits-balance",
-        rel_path="model.bend",
-        old="def confirm_momentum_credit_bonus() -> Nat:\n  0n",
-        new="def confirm_momentum_credit_bonus() -> Nat:\n  1n",
-        description="ConfirmMomentum mints balance instead of only flipping confirmed flags",
-    ),
-    Mutant(
-        name="embedded-refund-spork-ignores-deposit",
-        rel_path="model.bend",
-        old="def emb_empty_deposit_enabled(refund_spork: Bool) -> Bool:\n  refund_spork",
-        new="def emb_empty_deposit_enabled(refund_spork: Bool) -> Bool:\n  False{}",
-        description="Post-spork contract-to-contract empty-data receive ignores deposit fast-path",
-    ),
-    Mutant(
-        name="rollback-stalls-post-spork-contract",
-        rel_path="model.bend",
-        old="def rollback_contract_transfer_enabled(refund_spork: Bool) -> Bool:\n  refund_spork",
-        new="def rollback_contract_transfer_enabled(refund_spork: Bool) -> Bool:\n  False{}",
-        description="rollbackEmbedded stalls contract-sender refund even after EmbeddedRefundSpork",
-    ),
-    Mutant(
-        name="bsearch-skips-mid-on-left",
-        rel_path="model.bend",
-        old="def bsearch_left_hi(mid: Nat) -> Nat:\n  mid",
-        new="def bsearch_left_hi(mid: Nat) -> Nat:\n  Nat.sub(mid, 1n)",
-        description="Recovery binary search shrinks right bound to mid-1 when mid is active (misses exact earliest height)",
-    ),
-    Mutant(
-        name="spork-active-at-height-one",
-        rel_path="model.bend",
-        old="def spork_height_above_one(h: Nat) -> Bool:\n  Nat.is_gt(h, 1n)",
-        new="def spork_height_above_one(h: Nat) -> Bool:\n  True{}",
-        description="Spork activation check omits height > 1 guard (spork erroneously active at height 1)",
-    ),
-    Mutant(
-        name="burn-recovery-allows-non-burn",
-        rel_path="model.bend",
-        old="def burn_recovery_selector_ok(is_token_burn: Bool) -> Bool:\n  is_token_burn",
-        new="def burn_recovery_selector_ok(is_token_burn: Bool) -> Bool:\n  True{}",
-        description="Contract receive recovery height fallback accepts non-Token.Burn() methods",
-    ),
-]
+LEDGER_MUTANTS: List[Mutant] = list(MUTANTS["ledger"])
 
 
 def resolve_bend_bin(explicit: Optional[str] = None) -> str:
@@ -204,14 +77,12 @@ def verify_all_mutants(repo_root: str, bend_bin: str) -> int:
         print(f"ERROR: bend version failed: {ver_out}", file=sys.stderr)
         return 2
 
-    # Baseline PROOF.bend
     base_p_rc, base_p_out = run_bend(bend_bin, repo_root, [f"test/bend/{suite}/PROOF.bend", "--check-only"])
     if base_p_rc != 0 or "ALL PROOFS CHECK" not in base_p_out:
         print(f"  [ERROR]  baseline PROOF.bend failed (rc={base_p_rc}):\n{base_p_out}", file=sys.stderr)
         return 2
     print(f"  [ok]     {suite} baseline PROOF.bend: ALL PROOFS CHECK")
 
-    # Baseline witness.bend
     base_w_rc, base_w_out = run_bend(bend_bin, repo_root, [f"test/bend/{suite}/witness.bend"])
     base_val = last_nonempty_line(base_w_out)
     if base_w_rc != 0 or base_val not in ("True{}", "True"):
@@ -272,7 +143,7 @@ def verify_all_mutants(repo_root: str, bend_bin: str) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Self-verify all 16 ledger witnessed mutants.")
+    parser = argparse.ArgumentParser(description="Self-verify all active ledger witnessed mutants.")
     parser.add_argument("--root", default=None, help="Repository root containing test/bend")
     parser.add_argument("--bend-bin", default=None, help="Explicit path to bend 2.0.40 binary")
     args = parser.parse_args(argv)

@@ -7,22 +7,22 @@ import (
 	"io"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/stake"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/stake"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 func seedSporkInStore(t *testing.T, ms *chain.MomentumStore, id types.Hash, name string, activated bool, enfHeight uint64) {
@@ -969,8 +969,10 @@ func TestP5_08_P5_09_LiquidityFundAndBurnZnnInVMStep5(t *testing.T) {
 			Version: 1, ChainIdentifier: 1, PreviousHash: prevMom.Hash, Height: prevMom.Height + 1, TimestampUnix: ts,
 			Content: nom.NewMomentumContent([]*nom.AccountBlock{crTx.Block}),
 		}
+		// Receives #2..#4 acknowledge m3 while the parent has advanced: delayed
+		// receives MUST re-execute at their m3 snapshot (issue #74 / LUP-225).
 		nextTx, err := mvm.ApplyMomentum(msCur, &nom.DetailedMomentum{Momentum: cand, AccountBlocks: []*nom.AccountBlock{crTx.Block}}, ApplyMomentumOptions{
-			NowUnix: ts + 5, BuildChangesHash: true,
+			NowUnix: ts + 5, BuildChangesHash: true, StoreLoader: h.mp.GetMomentumStoreAt,
 		})
 		relCur()
 		if err != nil {
@@ -1228,5 +1230,220 @@ func TestPhase2_Finding3_SupervisorSporkAtAcknowledgedHeight(t *testing.T) {
 	if err != nil || !active5 || mErr != nil || mask5 != wantMask {
 		t.Fatalf("h=5 (landed=5, enf=3): active=(%v,%v) mask=(%d,%v), want (true,nil)/(%d,nil)",
 			active5, err, mask5, mErr, wantMask)
+	}
+}
+
+// TestAuditRemoveTokenPairZeroZTS verifies V-8 parity with go-zenon across
+// mainnet-now (00111), mainnet+DP (01111), and all-sporks (11111): an
+// unprivileged account's zero-amount, zero-ZTS Bridge.RemoveTokenPair send is
+// admitted through Supervisor.ApplyBlock and MomentumVM.ApplyMomentum, then
+// cleanly rolls back with ErrPermissionDenied on ContractReceive, while
+// Bridge.SetTokenPair with zero ZTS remains rejected with ErrForbiddenParam
+// (issue #151).
+func TestAuditRemoveTokenPairZeroZTS(t *testing.T) {
+	t.Parallel()
+
+	const validTokenAddr = "0x1111111111111111111111111111111111111111"
+	rmZeroData, err := bridge.ABI().PackMethod(
+		"RemoveTokenPair",
+		bridge.NetworkClassEVM, uint32(1), types.ZeroTokenStandard, validTokenAddr,
+	)
+	if err != nil {
+		t.Fatalf("PackMethod RemoveTokenPair(ZeroZTS): %v", err)
+	}
+	setZeroData, err := bridge.ABI().PackMethod(
+		"SetTokenPair",
+		bridge.NetworkClassEVM, uint32(1), types.ZeroTokenStandard, validTokenAddr,
+		true, true, false, common.FromUint64(1), uint32(0), uint32(1), `{}`,
+	)
+	if err != nil {
+		t.Fatalf("PackMethod SetTokenPair(ZeroZTS): %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		enableDP bool
+		enablePT bool
+		wantMask uint8
+	}{
+		{
+			name:     "mask_00111_mainnet_now",
+			enableDP: false,
+			enablePT: false,
+			wantMask: common.SporkVariantKey(true, true, true, false, false),
+		},
+		{
+			name:     "mask_01111_mainnet_plus_dp",
+			enableDP: true,
+			enablePT: false,
+			wantMask: common.SporkVariantKey(true, true, true, true, false),
+		},
+		{
+			name:     "mask_11111_all_sporks",
+			enableDP: true,
+			enablePT: true,
+			wantMask: common.SporkVariantKey(true, true, true, true, true),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newSupHarness(t, nil)
+			attacker := newKP(0xe8)
+
+			h.commitGenesis(func(ms *chain.MomentumStore) {
+				seedFusedQsr(t, ms, attacker.addr, 10_000_000_000)
+			})
+			m2 := h.commitCustomMomentum(1_700_000_010, 1, 0, 0, func(ms *chain.MomentumStore) {
+				seedSporkInStore(t, ms, types.AcceleratorSpork, "Accelerator", true, 2)
+				seedSporkInStore(t, ms, types.BridgeAndLiquiditySpork, "BridgeAndLiquidity", true, 2)
+				seedSporkInStore(t, ms, types.HtlcSpork, "Htlc", true, 2)
+				if tc.enableDP {
+					seedSporkInStore(t, ms, types.DynamicPlasmaSpork, "DynamicPlasma", true, 2)
+				}
+				if tc.enablePT {
+					seedSporkInStore(t, ms, types.PtlcSpork, "Ptlc", true, 2)
+				}
+			})
+
+			// Confirm the seeded momentum store evaluates to the exact expected spork mask.
+			ms2, rel2 := h.mp.GetFrontierMomentumStore()
+			chkCtx := NewAccountVmContext(AccountVmContextConfig{
+				Address: attacker.addr, MomentumStore: ms2, Params: h.params, SporkHeight: m2.Height,
+			})
+			gotMask, mErr := chkCtx.SporkMaskErr()
+			chkCtx.Release()
+			if mErr != nil || gotMask != tc.wantMask {
+				rel2()
+				t.Fatalf("spork mask = (%05b, %v), want (%05b, nil)", gotMask, mErr, tc.wantMask)
+			}
+
+			sup := NewSupervisor(SupervisorConfig{
+				Registry:   NewFullRegistry(h.params),
+				Params:     h.params,
+				ChainCache: h.chainCache,
+			})
+			mvm := NewMomentumVM(sup)
+
+			rmSend := &nom.AccountBlock{
+				Version:              1,
+				ChainIdentifier:      1,
+				BlockType:            nom.BlockTypeUserSend,
+				Height:               1,
+				MomentumAcknowledged: m2.Identifier(),
+				Address:              attacker.addr,
+				ToAddress:            types.BridgeContract,
+				TokenStandard:        types.ZeroTokenStandard,
+				Amount:               common.ZeroUint256(),
+				Data:                 append([]byte(nil), rmZeroData...),
+			}
+			rmBasePlasma, err := pow.GetBasePlasmaForAccountBlock(rmSend, tc.wantMask)
+			if err != nil {
+				rel2()
+				t.Fatalf("GetBasePlasmaForAccountBlock(RemoveTokenPair): %v", err)
+			}
+			rmSend.FusedPlasma = rmBasePlasma
+			signAB(rmSend, attacker)
+
+			// 1. Pre-DynamicPlasmaSpork send admission accepts ZeroZTS; post-DynamicPlasmaSpork
+			//    checkSporkGatedSendRules rejects ZeroZTS with ErrForbiddenParam (#151, #167).
+			vctx1 := verifier.NewPoolContext(h.mp, h.ap, h.params)
+			sendTx, err := sup.ApplyBlock(vctx1, rmSend, ApplyOptions{External: true})
+			if tc.enableDP {
+				if !errors.Is(err, vmerr.ErrForbiddenParam) {
+					rel2()
+					t.Fatalf("ApplyBlock(RemoveTokenPair ZeroZTS) post-DP: got %v, want ErrForbiddenParam", err)
+				}
+			} else {
+				if err != nil {
+					rel2()
+					t.Fatalf("ApplyBlock(RemoveTokenPair ZeroZTS) pre-DP: got %v, want nil", err)
+				}
+				assertZeroZTSBalanceEntryInPatch(t, tc.name+"/RemoveTokenPair(ZeroZTS)", sendTx.Changes)
+			}
+
+			// 2. SetTokenPair with ZeroTokenStandard MUST always be rejected on send admission.
+			setSend := &nom.AccountBlock{
+				Version:              1,
+				ChainIdentifier:      1,
+				BlockType:            nom.BlockTypeUserSend,
+				Height:               1,
+				MomentumAcknowledged: m2.Identifier(),
+				Address:              attacker.addr,
+				ToAddress:            types.BridgeContract,
+				TokenStandard:        types.ZeroTokenStandard,
+				Amount:               common.ZeroUint256(),
+				Data:                 append([]byte(nil), setZeroData...),
+			}
+			setBasePlasma, err := pow.GetBasePlasmaForAccountBlock(setSend, tc.wantMask)
+			if err != nil {
+				rel2()
+				t.Fatalf("GetBasePlasmaForAccountBlock(SetTokenPair): %v", err)
+			}
+			setSend.FusedPlasma = setBasePlasma
+			signAB(setSend, attacker)
+			if _, err := sup.ApplyBlock(vctx1, setSend, ApplyOptions{External: true}); !errors.Is(err, vmerr.ErrForbiddenParam) {
+				rel2()
+				t.Fatalf("ApplyBlock(SetTokenPair ZeroZTS): got %v, want ErrForbiddenParam", err)
+			}
+
+			// 3. One-block momentum containing the zero-ZTS RemoveTokenPair send:
+			//    valid pre-DP, rejected with ErrForbiddenParam post-DP.
+			m3Blocks := []*nom.AccountBlock{rmSend}
+			m3Cand := &nom.Momentum{
+				Version:         1,
+				ChainIdentifier: 1,
+				PreviousHash:    m2.Hash,
+				Height:          3,
+				TimestampUnix:   1_700_000_020,
+				Content:         nom.NewMomentumContent(m3Blocks),
+			}
+			if tc.enableDP {
+				m3Cand.Version = 2
+				m3Cand.NextFusionPrice = pow.MinResourcePrice
+				m3Cand.NextWorkPrice = pow.MinResourcePrice
+			}
+			m3Tx, err := mvm.ApplyMomentum(ms2, &nom.DetailedMomentum{
+				Momentum:      m3Cand,
+				AccountBlocks: m3Blocks,
+			}, ApplyMomentumOptions{
+				NowUnix:          1_700_000_025,
+				BuildChangesHash: true,
+			})
+			rel2()
+			if tc.enableDP {
+				if !errors.Is(err, vmerr.ErrForbiddenParam) {
+					t.Fatalf("ApplyMomentum(1-block RemoveTokenPair ZeroZTS) post-DP: got %v, want ErrForbiddenParam", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ApplyMomentum(1-block RemoveTokenPair ZeroZTS) pre-DP: got %v, want nil", err)
+			}
+			signMom(m3Tx.Detailed.Momentum, h.producer)
+			if err := h.mp.AddMomentumTransaction(m3Tx); err != nil {
+				t.Fatalf("AddMomentumTransaction m3: %v", err)
+			}
+
+			// 4. Subsequent Bridge ContractReceive rolls back cleanly with ErrPermissionDenied.
+			vctx2 := verifier.NewPoolContext(h.mp, h.ap, h.params)
+			recvTx, rollbackCause, fatalErr := sup.GenerateContractReceive(
+				vctx2,
+				types.BridgeContract,
+				rmSend.Hash,
+				m3Tx.Detailed.Momentum.Identifier(),
+				nil,
+			)
+			if fatalErr != nil {
+				t.Fatalf("GenerateContractReceive fatalErr = %v, want nil", fatalErr)
+			}
+			if !errors.Is(rollbackCause, vmerr.ErrPermissionDenied) {
+				t.Fatalf("GenerateContractReceive rollbackCause = %v, want ErrPermissionDenied", rollbackCause)
+			}
+			if recvTx == nil || recvTx.Block == nil || recvTx.Block.BlockType != nom.BlockTypeContractReceive {
+				t.Fatalf("GenerateContractReceive returned unexpected tx: %+v", recvTx)
+			}
+		})
 	}
 }

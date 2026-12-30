@@ -5,8 +5,9 @@ import (
 	"errors"
 	"math"
 	"math/bits"
+	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
 )
 
 // Dynamic Plasma pricing and variable constants (spec/04 §1.2.2, spec/06 §2.1-2.2).
@@ -58,6 +59,66 @@ func DefaultPlasmaVariables() PlasmaVariables {
 		PowPlasmaTarget:         DefaultPowPlasmaTarget,
 		MaxPriceChangePercent:   DefaultMaxPriceChangePercent,
 		PriceChangeDenominator:  DefaultPriceChangeDenominator,
+	}
+}
+
+// DefaultPlasmaVariablesFromParams returns the default Dynamic Plasma controller
+// variables configured in params (or canonical spec/04 §1.2.2 defaults when
+// params is nil).
+func DefaultPlasmaVariablesFromParams(params *common.ProtocolParams) PlasmaVariables {
+	if params == nil {
+		return DefaultPlasmaVariables()
+	}
+	cfg := params.Config()
+	return PlasmaVariables{
+		MaxBasePlasmaInMomentum: cfg.DefaultMaxBasePlasmaInMomentum,
+		FusedPlasmaTarget:       cfg.DefaultFusedPlasmaTarget,
+		PowPlasmaTarget:         cfg.DefaultPowPlasmaTarget,
+		MaxPriceChangePercent:   cfg.DefaultMaxPriceChangePercent,
+		PriceChangeDenominator:  cfg.DefaultPriceChangeDenominator,
+	}
+}
+
+// Named Dynamic Plasma throughput profiles (spec/04 §1.2.2 bounds).
+const (
+	PlasmaProfileDefault = "default" // 20 TPS cap (4.2M), 5 TPS fused target (1.05M)
+	PlasmaProfileFlat    = "flat"    // 120 TPS cap (25.2M), 100 TPS fused target (21.0M)
+	PlasmaProfileStress  = "stress"  // 120 TPS cap (25.2M), 50 TPS fused target (10.5M)
+	PlasmaProfileHigh    = "high"    // 150 TPS cap (31.5M), 120 TPS fused target (25.2M)
+)
+
+// PlasmaVariablesForProfile resolves a named throughput profile ("default",
+// "flat", "stress", or "high") case-insensitively.
+func PlasmaVariablesForProfile(name string) (PlasmaVariables, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case PlasmaProfileDefault:
+		return DefaultPlasmaVariables(), true
+	case PlasmaProfileFlat:
+		return PlasmaVariables{
+			MaxBasePlasmaInMomentum: 25_200_000, // 1,200 simple sends / 10s = 120 TPS hard cap
+			FusedPlasmaTarget:       21_000_000, // 1,000 simple sends / 10s = 100 TPS target (floor price at 100 TPS)
+			PowPlasmaTarget:         1_050_000,  // 50 sends / 10s = 5 TPS target
+			MaxPriceChangePercent:   DefaultMaxPriceChangePercent,
+			PriceChangeDenominator:  DefaultPriceChangeDenominator,
+		}, true
+	case PlasmaProfileStress:
+		return PlasmaVariables{
+			MaxBasePlasmaInMomentum: 25_200_000, // 1,200 simple sends / 10s = 120 TPS hard cap
+			FusedPlasmaTarget:       10_500_000, // 500 sends / 10s = 50 TPS target (100 TPS triggers DP surges)
+			PowPlasmaTarget:         1_050_000,  // 50 sends / 10s = 5 TPS target
+			MaxPriceChangePercent:   DefaultMaxPriceChangePercent,
+			PriceChangeDenominator:  DefaultPriceChangeDenominator,
+		}, true
+	case PlasmaProfileHigh:
+		return PlasmaVariables{
+			MaxBasePlasmaInMomentum: 31_500_000, // 1,500 simple sends / 10s = 150 TPS hard cap
+			FusedPlasmaTarget:       25_200_000, // 1,200 simple sends / 10s = 120 TPS target
+			PowPlasmaTarget:         1_050_000,  // 50 sends / 10s = 5 TPS target
+			MaxPriceChangePercent:   DefaultMaxPriceChangePercent,
+			PriceChangeDenominator:  DefaultPriceChangeDenominator,
+		}, true
+	default:
+		return PlasmaVariables{}, false
 	}
 }
 
@@ -288,7 +349,9 @@ func NextResourcePrice(price, used, target uint64, vars PlasmaVariables) uint64 
 	if p1Hi > pMaxHi || (p1Hi == pMaxHi && p1Lo > pMaxLo) {
 		outHi, outLo = pMaxHi, pMaxLo
 	}
-	if outHi > 0 {
+	// Saturate at math.MaxUint64 when nextPrice exceeds uint64 (#159, matching
+	// go-zenon dp.nextResourcePrice !nextPriceBig.IsUint64()).
+	if outHi != 0 {
 		return math.MaxUint64
 	}
 	if outLo < MinResourcePrice {

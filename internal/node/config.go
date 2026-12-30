@@ -16,11 +16,12 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/switcher"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/switcher"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
 )
 
 const (
@@ -97,6 +98,7 @@ type RPCConfig struct {
 	MaxSubscriptions          int      `json:"MaxSubscriptions"`
 	MaxWSConnectionsPerIP     int      `json:"MaxWSConnectionsPerIP"`
 	MaxConcurrentHTTPRequests int      `json:"MaxConcurrentHTTPRequests"`
+	MaxConcurrentWSRequests   int      `json:"MaxConcurrentWSRequests"`
 	MaxHTTPConnections        int      `json:"MaxHTTPConnections"`
 	MaxWSConnections          int      `json:"MaxWSConnections"`
 }
@@ -136,6 +138,9 @@ func (r RPCConfig) ToServerConfig() rpc.Config {
 	if r.MaxConcurrentHTTPRequests > 0 {
 		cfg.MaxConcurrentHTTPRequest = r.MaxConcurrentHTTPRequests
 	}
+	if r.MaxConcurrentWSRequests > 0 {
+		cfg.MaxConcurrentWSRequests = r.MaxConcurrentWSRequests
+	}
 	if r.MaxHTTPConnections > 0 {
 		cfg.MaxHTTPConnections = r.MaxHTTPConnections
 	}
@@ -169,6 +174,7 @@ type Config struct {
 	GenesisFile      string          `json:"GenesisFile"`
 	Name             string          `json:"Name"`
 	LogLevel         string          `json:"LogLevel"`
+	PlasmaProfile    string          `json:"PlasmaProfile,omitempty"`
 	SharedCacheBytes int64           `json:"SharedCacheBytes,omitempty"`
 	HotCacheBytes    int64           `json:"HotCacheBytes,omitempty"`
 	Producer         *ProducerConfig `json:"Producer"`
@@ -254,6 +260,7 @@ func DefaultConfig() *Config {
 			MaxSubscriptions:          rpc.DefaultMaxSubsGlobal,
 			MaxWSConnectionsPerIP:     0,
 			MaxConcurrentHTTPRequests: rpc.DefaultMaxConcurrentHTTPRequests,
+			MaxConcurrentWSRequests:   rpc.DefaultMaxConcurrentWSRequests,
 			MaxHTTPConnections:        rpc.DefaultMaxHTTPConnections,
 			MaxWSConnections:          rpc.DefaultMaxWSConnections,
 		},
@@ -487,6 +494,11 @@ func (c *Config) Validate() error {
 	}
 	if c.SharedCacheBytes < 0 || c.HotCacheBytes < 0 {
 		return fmt.Errorf("%w: negative cache size", ErrInvalidConfig)
+	}
+	if prof := strings.TrimSpace(c.PlasmaProfile); prof != "" {
+		if _, ok := pow.PlasmaVariablesForProfile(prof); !ok {
+			return fmt.Errorf("%w: unsupported PlasmaProfile %q (want default, flat, stress, or high)", ErrInvalidConfig, c.PlasmaProfile)
+		}
 	}
 	return nil
 }

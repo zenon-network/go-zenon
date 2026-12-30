@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
-"""Witnessed model mutant definitions and self-verification runner for `escrow`.
+"""Standalone mutant self-verification runner for `escrow`.
 
-Defines ESCROW_MUTANTS (17 Mutant specs matching test/bend/mutants.py's
-Mutant dataclass fields: name, rel_path, old, new, description) so
-test/bend/mutants.py can register `escrow` cleanly without conflicts.
-
-Running directly (`python3 test/bend/escrow/mutants_spec.py`) verifies:
-  1. Unmutated PROOF.bend --check-only passes (`ALL PROOFS CHECK`).
-  2. Unmutated witness.bend exits 0 and prints `True{}`.
-  3. Every one of the 17 mutants in an isolated temp directory:
-     - matches exactly 1 occurrence in `rel_path`,
-     - mutated `model.bend` itself typechecks cleanly (`ALL PROOFS CHECK`),
-     - fails PROOF.bend --check-only with `SOME PROOFS FAIL`, AND
-     - flips witness.bend cleanly from `True{}` to `False{}`.
+Loads the active `escrow` mutant specs directly from the central
+registry (`test/bend/mutants.py`) so standalone execution stays strictly
+in sync with `test/bend/run.sh`.
 """
 
 import argparse
-import dataclasses
 import os
 import shutil
 import subprocess
@@ -24,137 +14,13 @@ import sys
 import tempfile
 from typing import List, Optional, Tuple
 
+_BEND_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+if _BEND_DIR not in sys.path:
+    sys.path.insert(0, _BEND_DIR)
 
-@dataclasses.dataclass(frozen=True)
-class Mutant:
-    name: str
-    rel_path: str
-    old: str
-    new: str
-    description: str
+from mutants import MUTANTS, Mutant  # noqa: E402
 
-
-ESCROW_MUTANTS: List[Mutant] = [
-    Mutant(
-        name="htlc-unlock-allows-at-expiry",
-        rel_path="model.bend",
-        old="def htlc_unlock_window(now: Nat, expiry: Nat) -> Bool:\n  Nat.is_lt(now, expiry)",
-        new="def htlc_unlock_window(now: Nat, expiry: Nat) -> Bool:\n  Nat.is_le(now, expiry)",
-        description="HTLC Unlock permits now == expiry instead of strict now < expiry (overlapping reclaim window)",
-    ),
-    Mutant(
-        name="htlc-unlock-keeps-entry",
-        rel_path="model.bend",
-        old="def htlc_unlock_should_delete() -> Bool:\n  True{}",
-        new="def htlc_unlock_should_delete() -> Bool:\n  False{}",
-        description="HTLC Unlock fails to delete [0x01] entry, allowing double-unlock",
-    ),
-    Mutant(
-        name="htlc-unlock-pays-sender",
-        rel_path="model.bend",
-        old="def htlc_unlock_recipient(sender: Nat, taker: Nat) -> Nat:\n  taker",
-        new="def htlc_unlock_recipient(sender: Nat, taker: Nat) -> Nat:\n  sender",
-        description="HTLC Unlock pays caller/proxy instead of HashLocked taker",
-    ),
-    Mutant(
-        name="htlc-proxy-default-denied",
-        rel_path="model.bend",
-        old="def htlc_proxy_default() -> Bool:\n  True{}",
-        new="def htlc_proxy_default() -> Bool:\n  False{}",
-        description="HTLC absent [0x02] proxy entry defaults to denied instead of allowed",
-    ),
-    Mutant(
-        name="htlc-skips-post-dp-255-gate",
-        rel_path="model.bend",
-        old="def htlc_post_dp_len_ok(dp_active: Bool, plen: Nat) -> Bool:\n  Bool.or(Bool.not(dp_active), Nat.is_le(plen, 255n))",
-        new="def htlc_post_dp_len_ok(dp_active: Bool, plen: Nat) -> Bool:\n  True{}",
-        description="HTLC Unlock skips post-DP <= 255B preimage send gate",
-    ),
-    Mutant(
-        name="htlc-reclaim-ignores-maker",
-        rel_path="model.bend",
-        old="def htlc_reclaim_maker_ok(sender: Nat, maker: Nat) -> Bool:\n  Nat.is_eq(sender, maker)",
-        new="def htlc_reclaim_maker_ok(sender: Nat, maker: Nat) -> Bool:\n  True{}",
-        description="HTLC Reclaim permits non-maker caller to reclaim entry",
-    ),
-    Mutant(
-        name="htlc-skips-hashlock-check",
-        rel_path="model.bend",
-        old="def htlc_hash_matches(preimage_hash: Nat, hash_lock: Nat) -> Bool:\n  Nat.is_eq(preimage_hash, hash_lock)",
-        new="def htlc_hash_matches(preimage_hash: Nat, hash_lock: Nat) -> Bool:\n  True{}",
-        description="HTLC Unlock skips hash(preimage) == HashLock verification",
-    ),
-    Mutant(
-        name="ptlc-allows-secp256k1-reclaim-lock",
-        rel_path="model.bend",
-        old="def ptlc_reclaim_point_type_ok(pt: Nat) -> Bool:\n  Nat.is_le(pt, 1n)",
-        new="def ptlc_reclaim_point_type_ok(pt: Nat) -> Bool:\n  Nat.is_le(pt, 2n)",
-        description="PTLC CreateWithReclaimLock permits forbidden Secp256k1Point (type 2) reclaim lock",
-    ),
-    Mutant(
-        name="ptlc-allows-zero-dest-for-secp256k1",
-        rel_path="model.bend",
-        old="def ptlc_secp256k1_requires_dest() -> Bool:\n  True{}",
-        new="def ptlc_secp256k1_requires_dest() -> Bool:\n  False{}",
-        description="PTLC Create allows ZeroAddress open destination for Secp256k1Point locks",
-    ),
-    Mutant(
-        name="ptlc-proxy-unlock-pays-sender",
-        rel_path="model.bend",
-        old="def ptlc_effective_dest(is_proxy: Bool, sender: Nat, dest: Nat) -> Nat:\n  pick_nat(is_proxy, dest, sender)",
-        new="def ptlc_effective_dest(is_proxy: Bool, sender: Nat, dest: Nat) -> Nat:\n  sender",
-        description="PTLC ProxyUnlock pays caller sender instead of explicit destination argument",
-    ),
-    Mutant(
-        name="ptlc-reclaim-skips-lock-check",
-        rel_path="model.bend",
-        old="def ptlc_reclaim_must_have_no_lock(has_lock: Bool) -> Bool:\n  Bool.not(has_lock)",
-        new="def ptlc_reclaim_must_have_no_lock(has_lock: Bool) -> Bool:\n  True{}",
-        description="PTLC Reclaim bypasses [0x02] reclaim lock signature requirement",
-    ),
-    Mutant(
-        name="ptlc-secp256k1-bad-scalar-wrong-err",
-        rel_path="model.bend",
-        old="def ptlc_scalar_err() -> EscrowErr:\n  EErrInvalidPointScalar{}",
-        new="def ptlc_scalar_err() -> EscrowErr:\n  EErrInvalidPointSignature{}",
-        description="PTLC Secp256k1 scalar failure returns ErrInvalidPointSignature instead of ErrInvalidPointScalar",
-    ),
-    Mutant(
-        name="stake-cancel-post-dp-allows-second",
-        rel_path="model.bend",
-        old="def stake_post_dp_reject_revoked(dp_active: Bool, revoke_time: Nat) -> Bool:\n  Bool.and(dp_active, Nat.is_gt(revoke_time, 0n))",
-        new="def stake_post_dp_reject_revoked(dp_active: Bool, revoke_time: Nat) -> Bool:\n  False{}",
-        description="Post-DP Stake.Cancel fails to reject already-revoked entry with ErrStakeAlreadyRevoked",
-    ),
-    Mutant(
-        name="stake-cancel-keeps-amount-nonzero",
-        rel_path="model.bend",
-        old="def stake_cancel_new_amount(old_amt: Nat) -> Nat:\n  0n",
-        new="def stake_cancel_new_amount(old_amt: Nat) -> Nat:\n  old_amt",
-        description="Stake.Cancel leaves entry amount non-zero, enabling double-payout on second cancel",
-    ),
-    Mutant(
-        name="plasma-cancel-early-before-expiry",
-        rel_path="model.bend",
-        old="def plasma_cancel_due(frontier_h: Nat, exp_h: Nat) -> Bool:\n  Nat.is_le(exp_h, frontier_h)",
-        new="def plasma_cancel_due(frontier_h: Nat, exp_h: Nat) -> Bool:\n  True{}",
-        description="Plasma.CancelFuse ignores expirationHeight and allows premature cancellation",
-    ),
-    Mutant(
-        name="plasma-cancel-keeps-zero-beneficiary",
-        rel_path="model.bend",
-        old="def ben_delete_on_zero() -> Bool:\n  True{}",
-        new="def ben_delete_on_zero() -> Bool:\n  False{}",
-        description="Plasma.CancelFuse retains zeroed [0x02] beneficiary entry instead of deleting it",
-    ),
-    Mutant(
-        name="vm-failed-call-skips-refund",
-        rel_path="model.bend",
-        old="def vm_rollback_refund_amount(sent_amt: Nat) -> Nat:\n  sent_amt",
-        new="def vm_rollback_refund_amount(sent_amt: Nat) -> Nat:\n  0n",
-        description="VM rollbackEmbedded drops caller refund on failed contract call (loses value)",
-    ),
-]
+ESCROW_MUTANTS: List[Mutant] = list(MUTANTS["escrow"])
 
 
 def resolve_bend_bin(explicit: Optional[str] = None) -> str:
@@ -211,14 +77,12 @@ def verify_all_mutants(repo_root: str, bend_bin: str) -> int:
         print(f"ERROR: bend version failed: {ver_out}", file=sys.stderr)
         return 2
 
-    # Baseline PROOF.bend
     base_p_rc, base_p_out = run_bend(bend_bin, repo_root, [f"test/bend/{suite}/PROOF.bend", "--check-only"])
     if base_p_rc != 0 or "ALL PROOFS CHECK" not in base_p_out:
         print(f"  [ERROR]  baseline PROOF.bend failed (rc={base_p_rc}):\n{base_p_out}", file=sys.stderr)
         return 2
     print(f"  [ok]     {suite} baseline PROOF.bend: ALL PROOFS CHECK")
 
-    # Baseline witness.bend
     base_w_rc, base_w_out = run_bend(bend_bin, repo_root, [f"test/bend/{suite}/witness.bend"])
     base_val = last_nonempty_line(base_w_out)
     if base_w_rc != 0 or base_val not in ("True{}", "True"):
@@ -279,7 +143,7 @@ def verify_all_mutants(repo_root: str, bend_bin: str) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Self-verify all 17 escrow witnessed mutants.")
+    parser = argparse.ArgumentParser(description="Self-verify all active escrow witnessed mutants.")
     parser.add_argument("--root", default=None, help="Repository root containing test/bend")
     parser.add_argument("--bend-bin", default=None, help="Explicit path to bend 2.0.40 binary")
     args = parser.parse_args(argv)

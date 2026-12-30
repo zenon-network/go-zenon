@@ -1,13 +1,14 @@
 package chain
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 // AccountMailbox logical key prefixes (relative to mailbox keyspace; spec/03 §4.2).
@@ -153,6 +154,9 @@ func (m *AccountMailbox) del(relKey []byte) error {
 }
 
 func (m *AccountMailbox) newIter(relLower, relUpper []byte) (storage.KVIterator, error) {
+	if relUpper != nil && (len(relUpper) == 0 || (relLower != nil && bytes.Compare(relLower, relUpper) >= 0)) {
+		return emptyIterator{}, nil
+	}
 	physLower := storage.AppendPrefixedKey(nil, m.prefix, relLower)
 	var physUpper []byte
 	if relUpper != nil {

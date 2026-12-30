@@ -11,16 +11,18 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/node"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 // Canonical devnet derivation constants from spec/08 §4.2.
@@ -87,8 +89,25 @@ func DeriveDevnetAccounts() (*wallet.KeyStore, []*wallet.KeyPair, error) {
 //   - 2 spork authority
 //   - 3, 8, 9 funded dev accounts
 func BuildDevnetGenesis(accounts []*wallet.KeyPair, genesisTs int64) (*genesis.GenesisConfig, error) {
+	return BuildDevnetGenesisWithPlasmaProfile(accounts, genesisTs, "")
+}
+
+// BuildDevnetGenesisWithPlasmaProfile builds the canonical devnet GenesisConfig
+// with optional initial PlasmaContract[0x03] Dynamic Plasma variables selected
+// by plasmaProfile ("", "default", "flat", "stress", or "high"). Non-default
+// profiles write PlasmaConfig.Variables into height-1 genesis state so every
+// node boots at 100+ TPS without issuing Plasma.SetVariables.
+func BuildDevnetGenesisWithPlasmaProfile(accounts []*wallet.KeyPair, genesisTs int64, plasmaProfile string) (*genesis.GenesisConfig, error) {
 	if len(accounts) < DevnetAccountCount {
 		return nil, fmt.Errorf("devnet-keygen: need %d accounts, got %d", DevnetAccountCount, len(accounts))
+	}
+	var plasmaVars *genesis.PlasmaVariablesGenesisInfo
+	if prof := strings.ToLower(strings.TrimSpace(plasmaProfile)); prof != "" && prof != pow.PlasmaProfileDefault {
+		v, ok := pow.PlasmaVariablesForProfile(prof)
+		if !ok {
+			return nil, fmt.Errorf("devnet-keygen: unsupported --plasma-profile %q (want default, flat, stress, or high)", plasmaProfile)
+		}
+		plasmaVars = genesis.PlasmaVariablesGenesisFromPow(v)
 	}
 	if genesisTs <= 0 {
 		genesisTs = DevnetGenesisTs
@@ -259,7 +278,8 @@ func BuildDevnetGenesis(accounts []*wallet.KeyPair, genesisTs int64) (*genesis.G
 			},
 		},
 		PlasmaConfig: &genesis.PlasmaGenesisConfig{
-			Fusions: fusions,
+			Fusions:   fusions,
+			Variables: plasmaVars,
 		},
 		SwapConfig: &genesis.SwapGenesisConfig{},
 		SporkConfig: &genesis.SporkGenesisConfig{
@@ -332,7 +352,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func generateDevnet(outDir string, force bool, bindAllRPC bool, genesisTs int64, stdout io.Writer) error {
+func generateDevnet(outDir string, force bool, bindAllRPC bool, genesisTs int64, plasmaProfile string, stdout io.Writer) error {
 	if outDir == "" {
 		outDir = "."
 	}
@@ -375,7 +395,7 @@ func generateDevnet(outDir string, force bool, bindAllRPC bool, genesisTs int64,
 		return fmt.Errorf("write devnet keyfile: %w", err)
 	}
 
-	genCfg, err := BuildDevnetGenesis(accounts, genesisTs)
+	genCfg, err := BuildDevnetGenesisWithPlasmaProfile(accounts, genesisTs, plasmaProfile)
 	if err != nil {
 		return err
 	}
@@ -490,6 +510,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	bindAllRPC := fs.Bool("bind-all-rpc", false, "bind generated node RPC servers to 0.0.0.0 with wildcard vhosts (for isolated container bridges)")
 	verifyPath := fs.String("verify-genesis", "", "verify an existing genesis.json file and print its hash")
 	genesisTs := fs.Int64("timestamp", DevnetGenesisTs, "devnet genesis Unix timestamp (seconds)")
+	plasmaProfile := fs.String("plasma-profile", pow.PlasmaProfileDefault, "initial Dynamic Plasma profile written into genesis.json (default, flat, stress, high)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -506,7 +527,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	if err := generateDevnet(*outDir, *force, *bindAllRPC, *genesisTs, stdout); err != nil {
+	if err := generateDevnet(*outDir, *force, *bindAllRPC, *genesisTs, *plasmaProfile, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}

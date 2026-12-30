@@ -137,6 +137,7 @@ func TestVersionedStoreKnownNewKeyFastPathAndStageOwned(t *testing.T) {
 	hot := NewHotStateCache(256 << 10)
 	opts := DefaultVersionedOptions()
 	opts.HotCache = hot
+	opts.KnownNewKey = IsNomKnownNewKey // nom store wiring (internal/node)
 	store, err := NewVersionedStore(probeEng, opts)
 	if err != nil {
 		t.Fatalf("NewVersionedStore: %v", err)
@@ -366,6 +367,16 @@ func TestZeroAllocHotReadPaths(t *testing.T) {
 		if err != nil || !ok || sum != 0x99 {
 			t.Fatalf("hot.ViewValue failed")
 		}
+	})
+	// Writer-side invalidation misses stay allocation-free: a Put the filter
+	// rejects and a Delete of an uncached key only probe the shard map.
+	rejected := append([]byte{0x05}, bytes.Repeat([]byte{0x42}, 32)...) // IsNomHotKey rejects
+	checkZero("HotStateCache.Put(filter-rejected miss)", func() {
+		hot.Put(rejected, val)
+	})
+	missing := append([]byte{0x08}, bytes.Repeat([]byte{0x43}, 20)...)
+	checkZero("HotStateCache.Delete(miss)", func() {
+		hot.Delete(missing)
 	})
 	checkZero("FlatOverlay.GetInto(hot hit)", func() {
 		out, ok, err := ov.GetInto(key, dst)

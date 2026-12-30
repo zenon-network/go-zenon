@@ -5,18 +5,18 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type plasmaTestCtx struct {
@@ -24,6 +24,7 @@ type plasmaTestCtx struct {
 	as       *chain.AccountStore
 	frontier *nom.Momentum
 	params   *common.ProtocolParams
+	sporks   map[types.Hash]bool
 }
 
 func newPlasmaTestCtx(height uint64, params *common.ProtocolParams) *plasmaTestCtx {
@@ -33,6 +34,7 @@ func newPlasmaTestCtx(height uint64, params *common.ProtocolParams) *plasmaTestC
 		as:       chain.NewAccountStoreOverlay(types.PlasmaContract, ov),
 		frontier: &nom.Momentum{ChainIdentifier: 1, Height: height, TimestampUnix: 1_700_000_000},
 		params:   params,
+		sporks:   make(map[types.Hash]bool),
 	}
 }
 
@@ -42,7 +44,7 @@ func (c *plasmaTestCtx) FrontierMomentum() *nom.Momentum               { return 
 func (c *plasmaTestCtx) GetBlock() *nom.AccountBlock                   { return nil }
 func (c *plasmaTestCtx) Params() *common.ProtocolParams                { return c.params }
 func (c *plasmaTestCtx) EpochStatsProvider() engine.EpochStatsProvider { return nil }
-func (c *plasmaTestCtx) IsSporkActive(types.Hash) bool                 { return false }
+func (c *plasmaTestCtx) IsSporkActive(id types.Hash) bool              { return c.sporks[id] }
 func (c *plasmaTestCtx) SporkMask() uint8                              { return 0 }
 func (c *plasmaTestCtx) GetStorage(key []byte) ([]byte, error) {
 	v, ok, err := c.as.GetStorage(key)
@@ -191,7 +193,7 @@ func TestPlasmaFuseAndCancelFuseLifecycle(t *testing.T) {
 		t.Fatalf("ChainCache ExtractPatch rejected fusedAmount encoding: %v", err)
 	}
 
-	// CancelFuse validation & early cancel -> RevokeNotDue; wrong owner -> ErrDataNonExistent.
+	// CancelFuse validation & early cancel -> ErrRevokeNotDue; wrong owner -> ErrDataNonExistent.
 	cancelData, err := plasma.ABI().PackMethod("CancelFuse", id1)
 	if err != nil {
 		t.Fatalf("pack CancelFuse: %v", err)
@@ -203,8 +205,8 @@ func TestPlasmaFuseAndCancelFuseLifecycle(t *testing.T) {
 		t.Fatalf("non-owner CancelFuse = %v, want ErrDataNonExistent", err)
 	}
 	ctx.frontier.Height = 3699
-	if _, err := cancelM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: cancelData}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("early CancelFuse at 3699 = %v, want RevokeNotDue", err)
+	if _, err := cancelM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: cancelData}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("early CancelFuse at 3699 = %v, want ErrRevokeNotDue", err)
 	}
 
 	// CancelFuse at exact expiration height 3700 -> succeeds, deletes [0x01] AND [0x02], emits 15 QSR refund!
@@ -350,5 +352,77 @@ func TestPlasmaSetVariablesOrderBoundsAndAuthority(t *testing.T) {
 	gotVars, err := plasma.GetPlasmaVariables(ctx)
 	if err != nil || gotVars != wantVars {
 		t.Fatalf("GetPlasmaVariables = (%+v, %v), want %+v", gotVars, err, wantVars)
+	}
+}
+
+func TestPlasmaFuseOverflowPolicy(t *testing.T) {
+	t.Parallel()
+
+	params := common.AlphanetParams()
+	c := plasma.NewContract(params, true)
+	fuseM, _ := c.GetMethod(plasma.SelectorFuse)
+	user := types.Address{0x00, 0x51}
+	beneficiary := types.Address{0x00, 0x52}
+	fuseData, err := plasma.ABI().PackMethod("Fuse", beneficiary)
+	if err != nil {
+		t.Fatalf("PackMethod Fuse: %v", err)
+	}
+	fuseAmt := params.Config().FuseMinAmount
+	maxU := common.MaxUint256()
+
+	// Both pre- and post-DynamicPlasmaSpork, Fuse wraps mod 2^256 (matching go-zenon PR #359).
+	for _, hardened := range []bool{false, true} {
+		ctx := newPlasmaTestCtx(100, params)
+		if hardened {
+			ctx.sporks[types.DynamicPlasmaSpork] = true
+		}
+		if err := plasma.SaveFusedAmount(ctx, beneficiary, maxU); err != nil {
+			t.Fatalf("SaveFusedAmount(hardened=%v): %v", hardened, err)
+		}
+		if _, err := fuseM.ReceiveBlock(ctx, &nom.AccountBlock{
+			Hash:          types.Hash{0xaa},
+			Address:       user,
+			TokenStandard: types.QsrTokenStandard,
+			Amount:        fuseAmt,
+			Data:          fuseData,
+		}); err != nil {
+			t.Fatalf("Plasma.Fuse overflow (hardened=%v) = %v, want wrap nil", hardened, err)
+		}
+		wantWrapped, _ := maxU.Add(fuseAmt)
+		got, err := plasma.GetFusedAmount(ctx, beneficiary)
+		if err != nil || got != wantWrapped {
+			t.Fatalf("fused amount (hardened=%v) = (%s, %v), want %s", hardened, got, err, wantWrapped)
+		}
+
+		// Exact 2^256 wrap: curFused + fuseAmt == 2^256 (0 mod 2^256).
+		// go-zenon Fuse ALWAYS writes [0x02]||beneficiary as 32 zero bytes (never deletes).
+		exactComplement, _ := common.ZeroUint256().Sub(fuseAmt)
+		ctxZero := newPlasmaTestCtx(100, params)
+		if hardened {
+			ctxZero.sporks[types.DynamicPlasmaSpork] = true
+		}
+		if err := plasma.SaveFusedAmount(ctxZero, beneficiary, exactComplement); err != nil {
+			t.Fatalf("SaveFusedAmount(exact2^256, hardened=%v): %v", hardened, err)
+		}
+		if _, err := fuseM.ReceiveBlock(ctxZero, &nom.AccountBlock{
+			Hash:          types.Hash{0xbb},
+			Address:       user,
+			TokenStandard: types.QsrTokenStandard,
+			Amount:        fuseAmt,
+			Data:          fuseData,
+		}); err != nil {
+			t.Fatalf("Plasma.Fuse exact 2^256 (hardened=%v) = %v, want nil", hardened, err)
+		}
+		k02 := plasma.FusedAmountKey(beneficiary)
+		raw, ok, err := ctxZero.as.GetStorage(k02[:])
+		if err != nil || !ok {
+			t.Fatalf("exact 2^256 Fuse must write [0x02]||beneficiary (not delete): ok=%v err=%v", ok, err)
+		}
+		if !bytes.Equal(raw, make([]byte, 32)) {
+			t.Fatalf("exact 2^256 Fuse stored %x, want 32 zero bytes", raw)
+		}
+		if gotZero, err := plasma.GetFusedAmount(ctxZero, beneficiary); err != nil || !gotZero.IsZero() {
+			t.Fatalf("GetFusedAmount after exact 2^256 wrap = (%s, %v), want 0", gotZero, err)
+		}
 	}
 }

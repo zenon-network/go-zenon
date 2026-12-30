@@ -15,13 +15,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 const (
@@ -188,18 +188,7 @@ func (n *ValidatorNode) WriteConfig(genesisPath string, seeders, bootstrapPeers 
 			"KeyFilePath": n.ProducerKeyfileName,
 			"Password":    KeyfilePassword,
 		},
-		"RPC": map[string]any{
-			"EnableHTTP":       true,
-			"EnableWS":         true,
-			"HTTPHost":         "127.0.0.1",
-			"HTTPPort":         n.HTTPPort,
-			"WSHost":           "127.0.0.1",
-			"WSPort":           n.WSPort,
-			"Endpoints":        []string{},
-			"HTTPCors":         []string{"*"},
-			"HTTPVirtualHosts": []string{"*"},
-			"WSOrigins":        []string{"*"},
-		},
+		"RPC": localOnlyRPCConfig(n.HTTPPort, n.WSPort, true),
 		"Net": netCfg,
 	}
 	raw, err := json.MarshalIndent(cfg, "", "  ")
@@ -207,6 +196,43 @@ func (n *ValidatorNode) WriteConfig(genesisPath string, seeders, bootstrapPeers 
 		return err
 	}
 	return os.WriteFile(filepath.Join(n.DataDir, "config.json"), raw, 0o644)
+}
+
+// localOnlyRPCConfig returns the "RPC" section of every node config the fuzzer
+// writes (validators and cold-sync nodes, for go-zenon, go-zenon-v1 and
+// zenon-rs alike).
+//
+// Loopback listeners are still reachable from any web page open in a browser on
+// the fuzzer host, so the browser-facing access lists are always written
+// explicitly (LUP-132, #5). Omitting them is not enough: upstream go-zenon
+// master defaults HTTPCors and WSOrigins to ["*"].
+//
+//   - HTTPCors []: no CORS headers, so a browser cannot read responses
+//     cross-origin.
+//   - HTTPVirtualHosts ["localhost"]: IP-literal Host headers always pass the
+//     vhost check, and the fuzzer's client always sends 127.0.0.1:<port>.
+//     Other host names, such as a DNS-rebinding name, are rejected.
+//   - WSOrigins []: upgrades without an Origin header, like the fuzzer's raw
+//     WebSocket client, are accepted. Browser origins other than
+//     http://localhost and http://<hostname> are rejected.
+//
+// Writing the lists as explicit JSON [] (never omitted, never null) is the
+// fuzzer's output contract for these keys. An explicit [] replaces go-zenon
+// master's ["*"] defaults, and the generated file states the effective value
+// instead of depending on how each implementation treats an absent key or null.
+func localOnlyRPCConfig(httpPort, wsPort uint16, enableWS bool) map[string]any {
+	return map[string]any{
+		"EnableHTTP":       true,
+		"EnableWS":         enableWS,
+		"HTTPHost":         "127.0.0.1",
+		"HTTPPort":         httpPort,
+		"WSHost":           "127.0.0.1",
+		"WSPort":           wsPort,
+		"Endpoints":        []string{},
+		"HTTPCors":         []string{},
+		"HTTPVirtualHosts": []string{"localhost"},
+		"WSOrigins":        []string{},
+	}
 }
 
 func (n *ValidatorNode) Start() error {
@@ -1122,18 +1148,7 @@ func (c *MixedCluster) SpawnColdSyncNode(name string, kind NodeImpl, targetIdx i
 		"GenesisFile": c.GenesisPath,
 		"Name":        name,
 		"LogLevel":    "info",
-		"RPC": map[string]any{
-			"EnableHTTP":       true,
-			"EnableWS":         false,
-			"HTTPHost":         "127.0.0.1",
-			"HTTPPort":         httpPort,
-			"WSHost":           "127.0.0.1",
-			"WSPort":           wsPort,
-			"Endpoints":        []string{},
-			"HTTPCors":         []string{"*"},
-			"HTTPVirtualHosts": []string{"*"},
-			"WSOrigins":        []string{"*"},
-		},
+		"RPC":         localOnlyRPCConfig(httpPort, wsPort, false),
 		"Net": map[string]any{
 			"ListenHost":        "127.0.0.1",
 			"ListenPort":        p2pPort,

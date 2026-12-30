@@ -54,7 +54,8 @@ var allowedSameLayerEdges = map[string][]string{
 }
 
 // stdlibOnlySubsystems lists consensus and core internal subsystems whose
-// non-module imports MUST come exclusively from the Go standard library (spec/02 §3.2).
+// non-module imports MUST come exclusively from the Go standard library (spec/02 §3.2),
+// subject only to narrowly vetted exceptions in allowedExternalImports.
 var stdlibOnlySubsystems = map[string]bool{
 	"common":    true,
 	"crypto":    true,
@@ -66,6 +67,13 @@ var stdlibOnlySubsystems = map[string]bool{
 	"consensus": true,
 	"vm":        true,
 	"genesis":   true,
+}
+
+// allowedExternalImports lists narrowly vetted external imports allowed in
+// non-consensus subsystems. Consensus subsystems (common, crypto, types, codec,
+// nom, pow, consensus, vm, genesis) have no exceptions.
+var allowedExternalImports = map[string][]string{
+	"wallet": {"golang.org/x/crypto/argon2"}, // L2 non-consensus keyfile KDF (#188)
 }
 
 func findModuleRoot(t *testing.T) string {
@@ -170,7 +178,7 @@ func validatePackageGraph(modulePath string, pkgs []goListPkg, stdlib map[string
 	checkEdge := func(srcPkg, srcSub string, srcLayer int, dep, edgeKind string) {
 		// External (non-module) import check
 		if !strings.HasPrefix(dep, modPrefix) && dep != modulePath {
-			if stdlibOnlySubsystems[srcSub] && !stdlib[dep] {
+			if stdlibOnlySubsystems[srcSub] && !stdlib[dep] && !slices.Contains(allowedExternalImports[srcSub], dep) {
 				violations = append(violations, fmt.Sprintf(
 					"%s (%s, L%d): forbidden non-stdlib import %q in stdlib-only subsystem %q",
 					srcPkg, edgeKind, srcLayer, dep, srcSub,
@@ -340,7 +348,7 @@ func TestPackageLayerDAGAndStdlibBoundaries(t *testing.T) {
 func TestDAGValidatorCatchesViolations(t *testing.T) {
 	t.Parallel()
 
-	const mod = "github.com/0x3639/go-zenon-v1"
+	const mod = "github.com/zenon-network/go-zenon-v1"
 	stdlib := map[string]bool{
 		"bytes":   true,
 		"errors":  true,
@@ -355,6 +363,7 @@ func TestDAGValidatorCatchesViolations(t *testing.T) {
 		{ImportPath: mod + "/internal/storage", Imports: []string{mod + "/internal/types", "github.com/cockroachdb/pebble/v2"}},
 		{ImportPath: mod + "/internal/codec/rlp", Imports: []string{mod + "/internal/common"}},
 		{ImportPath: mod + "/internal/nom", Imports: []string{mod + "/internal/types", mod + "/internal/codec/rlp"}},
+		{ImportPath: mod + "/internal/wallet", Imports: []string{mod + "/internal/crypto", mod + "/internal/types", "golang.org/x/crypto/argon2"}},
 		{ImportPath: mod + "/internal/p2p/libp2p", Imports: []string{mod + "/internal/codec/rlp", "github.com/libp2p/go-libp2p"}},
 		{ImportPath: mod + "/internal/pillar", Imports: []string{mod + "/internal/nom"}, TestImports: []string{mod + "/internal/nom", "testing"}},
 		{ImportPath: mod + "/internal/rpc", Imports: []string{mod + "/internal/pillar"}, XTestImports: []string{mod + "/internal/rpc", mod + "/internal/pillar", "testing"}},
@@ -412,6 +421,31 @@ func TestDAGValidatorCatchesViolations(t *testing.T) {
 		{
 			name: "third_party_dep_in_stdlib_only_crypto",
 			pkgs: []goListPkg{{ImportPath: mod + "/internal/crypto", Imports: []string{"golang.org/x/crypto/ripemd160"}}},
+			want: "forbidden non-stdlib import",
+		},
+		{
+			name: "argon2_still_forbidden_in_consensus_crypto",
+			pkgs: []goListPkg{{ImportPath: mod + "/internal/crypto", Imports: []string{"golang.org/x/crypto/argon2"}}},
+			want: "forbidden non-stdlib import",
+		},
+		{
+			name: "unlisted_third_party_dep_in_wallet",
+			pkgs: []goListPkg{{ImportPath: mod + "/internal/wallet", Imports: []string{"github.com/stretchr/testify/require"}}},
+			want: "forbidden non-stdlib import",
+		},
+		{
+			name: "unlisted_xcrypto_sibling_in_wallet",
+			pkgs: []goListPkg{{ImportPath: mod + "/internal/wallet", Imports: []string{"golang.org/x/crypto/ssh"}}},
+			want: "forbidden non-stdlib import",
+		},
+		{
+			name: "unlisted_xcrypto_blake2b_in_wallet",
+			pkgs: []goListPkg{{ImportPath: mod + "/internal/wallet", Imports: []string{"golang.org/x/crypto/blake2b"}}},
+			want: "forbidden non-stdlib import",
+		},
+		{
+			name: "cgo_in_wallet",
+			pkgs: []goListPkg{{ImportPath: mod + "/internal/wallet", Imports: []string{"C"}}},
 			want: "forbidden non-stdlib import",
 		},
 		{

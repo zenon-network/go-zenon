@@ -9,24 +9,24 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // -----------------------------------------------------------------------------
@@ -978,12 +978,13 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 		t.Fatalf("matching external ContractReceive failed: %v", err)
 	}
 
-	// --- Test B: AutoReceiveMismatchError (Issue #239: IsValidationError == true) ---
+	// --- Test B: Issue #239 rollback mismatch (rbCause != nil -> AutoReceiveFailedGenerationMismatchError, IsValidationError == false) ---
 	badCH := txDirty.Block.Copy()
 	badCH.ChangesHash[0] ^= 0xff
 	err := func() error { _, e := sup.VerifyAndApplyContractReceive(vctx2, badCH, DefaultApplyOptions()); return e }()
-	if !errors.Is(err, vmerr.ErrAutoReceiveChangesHashMismatch) || !vmerr.IsValidationError(err) {
-		t.Fatalf("tampered ChangesHash: got %v, want validation AutoReceiveMismatchError(ChangesHash)", err)
+	var failedGenDirty *vmerr.AutoReceiveFailedGenerationMismatchError
+	if !errors.As(err, &failedGenDirty) || !errors.Is(err, vmerr.ErrPermissionDenied) || vmerr.IsValidationError(err) {
+		t.Fatalf("tampered ChangesHash on rolled-back receive: got %v, want non-validation AutoReceiveFailedGenerationMismatchError(ErrPermissionDenied)", err)
 	}
 
 	badRawH := txDirty.Block.Copy()
@@ -1000,8 +1001,8 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 	badH.Data = []byte{0, 0, 0, 0, 0, 0, 0, 1} // self-consistent Hash, matching ChangesHash, differing Data -> differing Hash!
 	badH.Hash = badH.ComputeHash()
 	err = func() error { _, e := sup.VerifyAndApplyContractReceive(vctx2, badH, DefaultApplyOptions()); return e }()
-	if !errors.Is(err, vmerr.ErrAutoReceiveHashMismatch) || !vmerr.IsValidationError(err) {
-		t.Fatalf("tampered Hash: got %v, want validation AutoReceiveMismatchError(Hash)", err)
+	if !errors.As(err, &failedGenDirty) || !errors.Is(err, vmerr.ErrPermissionDenied) || vmerr.IsValidationError(err) {
+		t.Fatalf("tampered Hash on rolled-back receive: got %v, want non-validation AutoReceiveFailedGenerationMismatchError(ErrPermissionDenied)", err)
 	}
 
 	// Commit txDirty into momentum 3 so cursor advances to 1 for Step5Fail!
@@ -1044,8 +1045,11 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 		Version: 1, ChainIdentifier: 1, PreviousHash: m3Tx.Detailed.Momentum.Hash, Height: 4, TimestampUnix: 1_700_000_030,
 		Content: nom.NewMomentumContent([]*nom.AccountBlock{txStep5.Block}),
 	}
+	// txStep5 acknowledges m2 while the parent is m3: the delayed receive MUST be
+	// re-executed at its m2 snapshot (issue #74 / LUP-225), as every production
+	// ApplyMomentum caller wires.
 	m4Tx, err := mvm.ApplyMomentum(ms3, &nom.DetailedMomentum{Momentum: m4Cand, AccountBlocks: []*nom.AccountBlock{txStep5.Block}}, ApplyMomentumOptions{
-		BuildChangesHash: true, SkipHeaderVerify: true,
+		BuildChangesHash: true, SkipHeaderVerify: true, StoreLoader: h.mp.GetMomentumStoreAt,
 	})
 	rel3()
 	if err != nil {
@@ -1072,8 +1076,9 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 		Version: 1, ChainIdentifier: 1, PreviousHash: m4Tx.Detailed.Momentum.Hash, Height: 5, TimestampUnix: 1_700_000_040,
 		Content: nom.NewMomentumContent([]*nom.AccountBlock{txUnk.Block}),
 	}
+	// txUnk acknowledges m2 while the parent is m4 (issue #74 / LUP-225).
 	m5Tx, err := mvm.ApplyMomentum(ms4, &nom.DetailedMomentum{Momentum: m5Cand, AccountBlocks: []*nom.AccountBlock{txUnk.Block}}, ApplyMomentumOptions{
-		BuildChangesHash: true, SkipHeaderVerify: true,
+		BuildChangesHash: true, SkipHeaderVerify: true, StoreLoader: h.mp.GetMomentumStoreAt,
 	})
 	rel4()
 	if err != nil {
@@ -1162,6 +1167,12 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 	}
 	if binary.BigEndian.Uint64(txDeposit.Block.Data) != 1 || len(txDeposit.Block.DescendantBlocks) != 0 {
 		t.Fatalf("expected clean deposit Data=be_u64(1) & 0 descendants, got data=%x desc=%d", txDeposit.Block.Data, len(txDeposit.Block.DescendantBlocks))
+	}
+	// On a successful receive (rbCause == nil), tampered ChangesHash returns validation AutoReceiveMismatchError!
+	badDepCH := txDeposit.Block.Copy()
+	badDepCH.ChangesHash[0] ^= 0xff
+	if _, err := sup.VerifyAndApplyContractReceive(vctx8, badDepCH, DefaultApplyOptions()); !errors.Is(err, vmerr.ErrAutoReceiveChangesHashMismatch) || !vmerr.IsValidationError(err) {
+		t.Fatalf("tampered ChangesHash on succeeded receive: got %v, want validation AutoReceiveMismatchError(ChangesHash)", err)
 	}
 }
 

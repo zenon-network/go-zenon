@@ -4,16 +4,16 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/sentinel"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/sentinel"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type sentinelTestCtx struct {
@@ -150,14 +150,14 @@ func TestSentinelRegisterRevokeAndNoReRegister(t *testing.T) {
 		t.Fatalf("duplicate Register = %v, want ErrAlreadyRegistered", err)
 	}
 
-	// Revoke window boundaries: 2_332_799 -> RevokeNotDue; 2_592_000 -> RevokeNotDue; 2_332_800 -> OK!
+	// Revoke window boundaries: 2_332_799 -> ErrRevokeNotDue; 2_592_000 -> ErrRevokeNotDue; 2_332_800 -> OK!
 	ctx.frontier.TimestampUnix = t0 + 2_332_799
-	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: revData[:]}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("Revoke at +2332799 = %v, want RevokeNotDue", err)
+	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: revData[:]}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("Revoke at +2332799 = %v, want ErrRevokeNotDue", err)
 	}
 	ctx.frontier.TimestampUnix = t0 + 2_592_000
-	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: revData[:]}); !errors.Is(err, vmerr.RevokeNotDue) {
-		t.Fatalf("Revoke at +2592000 = %v, want RevokeNotDue", err)
+	if _, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: revData[:]}); !errors.Is(err, vmerr.ErrRevokeNotDue) {
+		t.Fatalf("Revoke at +2592000 = %v, want ErrRevokeNotDue", err)
 	}
 	ctx.frontier.TimestampUnix = t0 + 2_332_800
 	revOut, err := revM.ReceiveBlock(ctx, &nom.AccountBlock{Address: owner, Data: revData[:]})

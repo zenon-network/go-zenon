@@ -1,6 +1,10 @@
 package common
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+	"math/bits"
+)
 
 // ErrInvalidProtocolParams is returned when ProtocolParamsConfig fails validation.
 var ErrInvalidProtocolParams = errors.New("invalid protocol parameters")
@@ -191,7 +195,9 @@ type ProtocolParamsConfig struct {
 // All fields are unexported so a *ProtocolParams can be shared freely across
 // goroutines without locks after construction.
 type ProtocolParams struct {
-	cfg ProtocolParamsConfig
+	cfg                ProtocolParamsConfig
+	sporkAddrBound     bool
+	communityAddrBound bool
 }
 
 // AlphanetParams constructs a fresh immutable *ProtocolParams with exact
@@ -422,7 +428,11 @@ func NewProtocolParams(cfg ProtocolParamsConfig) (*ProtocolParams, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	return &ProtocolParams{cfg: cfg}, nil
+	return &ProtocolParams{
+		cfg:                cfg,
+		sporkAddrBound:     cfg.SporkAddress != [20]byte{},
+		communityAddrBound: true,
+	}, nil
 }
 
 // Validate enforces structural and mathematical invariants on ProtocolParamsConfig.
@@ -430,11 +440,22 @@ func (c ProtocolParamsConfig) Validate() error {
 	if c.ChainIdentifier == 0 {
 		return ErrInvalidProtocolParams
 	}
+	if c.GenesisTimestampSec < 0 {
+		return fmt.Errorf("%w: GenesisTimestampSec %d must be >= 0", ErrInvalidProtocolParams, c.GenesisTimestampSec)
+	}
 	if c.BlockTimeSec == 0 || c.NodeCount == 0 || c.RandCount > c.NodeCount {
 		return ErrInvalidProtocolParams
 	}
-	if c.ElectionTickSec != c.BlockTimeSec*c.NodeCount {
-		return ErrInvalidProtocolParams
+	// ElectionTickSec is used as a divisor below, so it must be non-zero and
+	// equal the exact BlockTimeSec*NodeCount product. The product is computed
+	// in 128 bits so an overflowing pair cannot wrap onto ElectionTickSec
+	// (to zero, panicking on the modulo below, or to a small non-zero value
+	// that would otherwise be accepted) (LUP-147).
+	if c.ElectionTickSec == 0 {
+		return fmt.Errorf("%w: ElectionTickSec must be non-zero", ErrInvalidProtocolParams)
+	}
+	if hi, lo := bits.Mul64(c.BlockTimeSec, c.NodeCount); hi != 0 || lo != c.ElectionTickSec {
+		return fmt.Errorf("%w: ElectionTickSec must equal BlockTimeSec*NodeCount without overflow", ErrInvalidProtocolParams)
 	}
 	if c.EpochDurationSec == 0 || c.EpochDurationSec%c.ElectionTickSec != 0 || c.EpochDurationSec%c.BlockTimeSec != 0 {
 		return ErrInvalidProtocolParams
@@ -447,6 +468,68 @@ func (c ProtocolParamsConfig) Validate() error {
 	}
 	if c.RewardTickDurationInEpochs == 0 {
 		return ErrInvalidProtocolParams
+	}
+	// A non-positive post-DynamicPlasmaSpork batch size makes pillar, sentinel
+	// and stake Update() settle zero epochs per call, stalling reward
+	// settlement permanently (LUP-150).
+	if c.MaxRewardEpochsPerCall <= 0 {
+		return fmt.Errorf("%w: MaxRewardEpochsPerCall must be > 0, got %d",
+			ErrInvalidProtocolParams, c.MaxRewardEpochsPerCall)
+	}
+	// The momentum verifier converts this bound with uint64(MaxFutureTimestampSec);
+	// a negative value converts to a huge unsigned allowance (from 1<<63 for
+	// math.MinInt64 up to 1<<64-1 for -1), effectively neutralising the
+	// future-timestamp check. Zero is valid and means no future drift is tolerated.
+	if c.MaxFutureTimestampSec < 0 {
+		return fmt.Errorf("%w: MaxFutureTimestampSec %d must be >= 0", ErrInvalidProtocolParams, c.MaxFutureTimestampSec)
+	}
+	// The post-DP momentum size caps are signed ints, and each is consumed
+	// differently (LUP-149):
+	//   - MaxMomentumContentBytes is the only cap the verifier reads. It casts
+	//     it straight to uint64 (verifier/momentum.go), so 0 rejects every
+	//     non-empty post-DP momentum and a negative value wraps to an
+	//     effectively unlimited cap, while the producer's selector falls back
+	//     to the compile-time default for any value <= 0 (pillar/selector.go).
+	//     Producer and verifier would then enforce different limits.
+	//   - MaxDetailedMomentumWireSize is never read by the verifier; it only
+	//     sets the producer's RLP wire budget in the selector
+	//     (pillar/selector.go), which silently falls back to the compile-time
+	//     default when the value is <= 0, ignoring the configured cap.
+	// Require both to be strictly positive so the configured caps are the ones
+	// actually enforced.
+	if c.MaxMomentumContentBytes <= 0 {
+		return fmt.Errorf("%w: MaxMomentumContentBytes must be > 0, got %d",
+			ErrInvalidProtocolParams, c.MaxMomentumContentBytes)
+	}
+	if c.MaxDetailedMomentumWireSize <= 0 {
+		return fmt.Errorf("%w: MaxDetailedMomentumWireSize must be > 0, got %d",
+			ErrInvalidProtocolParams, c.MaxDetailedMomentumWireSize)
+	}
+	// Signed sizing caps must be strictly positive. Per field:
+	//   - MaxMomentumContentPreDP is converted with uint64(...) by the pre-DP
+	//     verifier (verifyMomentumContent): a negative value wraps to an
+	//     effectively unbounded cap, and zero rejects every non-empty momentum
+	//     (empty momentums still pass). The block selector ignores values <= 0
+	//     and falls back to PreDPMaxAccountBlocks (100), so a non-positive value
+	//     would also split selector and verifier.
+	//   - MaxDescendantDepth is compared directly against len(descendants) in
+	//     the VM, so a non-positive value rejects every embedded call that emits
+	//     a descendant.
+	//   - MaxUncommittedBlocksPerAccount and MaxDataLength are validated for
+	//     config consistency; their runtime paths currently use package
+	//     constants (chain.MaxUncommittedBlocksPerAccount, pow.MaxDataLength).
+	for _, f := range [...]struct {
+		name  string
+		value int
+	}{
+		{"MaxUncommittedBlocksPerAccount", c.MaxUncommittedBlocksPerAccount},
+		{"MaxDescendantDepth", c.MaxDescendantDepth},
+		{"MaxDataLength", c.MaxDataLength},
+		{"MaxMomentumContentPreDP", c.MaxMomentumContentPreDP},
+	} {
+		if f.value <= 0 {
+			return fmt.Errorf("%w: %s must be > 0, got %d", ErrInvalidProtocolParams, f.name, f.value)
+		}
 	}
 	if c.PoWDifficultyPerPlasma == 0 || c.AccountBlockBasePlasma == 0 || c.PlasmaPerFusionUnit == 0 {
 		return ErrInvalidProtocolParams
@@ -490,8 +573,40 @@ func (c ProtocolParamsConfig) Validate() error {
 	if c.SentinelLockTimeSec <= 0 || c.SentinelRevokeThresholdSec <= 0 || c.SentinelRevokeThresholdSec >= c.SentinelLockTimeSec {
 		return ErrInvalidProtocolParams
 	}
+	// Bound each ZNN share before summing: the shares are uint64, so an
+	// unbounded field could wrap the sum modulo 2^64 back to exactly 100
+	// (e.g. MaxUint64 + 101 + 0 + 0). With every share <= 100 the sum is at
+	// most 400 and cannot overflow.
+	znnShares := [...]struct {
+		name string
+		pct  uint64
+	}{
+		{"PillarDelegationZnnSharePct", c.PillarDelegationZnnSharePct},
+		{"PillarProducingZnnSharePct", c.PillarProducingZnnSharePct},
+		{"SentinelZnnSharePct", c.SentinelZnnSharePct},
+		{"LiquidityZnnSharePct", c.LiquidityZnnSharePct},
+	}
+	for _, s := range znnShares {
+		if s.pct > 100 {
+			return fmt.Errorf("%w: %s = %d exceeds 100", ErrInvalidProtocolParams, s.name, s.pct)
+		}
+	}
 	if c.PillarDelegationZnnSharePct+c.PillarProducingZnnSharePct+c.SentinelZnnSharePct+c.LiquidityZnnSharePct != 100 {
 		return ErrInvalidProtocolParams
+	}
+	// Bound each QSR share before summing: the fields are uint64, so an
+	// unchecked sum can wrap modulo 2^64 back to exactly 100 (LUP-145).
+	for _, share := range [...]struct {
+		name string
+		pct  uint64
+	}{
+		{"SentinelQsrSharePct", c.SentinelQsrSharePct},
+		{"LiquidityQsrSharePct", c.LiquidityQsrSharePct},
+		{"StakeQsrSharePct", c.StakeQsrSharePct},
+	} {
+		if share.pct > 100 {
+			return fmt.Errorf("%w: %s %d exceeds 100", ErrInvalidProtocolParams, share.name, share.pct)
+		}
 	}
 	if c.SentinelQsrSharePct+c.LiquidityQsrSharePct+c.StakeQsrSharePct != 100 {
 		return ErrInvalidProtocolParams
@@ -543,7 +658,14 @@ func (p *ProtocolParams) With(fn func(*ProtocolParamsConfig)) (*ProtocolParams, 
 	if fn != nil {
 		fn(&next)
 	}
-	return NewProtocolParams(next)
+	params, err := NewProtocolParams(next)
+	if err != nil {
+		return nil, err
+	}
+	if p.sporkAddrBound && next.SporkAddress == p.cfg.SporkAddress {
+		params.sporkAddrBound = true
+	}
+	return params, nil
 }
 
 // WithGenesis returns a new immutable *ProtocolParams bound to the given
@@ -552,8 +674,20 @@ func (p *ProtocolParams) WithGenesis(genesisTimestampSec int64, sporkAddress [20
 	next := p.cfg
 	next.GenesisTimestampSec = genesisTimestampSec
 	next.SporkAddress = sporkAddress
-	return &ProtocolParams{cfg: next}
+	return &ProtocolParams{
+		cfg:                next,
+		sporkAddrBound:     true,
+		communityAddrBound: p.communityAddrBound,
+	}
 }
+
+// HasBoundSporkAddress reports whether SporkAddress was explicitly bound via
+// WithGenesis or a non-zero ProtocolParamsConfig.SporkAddress.
+func (p *ProtocolParams) HasBoundSporkAddress() bool { return p.sporkAddrBound }
+
+// HasBoundCommunitySporkAddress reports whether CommunitySporkAddress was
+// explicitly configured via NewProtocolParams / With.
+func (p *ProtocolParams) HasBoundCommunitySporkAddress() bool { return p.communityAddrBound }
 
 // ChainIdentifier returns the chain ID (1 for Alphanet).
 func (p *ProtocolParams) ChainIdentifier() uint64 { return p.cfg.ChainIdentifier }

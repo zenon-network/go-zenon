@@ -5,9 +5,9 @@ import (
 	"encoding/binary"
 	"errors"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
 )
 
 const (
@@ -164,13 +164,6 @@ type cacheExtractor struct {
 	lookupPlasma func(addr types.Address) ([]byte, bool, error)
 	onPlasma     func(addr types.Address, minimal []byte)
 	onPrefixPut  func(pref [22]byte, height uint64)
-}
-
-func newCacheExtractor(height uint64) *cacheExtractor {
-	return &cacheExtractor{
-		height: height,
-		out:    storage.NewPatch(),
-	}
 }
 
 // classifyNomKeyInto writes the translated cache key into caller-owned dst

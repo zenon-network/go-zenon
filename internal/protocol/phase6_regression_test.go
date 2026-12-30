@@ -9,16 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 func TestPhase6_P6_01_02_03_CapacityReservationNoOrphansAndHoLNoDeadlock(t *testing.T) {
@@ -30,14 +31,8 @@ func TestPhase6_P6_01_02_03_CapacityReservationNoOrphansAndHoLNoDeadlock(t *test
 	blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 	prev := genHash
 	for h := uint64(2); h <= 1+totalNew; h++ {
-		mh := makeHash(100_000 + h)
-		dm := &nom.DetailedMomentum{
-			Momentum: &nom.Momentum{
-				Height:       h,
-				PreviousHash: prev,
-				Hash:         mh,
-			},
-		}
+		dm := authenticHeader(h, prev)
+		mh := dm.Momentum.Hash
 		hashesByNum[h] = mh
 		blocksByHash[mh] = dm
 		prev = mh
@@ -50,8 +45,7 @@ func TestPhase6_P6_01_02_03_CapacityReservationNoOrphansAndHoLNoDeadlock(t *test
 		canon         = map[types.Hash]bool{genHash: true}
 	)
 
-	var dl *protocol.Downloader
-	dl = protocol.NewDownloader(protocol.DownloaderConfig{
+	dl := protocol.NewDownloader(protocol.DownloaderConfig{
 		CurrentHead: func() (types.Hash, uint64) {
 			headMu.Lock()
 			defer headMu.Unlock()
@@ -62,7 +56,7 @@ func TestPhase6_P6_01_02_03_CapacityReservationNoOrphansAndHoLNoDeadlock(t *test
 			defer headMu.Unlock()
 			return canon[h]
 		},
-		ImportBatch: func(_ context.Context, _ p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+		ImportBatch: func(_ context.Context, _ protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
 			headMu.Lock()
 			defer headMu.Unlock()
 			for _, dm := range batch {
@@ -169,8 +163,8 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 		blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 		prev := genHash
 		for h := uint64(2); h <= 1+totalNew; h++ {
-			mh := makeHash(200_000 + h)
-			dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{Height: h, PreviousHash: prev, Hash: mh}}
+			dm := authenticHeader(h, prev)
+			mh := dm.Momentum.Hash
 			hashesByNum[h] = mh
 			blocksByHash[mh] = dm
 			prev = mh
@@ -181,8 +175,7 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 		curHsh := genHash
 		canon := map[types.Hash]bool{genHash: true}
 
-		var dl *protocol.Downloader
-		dl = protocol.NewDownloader(protocol.DownloaderConfig{
+		dl := protocol.NewDownloader(protocol.DownloaderConfig{
 			CurrentHead: func() (types.Hash, uint64) {
 				headMu.Lock()
 				defer headMu.Unlock()
@@ -193,7 +186,7 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 				defer headMu.Unlock()
 				return canon[h]
 			},
-			ImportBatch: func(_ context.Context, _ p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+			ImportBatch: func(_ context.Context, _ protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
 				headMu.Lock()
 				defer headMu.Unlock()
 				for _, dm := range batch {
@@ -257,8 +250,8 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 		blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 		prev := genHash
 		for h := uint64(2); h <= 1+totalNew; h++ {
-			mh := makeHash(250_000 + h)
-			dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{Height: h, PreviousHash: prev, Hash: mh}}
+			dm := authenticHeader(h, prev)
+			mh := dm.Momentum.Hash
 			hashesByNum[h] = mh
 			blocksByHash[mh] = dm
 			prev = mh
@@ -269,8 +262,7 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 		curHsh := genHash
 		canon := map[types.Hash]bool{genHash: true}
 
-		var dl *protocol.Downloader
-		dl = protocol.NewDownloader(protocol.DownloaderConfig{
+		dl := protocol.NewDownloader(protocol.DownloaderConfig{
 			CurrentHead: func() (types.Hash, uint64) {
 				headMu.Lock()
 				defer headMu.Unlock()
@@ -281,7 +273,7 @@ func TestPhase6_P6_04_PartialBlocksReplyImmediateTailRequeueAndSoftTTLAllHashes(
 				defer headMu.Unlock()
 				return canon[h]
 			},
-			ImportBatch: func(_ context.Context, _ p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+			ImportBatch: func(_ context.Context, _ protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
 				headMu.Lock()
 				defer headMu.Unlock()
 				for _, dm := range batch {
@@ -370,8 +362,8 @@ func TestPhase6_P6_05_DuplicateHashesDoNotDropHonestOrigin(t *testing.T) {
 	blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 	prev := genHash
 	for h := uint64(2); h <= 1+totalNew; h++ {
-		mh := makeHash(300_000 + h)
-		dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{Height: h, PreviousHash: prev, Hash: mh}}
+		dm := authenticHeader(h, prev)
+		mh := dm.Momentum.Hash
 		hashesByNum[h] = mh
 		blocksByHash[mh] = dm
 		prev = mh
@@ -382,8 +374,20 @@ func TestPhase6_P6_05_DuplicateHashesDoNotDropHonestOrigin(t *testing.T) {
 	curHsh := genHash
 	canon := map[types.Hash]bool{genHash: true}
 
-	var dl *protocol.Downloader
-	dl = protocol.NewDownloader(protocol.DownloaderConfig{
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Hold Slot 1's async block import in inFlightImportSet until Slot 2's
+	// duplicate header reply is delivered so fast schedulers cannot retire
+	// 2..129 into canon before DeliverHashes evaluates dupQueued.
+	allowImport := make(chan struct{})
+	var allowImportOnce sync.Once
+	releaseImport := func() { allowImportOnce.Do(func() { close(allowImport) }) }
+	defer releaseImport()
+
+	var sentDupOnce atomic.Bool
+
+	dl := protocol.NewDownloader(protocol.DownloaderConfig{
 		CurrentHead: func() (types.Hash, uint64) {
 			headMu.Lock()
 			defer headMu.Unlock()
@@ -394,22 +398,30 @@ func TestPhase6_P6_05_DuplicateHashesDoNotDropHonestOrigin(t *testing.T) {
 			defer headMu.Unlock()
 			return canon[h]
 		},
-		ImportBatch: func(_ context.Context, _ p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+		ImportBatch: func(impCtx context.Context, _ protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+			select {
+			case <-allowImport:
+			case <-impCtx.Done():
+				return protocol.ReorgOutcome{}, impCtx.Err()
+			}
 			headMu.Lock()
-			defer headMu.Unlock()
 			for _, dm := range batch {
 				curH = dm.Momentum.Height
 				curHsh = dm.Momentum.Hash
 				canon[curHsh] = true
 			}
-			return protocol.ReorgOutcome{Imported: len(batch), NewHeight: curH, NewHash: curHsh}, nil
+			newH, newHsh := curH, curHsh
+			headMu.Unlock()
+			if newH >= 513 && sentDupOnce.Load() {
+				cancel()
+			}
+			return protocol.ReorgOutcome{Imported: len(batch), NewHeight: newH, NewHash: newHsh}, nil
 		},
 		Clock: clk,
 	})
 
 	tipHash := hashesByNum[1+totalNew]
 	origin := &trackingSyncPeer{id: makeNodeID(7301), headHash: tipHash, headHeight: 1 + totalNew}
-	var sentDupOnce atomic.Bool
 	origin.onReqHashes = func(from, count uint64) error {
 		// On the 2nd header slot (from=514 > localHeight), first test delivering a duplicate
 		// reply containing already-queued hashes from slot 1 — must NOT drop origin!
@@ -424,6 +436,7 @@ func TestPhase6_P6_05_DuplicateHashesDoNotDropHonestOrigin(t *testing.T) {
 				dupReply[i], dupReply[j] = dupReply[j], dupReply[i]
 			}
 			dl.DeliverHashes(origin.id, dupReply)
+			releaseImport()
 			return nil
 		}
 		out := make([]types.Hash, 0, count)
@@ -450,9 +463,10 @@ func TestPhase6_P6_05_DuplicateHashesDoNotDropHonestOrigin(t *testing.T) {
 	}
 	dl.RegisterPeer(origin)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
 	err := dl.SynchroniseWith(ctx, origin)
+	if !sentDupOnce.Load() {
+		t.Fatalf("duplicate header reply was never exercised (SynchroniseWith err = %v)", err)
+	}
 	if errors.Is(err, protocol.ErrSyncOriginRejected) {
 		t.Fatalf("duplicate queued hashes falsely rejected/dropped honest origin: %v", err)
 	}
@@ -507,6 +521,8 @@ func TestPhase6_P6_08_AsyncPipelineOverlapOutsideInsertLock(t *testing.T) {
 		MomentumVM:   env.mvm,
 		Params:       env.params,
 		Clock:        env.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("pipeline.New: %v", err)
@@ -518,6 +534,8 @@ func TestPhase6_P6_08_AsyncPipelineOverlapOutsideInsertLock(t *testing.T) {
 		Pipeline:     pipe,
 		Params:       env.params,
 		Clock:        env.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("NewReorgManager: %v", err)
@@ -526,8 +544,7 @@ func TestPhase6_P6_08_AsyncPipelineOverlapOutsideInsertLock(t *testing.T) {
 	var preverifyCalls atomic.Int32
 	var importPreCalls atomic.Int32
 
-	var dl *protocol.Downloader
-	dl = protocol.NewDownloader(protocol.DownloaderConfig{
+	dl := protocol.NewDownloader(protocol.DownloaderConfig{
 		CurrentHead: func() (types.Hash, uint64) { return env.mp.Hash(), env.mp.Height() },
 		HasMomentum: func(h types.Hash) bool {
 			ms, rel := env.mp.GetFrontierMomentumStore()
@@ -538,14 +555,14 @@ func TestPhase6_P6_08_AsyncPipelineOverlapOutsideInsertLock(t *testing.T) {
 			m, err := ms.ByHash(h)
 			return err == nil && m != nil
 		},
-		ImportBatch: rm.ApplyBatch,
+		ImportBatch: rm.ApplyAttributedBatch,
 		PreverifyBatch: func(ctx context.Context, batch []*nom.DetailedMomentum) ([]*pipeline.PreverifiedDetailed, error) {
 			preverifyCalls.Add(1)
 			return pipe.Preverify(ctx, batch)
 		},
-		ImportPreverified: func(ctx context.Context, origin p2p.NodeID, pre []*pipeline.PreverifiedDetailed) (protocol.ReorgOutcome, error) {
+		ImportPreverified: func(ctx context.Context, attr protocol.BatchAttribution, pre []*pipeline.PreverifiedDetailed) (protocol.ReorgOutcome, error) {
 			importPreCalls.Add(1)
-			return rm.ApplyBatchPreverified(ctx, origin, pre)
+			return rm.ApplyAttributedBatchPreverified(ctx, attr, pre)
 		},
 		Quarantine: rm.Quarantine(),
 		Clock:      env.clock,
@@ -637,6 +654,8 @@ func TestPhase6_P4_04_NonVerdictBodyMismatchDoesNotBlacklistCanonicalHash(t *tes
 		MomentumVM:   env.mvm,
 		Params:       env.params,
 		Clock:        env.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("NewReorgManager: %v", err)
@@ -731,6 +750,8 @@ func TestPhase6_P4_04_TamperedBodyQuarantinesPeerWithoutBlacklistingHash(t *test
 		MomentumVM:   env.mvm,
 		Params:       env.params,
 		Clock:        env.clock,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		t.Fatalf("NewReorgManager: %v", err)
@@ -816,10 +837,8 @@ func TestPhase6_Finding2_SlowLocalImportDoesNotTriggerPeerStall(t *testing.T) {
 	blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 	prev := genHash
 	for h := uint64(2); h <= 1+totalNew; h++ {
-		mh := makeHash(900_000 + h)
-		dm := &nom.DetailedMomentum{
-			Momentum: &nom.Momentum{Height: h, PreviousHash: prev, Hash: mh},
-		}
+		dm := authenticHeader(h, prev)
+		mh := dm.Momentum.Hash
 		hashesByNum[h] = mh
 		blocksByHash[mh] = dm
 		prev = mh
@@ -833,7 +852,7 @@ func TestPhase6_Finding2_SlowLocalImportDoesNotTriggerPeerStall(t *testing.T) {
 
 	dl := protocol.NewDownloader(protocol.DownloaderConfig{
 		CurrentHead: func() (types.Hash, uint64) { return genHash, curH.Load() },
-		ImportBatch: func(ctx context.Context, origin p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+		ImportBatch: func(ctx context.Context, origin protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
 			if blockedOnce.CompareAndSwap(false, true) {
 				importStarted <- struct{}{}
 				select {
@@ -992,10 +1011,8 @@ func TestPhase6_BatchCapAdaptsBelow16OnSmallPartialReplies(t *testing.T) {
 	blocksByHash := make(map[types.Hash]*nom.DetailedMomentum, totalNew)
 	prev := genHash
 	for h := uint64(2); h <= 1+totalNew; h++ {
-		mh := makeHash(950_000 + h)
-		dm := &nom.DetailedMomentum{
-			Momentum: &nom.Momentum{Height: h, PreviousHash: prev, Hash: mh},
-		}
+		dm := authenticHeader(h, prev)
+		mh := dm.Momentum.Hash
 		hashesByNum[h] = mh
 		blocksByHash[mh] = dm
 		prev = mh
@@ -1005,7 +1022,7 @@ func TestPhase6_BatchCapAdaptsBelow16OnSmallPartialReplies(t *testing.T) {
 	curH.Store(1)
 	dl := protocol.NewDownloader(protocol.DownloaderConfig{
 		CurrentHead: func() (types.Hash, uint64) { return genHash, curH.Load() },
-		ImportBatch: func(ctx context.Context, origin p2p.NodeID, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
+		ImportBatch: func(ctx context.Context, origin protocol.BatchAttribution, batch []*nom.DetailedMomentum) (protocol.ReorgOutcome, error) {
 			last := batch[len(batch)-1].Momentum
 			curH.Store(last.Height)
 			return protocol.ReorgOutcome{Imported: len(batch), NewHeight: last.Height, NewHash: last.Hash}, nil
@@ -1236,15 +1253,15 @@ func TestPhase4_P4_04_StrictAllowList_V1PriceAndFutureTimestampNotBlacklisted(t 
 	}
 
 	// (a) Clock-dependent ErrMTimestampInTheFuture delivered >10s early MUST
-	// quarantine the delivering peer WITHOUT recording canonical Hash in rm.Rejected()!
+	// NOT quarantine the delivering peer NOR record canonical Hash in rm.Rejected()!
 	earlyPeer := makeNodeID(8501)
 	_, err = rm.ApplyBatch(context.Background(), earlyPeer, []*nom.DetailedMomentum{validH2})
 	var scr *protocol.SideChainRejected
-	if !errors.As(err, &scr) {
-		t.Fatalf("early future timestamp err = %v, want *SideChainRejected", err)
+	if !errors.Is(err, vmerr.ErrMTimestampInTheFuture) || errors.As(err, &scr) {
+		t.Fatalf("early future timestamp err = %v, want ErrMTimestampInTheFuture without *SideChainRejected", err)
 	}
-	if !rm.Quarantine().IsQuarantined(earlyPeer) {
-		t.Fatalf("expected earlyPeer to be quarantined")
+	if rm.Quarantine().IsQuarantined(earlyPeer) {
+		t.Fatalf("earlyPeer was quarantined for a clock-dependent verdict")
 	}
 	if rm.Rejected().Contains(validH2.Momentum.Hash) {
 		t.Fatalf("clock-dependent ErrMTimestampInTheFuture MUST NOT blacklist canonical hash %s", validH2.Momentum.Hash)

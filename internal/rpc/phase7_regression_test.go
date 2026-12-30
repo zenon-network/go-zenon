@@ -20,21 +20,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/plasma"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
 )
 
 // -----------------------------------------------------------------------------
@@ -249,12 +249,14 @@ func TestPhase7_P704_WSSubscriptionsFireStrictlyOnMomentumCommitBatched(t *testi
 		t.Fatalf("uncommitted blocks MUST NOT fire WS subscriptions, got: %s", raw)
 	}
 
-	// Commit BOTH blocks in ONE momentum -> EACH of the 4 subscriptions MUST receive
-	// exactly ONE batched notification containing BOTH blocks [s1, s2]!
+	// Commit BOTH blocks in ONE momentum -> allAccountBlocks, accountBlocksByAddress(alice),
+	// and unreceivedAccountBlocksByAddress(bob) each receive ONE batched notification
+	// containing BOTH blocks [s1, s2] (accountBlocksByAddress matches blk.Address only, matching go-zenon).
+	_ = subBob
 	env.commitMomentumWithBlocks(t, []*nom.AccountBlock{s1, s2}, 10)
 
-	got := make(map[string][]rpc.SubAccountBlockEvent, 4)
-	for i := 0; i < 4; i++ {
+	got := make(map[string][]rpc.SubAccountBlockEvent, 3)
+	for i := 0; i < 3; i++ {
 		_, raw, err := ws.readServerFrame(2 * time.Second)
 		if err != nil {
 			t.Fatalf("read batched push %d: %v", i, err)
@@ -271,7 +273,7 @@ func TestPhase7_P704_WSSubscriptionsFireStrictlyOnMomentumCommitBatched(t *testi
 		}
 		got[notif.Params.Subscription] = notif.Params.Result
 	}
-	for _, sid := range []string{subAll, subAlice, subBob, subBobUnrecv} {
+	for _, sid := range []string{subAll, subAlice, subBobUnrecv} {
 		evs := got[sid]
 		if len(evs) != 2 || evs[0].Hash != s1.Hash.String() || evs[1].Hash != s2.Hash.String() {
 			t.Fatalf("sub %s expected 1 batched notification of [s1, s2], got %+v", sid, evs)
@@ -691,8 +693,8 @@ func TestPhase7_P710_TimeChallengesEnvelopeObject(t *testing.T) {
 
 	// 2. Populated case -> {"count":1,"list":[{"MethodName":...,"ParamsHash":...,"ChallengeStartHeight":...}]}
 	p := storage.NewPatch()
-	tcRaw, _ := abi_common.CommonABI().PackVariable("timeChallengeInfo", "SetAdministrator", makeHash(888), uint64(42))
-	tck := abi_common.TimeChallengeKey("SetAdministrator")
+	tcRaw, _ := abi_common.CommonABI().PackVariable("timeChallengeInfo", "ChangeAdministrator", makeHash(888), uint64(42))
+	tck := abi_common.TimeChallengeKey("ChangeAdministrator")
 	p.Put(contractStorageKey(types.BridgeContract, tck[:]), tcRaw)
 	p.Put(contractStorageKey(types.LiquidityContract, tck[:]), tcRaw)
 
@@ -709,7 +711,7 @@ func TestPhase7_P710_TimeChallengesEnvelopeObject(t *testing.T) {
 			t.Fatalf("unmarshal %s: %v (%s)", method, err, res)
 		}
 		if envObj.Count != 1 || len(envObj.List) != 1 ||
-			envObj.List[0].MethodName != "SetAdministrator" || envObj.List[0].ChallengeStartHeight != 42 {
+			envObj.List[0].MethodName != "ChangeAdministrator" || envObj.List[0].ChallengeStartHeight != 42 {
 			t.Fatalf("%s(populated) mismatch: %+v (%s)", method, envObj, res)
 		}
 		if !strings.Contains(string(res), `"MethodName":`) || !strings.Contains(string(res), `"ParamsHash":`) || !strings.Contains(string(res), `"ChallengeStartHeight":`) {
@@ -4405,5 +4407,280 @@ func TestLiveTipRPCParityFixes(t *testing.T) {
 	}
 	if qsrEnt := acctInfo.BalanceInfo[types.QsrTokenStandard.String()]; qsrEnt == nil || common.Uint256(qsrEnt.Balance).String() != "0" {
 		t.Fatalf("getAccountInfoByAddress MUST keep real zero-balance QSR entry, got %s", res)
+	}
+}
+
+type failingTokenGetStorageCtx struct {
+	abi_common.VmContext
+	failErr error
+}
+
+func (f *failingTokenGetStorageCtx) GetStorage(key []byte) ([]byte, error) {
+	if f.GetAccountStore().Address() == types.TokenContract {
+		return nil, f.failErr
+	}
+	return f.VmContext.GetStorage(key)
+}
+
+func TestPhase7_GetAccountInfoPropagatesTokenReadError(t *testing.T) {
+	alice := makeKey(91)
+	env := newRPCTestEnv(t, []testKey{alice}, nil)
+	defer env.close()
+
+	readErr := fmt.Errorf("injected token storage I/O failure")
+	rpc.SetVmContextWrapper(&env.backend, func(inner abi_common.VmContext) abi_common.VmContext {
+		return &failingTokenGetStorageCtx{VmContext: inner, failErr: readErr}
+	})
+
+	srv := rpc.NewServer(rpc.DefaultConfig(), env.backend)
+	d := srv.Dispatcher()
+
+	res, rpcErr := callRPC(t, d, "ledger.getAccountInfoByAddress", []any{alice.addr.String()})
+	if rpcErr == nil {
+		t.Fatalf("getAccountInfoByAddress succeeded with %s on token storage error, want RPC error", res)
+	}
+	if !strings.Contains(rpcErr.Message, readErr.Error()) {
+		t.Fatalf("getAccountInfoByAddress error = %q, want %q", rpcErr.Message, readErr.Error())
+	}
+}
+
+type injectPendingOnPillarIterCtx struct {
+	abi_common.VmContext
+	inject func()
+	once   *sync.Once
+}
+
+func (w *injectPendingOnPillarIterCtx) NewStorageIter(prefix []byte) (storage.KVIterator, error) {
+	if w.GetAccountStore().Address() == types.PillarContract && w.once != nil {
+		w.once.Do(w.inject)
+	}
+	return w.VmContext.NewStorageIter(prefix)
+}
+
+func TestPhase7_PillarRankingCacheExcludesConcurrentUncommittedPillar(t *testing.T) {
+	ownerA := makeKey(92)
+	ownerB := makeKey(93)
+	prodA := makeKey(94)
+	prodB := makeKey(95)
+
+	p := storage.NewPatch()
+	rawA, _ := pillar.ABI().PackVariable("pillarInfo",
+		"CommittedPillar", prodA.addr, ownerA.addr, ownerA.addr,
+		common.FromUint64(15000_00000000), int64(1700000000), int64(0),
+		uint8(10), uint8(20), pillar.PillarTypeNormal)
+	kA := pillar.PillarInfoKey("CommittedPillar")
+	p.Put(contractStorageKey(types.PillarContract, kA[:]), rawA)
+
+	env := newRPCTestEnv(t, []testKey{ownerA, ownerB}, p)
+	defer env.close()
+
+	// Build an uncommitted PillarContract block that adds UncommittedPillar.
+	rawB, _ := pillar.ABI().PackVariable("pillarInfo",
+		"UncommittedPillar", prodB.addr, ownerB.addr, ownerB.addr,
+		common.FromUint64(15000_00000000), int64(1700000010), int64(0),
+		uint8(10), uint8(20), pillar.PillarTypeNormal)
+	kB := pillar.PillarInfoKey("UncommittedPillar")
+	pendingPatch := storage.NewPatch()
+	pendingPatch.Put(append([]byte{chain.PrefixAccountContractStorage}, kB[:]...), rawB)
+	pendingBlk := &nom.AccountBlock{
+		Version:         1,
+		ChainIdentifier: 1,
+		BlockType:       nom.BlockTypeContractReceive,
+		Address:         types.PillarContract,
+		Height:          1,
+		FromBlockHash:   types.NewHash([]byte("pending-pillar-send")),
+	}
+	pendingBlk.Hash = pendingBlk.ComputeHash()
+
+	// Capture an empty snapshot before injecting UncommittedPillar so we can
+	// cleanly evict it later without advancing the canonical momentum frontier.
+	emptySnap := env.ap.BeginReorgWindow()
+	env.ap.EndReorgWindow(nil)
+
+	var once sync.Once
+	rpc.SetVmContextWrapper(&env.backend, func(inner abi_common.VmContext) abi_common.VmContext {
+		return &injectPendingOnPillarIterCtx{
+			VmContext: inner,
+			once:      &once,
+			inject: func() {
+				_ = env.ap.ForceAddAccountBlockTransaction(&chain.AccountBlockTransaction{
+					Block:   pendingBlk,
+					Changes: pendingPatch,
+				})
+			},
+		}
+	})
+
+	srv := rpc.NewServer(rpc.DefaultConfig(), env.backend)
+	d := srv.Dispatcher()
+
+	// First call enters the cacheable committed path (pool empty before call), while
+	// the hook injects UncommittedPillar concurrently. The committed cache MUST NOT
+	// observe or store UncommittedPillar.
+	res1, rpcErr := callRPC(t, d, "embedded.pillar.getAll", []any{0, 10})
+	if rpcErr != nil {
+		t.Fatalf("first getAll: %v", rpcErr)
+	}
+	if strings.Contains(string(res1), `"UncommittedPillar"`) {
+		t.Fatalf("cacheable committed ranking leaked concurrent UncommittedPillar: %s", res1)
+	}
+	if !strings.Contains(string(res1), `"CommittedPillar"`) {
+		t.Fatalf("first getAll missing CommittedPillar: %s", res1)
+	}
+
+	// While the uncommitted block IS in AccountPool:
+	//  - the cacheable committed path (includePool=false) MUST exclude UncommittedPillar
+	//    (directly testing the race fix: reverting committedContractVmContext fails here);
+	//  - the uncached pool-aware path (includePool=true) and RPC getAll MUST include it.
+	ms, rel := env.mp.GetFrontierMomentumStore()
+	committedNames, err := rpc.ComputeAllPillarsRankedNamesForTest(&env.backend, ms, false)
+	if err != nil {
+		rel()
+		t.Fatalf("ComputeAllPillarsRankedNamesForTest(includePool=false): %v", err)
+	}
+	poolNames, err := rpc.ComputeAllPillarsRankedNamesForTest(&env.backend, ms, true)
+	rel()
+	if err != nil {
+		t.Fatalf("ComputeAllPillarsRankedNamesForTest(includePool=true): %v", err)
+	}
+	if len(committedNames) != 1 || committedNames[0] != "CommittedPillar" {
+		t.Fatalf("committed ranking with pending Pillar block = %v, want [CommittedPillar]", committedNames)
+	}
+	if len(poolNames) != 2 {
+		t.Fatalf("pool-aware ranking with pending Pillar block = %v, want 2 pillars", poolNames)
+	}
+
+	res2, rpcErr := callRPC(t, d, "embedded.pillar.getAll", []any{0, 10})
+	if rpcErr != nil {
+		t.Fatalf("second getAll (with pending): %v", rpcErr)
+	}
+	if !strings.Contains(string(res2), `"UncommittedPillar"`) {
+		t.Fatalf("uncached getAll while pending present missed UncommittedPillar: %s", res2)
+	}
+
+	// Once the uncommitted block leaves AccountPool without advancing the frontier,
+	// subsequent calls hit the committed cache and MUST NOT see UncommittedPillar.
+	_ = env.ap.BeginReorgWindow()
+	env.ap.EndReorgWindow(emptySnap)
+
+	res3, rpcErr := callRPC(t, d, "embedded.pillar.getAll", []any{0, 10})
+	if rpcErr != nil {
+		t.Fatalf("third getAll (after pool cleared): %v", rpcErr)
+	}
+	if strings.Contains(string(res3), `"UncommittedPillar"`) {
+		t.Fatalf("committed ranking cache was polluted by UncommittedPillar: %s", res3)
+	}
+}
+
+type failingAccountHeightEngine struct {
+	storage.KVEngine
+	addr    types.Address
+	failErr error
+	armed   atomic.Bool
+}
+
+func (e *failingAccountHeightEngine) NewSnapshot() storage.KVSnapshot {
+	return &failingAccountHeightSnapshot{KVSnapshot: e.KVEngine.NewSnapshot(), eng: e}
+}
+
+type failingAccountHeightSnapshot struct {
+	storage.KVSnapshot
+	eng *failingAccountHeightEngine
+}
+
+func (s *failingAccountHeightSnapshot) Get(key []byte) ([]byte, io.Closer, error) {
+	if s.eng.armed.Load() && len(key) == 2+types.AddressSize+1 &&
+		key[0] == storage.PrefixFrontier &&
+		key[1] == chain.PrefixMomentumAccountStore &&
+		bytes.Equal(key[2:2+types.AddressSize], s.eng.addr[:]) &&
+		key[2+types.AddressSize] == chain.KeyFrontierIdentifier {
+		return nil, nil, s.eng.failErr
+	}
+	return s.KVSnapshot.Get(key)
+}
+
+// TestPhase7_FrontierAccountStoreOverMomentumStoreErrPropagatesReadFailure
+// verifies L1: when an account (such as TokenContract) has uncommitted entries
+// in AccountPool and reading its committed frontier identifier encounters an
+// I/O error, ledger.getAccountInfoByAddress returns an RPC error rather than
+// silently falling back to the committed store and dropping the overlay.
+func TestPhase7_FrontierAccountStoreOverMomentumStoreErrPropagatesReadFailure(t *testing.T) {
+	alice := makeKey(96)
+	readErr := fmt.Errorf("injected token frontier identifier I/O failure")
+
+	eng := &failingAccountHeightEngine{
+		KVEngine: storage.NewMemEngine(),
+		addr:     types.TokenContract,
+		failErr:  readErr,
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+	vs, err := storage.NewVersionedStore(eng, storage.DefaultVersionedOptions())
+	if err != nil {
+		t.Fatalf("NewVersionedStore: %v", err)
+	}
+	t.Cleanup(func() { _ = vs.Close() })
+
+	ap := chain.NewAccountPool(vs)
+	mp, err := chain.NewMomentumPool(chain.MomentumPoolConfig{NomStore: vs, AccountPool: ap})
+	if err != nil {
+		t.Fatalf("NewMomentumPool: %v", err)
+	}
+	t.Cleanup(func() { _ = mp.Close() })
+
+	params := common.AlphanetParams().WithGenesis(1_700_000_000, types.DefaultSporkAddress)
+	p := storage.NewPatch()
+	pref := chain.AccountStorePrefix(alice.addr)
+	balKey := append(append([]byte(nil), pref[:]...), chain.PrefixAccountBalance)
+	balKey = append(balKey, types.ZnnTokenStandard[:]...)
+	b32 := common.FromUint64(1000).ToBytes32()
+	p.Put(balKey, b32[:])
+	m1 := &nom.Momentum{
+		Version:         1,
+		ChainIdentifier: 1,
+		Height:          1,
+		TimestampUnix:   1_700_000_000,
+		ChangesHash:     p.PatchHash(),
+	}
+	m1.Hash = m1.ComputeHash()
+	if err := mp.AddMomentumTransaction(&chain.MomentumTransaction{
+		Detailed: &nom.DetailedMomentum{Momentum: m1},
+		Changes:  p,
+	}); err != nil {
+		t.Fatalf("commit M1: %v", err)
+	}
+
+	// Put an uncommitted block on TokenContract so FrontierAccountStoreOverMomentumStoreErr
+	// must read TokenContract's committed frontier identifier.
+	pendingTok := &nom.AccountBlock{
+		Version:         1,
+		ChainIdentifier: 1,
+		BlockType:       nom.BlockTypeContractReceive,
+		Address:         types.TokenContract,
+		Height:          1,
+		FromBlockHash:   types.NewHash([]byte("pending-token-issue")),
+	}
+	pendingTok.Hash = pendingTok.ComputeHash()
+	if err := ap.ForceAddAccountBlockTransaction(&chain.AccountBlockTransaction{
+		Block:   pendingTok,
+		Changes: storage.NewPatch(),
+	}); err != nil {
+		t.Fatalf("ForceAdd pendingTok: %v", err)
+	}
+
+	backend := rpc.Backend{
+		MomentumPool: mp,
+		AccountPool:  ap,
+		Params:       params,
+	}
+	srv := rpc.NewServer(rpc.DefaultConfig(), backend)
+	d := srv.Dispatcher()
+
+	eng.armed.Store(true)
+	res, rpcErr := callRPC(t, d, "ledger.getAccountInfoByAddress", []any{alice.addr.String()})
+	if rpcErr == nil {
+		t.Fatalf("getAccountInfoByAddress succeeded with %s despite TokenContract frontier identifier I/O failure", res)
+	}
+	if !strings.Contains(rpcErr.Message, readErr.Error()) {
+		t.Fatalf("getAccountInfoByAddress error = %q, want %q", rpcErr.Message, readErr.Error())
 	}
 }

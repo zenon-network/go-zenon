@@ -5,48 +5,91 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/election"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/points"
-	"github.com/0x3639/go-zenon-v1/internal/genesis"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/legacy"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/switcher"
-	"github.com/0x3639/go-zenon-v1/internal/pillar"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/rpc"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/storage/pebble"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
-	"github.com/0x3639/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/points"
+	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/legacy"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/switcher"
+	"github.com/zenon-network/go-zenon-v1/internal/pillar"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/storage/pebble"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/wallet"
 )
 
 // Default build metadata (overridable via Options or ldflags).
 const (
-	DefaultVersion = "0.0.1-v1"
-	DefaultCommit  = "clean-room"
+	DefaultVersion       = "0.0.1-v1"
+	DefaultCommit        = "clean-room"
+	plasmaProfileMetaKey = "node:plasma_profile"
 )
 
 // Node lifecycle sentinel errors.
 var (
-	ErrNodeAlreadyRunning = errors.New("node: already running")
-	ErrNodeStopped        = errors.New("node: stopped")
-	ErrMissingGenesis     = errors.New("node: genesis config or GenesisFile required for fresh data directory")
-	ErrGenesisMismatch    = errors.New("node: supplied genesis config does not match persisted height-1 genesis")
+	ErrNodeAlreadyRunning             = errors.New("node: already running")
+	ErrNodeStopped                    = errors.New("node: stopped")
+	ErrMissingGenesis                 = errors.New("node: genesis config or GenesisFile required for fresh data directory")
+	ErrMissingGenesisSporkAddress     = errors.New("node: persisted genesis spork address metadata is missing or invalid")
+	ErrGenesisMismatch                = errors.New("node: supplied genesis config does not match persisted height-1 genesis")
+	ErrAlphanetPlasmaProfileForbidden = errors.New("node: non-default PlasmaProfile is forbidden on Alphanet mainnet")
+	ErrPlasmaProfileMismatch          = errors.New("node: PlasmaProfile does not match persisted store metadata")
+	ErrPlasmaProfileConflict          = errors.New("node: non-default PlasmaProfile cannot be combined with explicit Options.Params")
 )
+
+// ResolveBuildCommit returns explicit when it is non-empty and differs from
+// DefaultCommit; otherwise it extracts the Go VCS revision embedded by
+// `go build` (12-char hex + "-dirty" when modified), falling back to
+// DefaultCommit when VCS build metadata is unavailable.
+func ResolveBuildCommit(explicit string) string {
+	trimmed := strings.TrimSpace(explicit)
+	if trimmed != "" && trimmed != DefaultCommit {
+		return trimmed
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info == nil {
+		return DefaultCommit
+	}
+	var rev string
+	var dirty bool
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = strings.TrimSpace(s.Value)
+		case "vcs.modified":
+			dirty = s.Value == "true"
+		}
+	}
+	if rev == "" {
+		return DefaultCommit
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	if dirty {
+		rev += "-dirty"
+	}
+	return rev
+}
 
 // Options configures optional runtime overrides when constructing a Node.
 type Options struct {
@@ -84,6 +127,12 @@ type Options struct {
 	DisableAutoSlotLoop bool
 	// SporkPollInterval overrides P2P SwitcherServer's Libp2pSpork poll cadence (default 1s).
 	SporkPollInterval time.Duration
+	// UncommittedUserBlockTTL configures AccountPool's post-DynamicPlasmaSpork
+	// stalled uncommitted user-block head TTL in momentums:
+	//   - 0 (default): uses chain.DefaultUncommittedUserBlockTTL (360 momentums).
+	//   - < 0: disables automatic TTL eviction.
+	//   - > 0: explicit momentum TTL threshold.
+	UncommittedUserBlockTTL int
 	// Version and Commit populate stats.processInfo.
 	Version string
 	Commit  string
@@ -178,10 +227,7 @@ func New(cfg *Config, opts Options) (*Node, error) {
 	if ver == "" {
 		ver = DefaultVersion
 	}
-	commit := opts.Commit
-	if commit == "" {
-		commit = DefaultCommit
-	}
+	commit := ResolveBuildCommit(opts.Commit)
 
 	return &Node{
 		cfg:     cfg,
@@ -291,15 +337,7 @@ func (n *Node) startLocked(ctx context.Context) error {
 
 	n.hotCache = storage.NewHotStateCache(sizing.hotCacheBytes)
 
-	nomOpts := storage.DefaultVersionedOptions()
-	nomOpts.FullDelete = true
-	nomOpts.StoreForwardPatches = true
-	// Flush & fsync every canonical nom commit out of Pebble v2's 32 KiB
-	// LogWriter partial-block buffer so confirmed momentums survive SIGKILL,
-	// OOM kill, forced exit, and sudden power loss without rolling back.
-	nomOpts.SyncWrites = true
-	nomOpts.HotCache = n.hotCache
-	nomStore, err := storage.NewVersionedStore(n.nomDB.AsKVEngine(), nomOpts)
+	nomStore, err := storage.NewVersionedStore(n.nomDB.AsKVEngine(), nomVersionedOptions(n.hotCache))
 	if err != nil {
 		return fmt.Errorf("node: open nom VersionedStore: %w", err)
 	}
@@ -335,7 +373,10 @@ func (n *Node) startLocked(ctx context.Context) error {
 	sporkIdx := chain.NewSporkIndex(params)
 	timeIdx := chain.NewTimestampIndex()
 	delegIdx := chain.NewDelegationIndex()
-	accountPool := chain.NewAccountPool(nomStore)
+	accountPool := chain.NewAccountPoolWithConfig(chain.AccountPoolConfig{
+		Stable:                  nomStore,
+		UncommittedUserBlockTTL: n.opts.UncommittedUserBlockTTL,
+	})
 
 	momentumPool, err := chain.NewMomentumPool(chain.MomentumPoolConfig{
 		NomStore:        nomStore,
@@ -466,6 +507,9 @@ func (n *Node) startLocked(ctx context.Context) error {
 		Clock:        n.clock,
 		Logger:       n.logger,
 		OnFatalError: n.recordFatalError,
+		// Spill sync reorg candidates next to the chain data, not into a
+		// /tmp that may be RAM-backed. The DataPath lock makes it ours alone.
+		SpillDir: n.cfg.DataPath,
 	})
 	if err != nil {
 		if ownsNetKey {
@@ -481,7 +525,9 @@ func (n *Node) startLocked(ctx context.Context) error {
 	n.stateMu.Unlock()
 
 	// 7. RPC server (HTTP + RFC 6455 WS).
-	rpcSrv := rpc.NewServer(n.cfg.RPC.ToServerConfig(), n.buildRPCBackend())
+	rpcCfg := n.cfg.RPC.ToServerConfig()
+	rpcCfg.Logger = n.logger
+	rpcSrv := rpc.NewServer(rpcCfg, n.buildRPCBackend())
 	if err := rpcSrv.Start(ctx); err != nil {
 		return fmt.Errorf("node: start RPC server: %w", err)
 	}
@@ -678,6 +724,23 @@ func (n *Node) startSlotSchedulerLocked(ctx context.Context, ticker election.Tic
 	})
 }
 
+// nomVersionedOptions returns the VersionedOptions for the canonical nom store.
+func nomVersionedOptions(hot *storage.HotStateCache) storage.VersionedOptions {
+	opts := storage.DefaultVersionedOptions()
+	opts.FullDelete = true
+	opts.StoreForwardPatches = true
+	// Flush & fsync every canonical nom commit out of Pebble v2's 32 KiB
+	// LogWriter partial-block buffer so confirmed momentums survive SIGKILL,
+	// OOM kill, forced exit, and sudden power loss without rolling back.
+	opts.SyncWrites = true
+	opts.HotCache = hot
+	// Skip the rollback prior-value read for nom keys the protocol guarantees
+	// are new. DefaultVersionedOptions leaves this nil because the classifier
+	// is only valid for the nom key layout.
+	opts.KnownNewKey = storage.IsNomKnownNewKey
+	return opts
+}
+
 type pebbleSizing struct {
 	sharedCacheBytes int64
 	hotCacheBytes    int64
@@ -717,7 +780,9 @@ func resolvePebbleSizing(cfg *Config, opts Options, shared *pebble.SharedCache, 
 	}
 	nomCfg.MemTableStopWritesThreshold = DefaultNomMemTableStopWritesThreshold
 	nomCfg.MaxOpenFiles = DefaultNomMaxOpenFiles
-	nomCfg.Logger = logger
+	if logger != nil {
+		nomCfg.Logger = logger
+	}
 
 	// Auxiliary DBs (cache, consensus, network, libp2p-peerstore): 4 MiB memtable
 	// (clamped when Options.PebbleMemTableBytes is smaller), stop-writes threshold 2,
@@ -729,7 +794,9 @@ func resolvePebbleSizing(cfg *Config, opts Options, shared *pebble.SharedCache, 
 	}
 	auxCfg.MemTableStopWritesThreshold = DefaultAuxMemTableStopWritesThreshold
 	auxCfg.MaxOpenFiles = DefaultAuxMaxOpenFiles
-	auxCfg.Logger = logger
+	if logger != nil {
+		auxCfg.Logger = logger
+	}
 
 	return pebbleSizing{
 		sharedCacheBytes: cacheBytes,
@@ -760,11 +827,39 @@ func (n *Node) loadGenesisConfig() (*genesis.GenesisConfig, error) {
 	return genCfg, nil
 }
 
+func canonicalPlasmaProfile(raw string) (string, error) {
+	prof := strings.ToLower(strings.TrimSpace(raw))
+	if prof == "" {
+		return pow.PlasmaProfileDefault, nil
+	}
+	if _, ok := pow.PlasmaVariablesForProfile(prof); !ok {
+		return "", fmt.Errorf("%w: unsupported PlasmaProfile %q", ErrInvalidConfig, raw)
+	}
+	return prof, nil
+}
+
 func (n *Node) resolveParams(genCfg *genesis.GenesisConfig) (*common.ProtocolParams, error) {
+	prof, err := canonicalPlasmaProfile(n.cfg.PlasmaProfile)
+	if err != nil {
+		return nil, err
+	}
+	if genCfg != nil && genCfg.GenesisTimestampSec < 0 {
+		return nil, fmt.Errorf("%w: GenesisTimestampSec %d must be >= 0", common.ErrInvalidProtocolParams, genCfg.GenesisTimestampSec)
+	}
 	if n.opts.Params != nil {
+		if prof != pow.PlasmaProfileDefault {
+			return nil, fmt.Errorf("%w: PlasmaProfile %q", ErrPlasmaProfileConflict, n.cfg.PlasmaProfile)
+		}
+		if err := n.opts.Params.Config().Validate(); err != nil {
+			return nil, err
+		}
 		return n.opts.Params, nil
 	}
 	pCfg := common.AlphanetParams().Config()
+	var (
+		sporkBound   bool
+		genesisSpork types.Address
+	)
 	if genCfg != nil {
 		if genCfg.ChainIdentifier != 0 {
 			pCfg.ChainIdentifier = genCfg.ChainIdentifier
@@ -772,28 +867,90 @@ func (n *Node) resolveParams(genCfg *genesis.GenesisConfig) (*common.ProtocolPar
 		if genCfg.GenesisTimestampSec > 0 {
 			pCfg.GenesisTimestampSec = genCfg.GenesisTimestampSec
 		}
-		sporkAddr := genesis.EffectiveSporkAddress(genCfg)
-		pCfg.SporkAddress = sporkAddr
+		genesisSpork = genesis.EffectiveSporkAddress(genCfg)
+		pCfg.SporkAddress = genesisSpork
+		sporkBound = true
 	} else if n.nomStore != nil && n.nomStore.Height() >= 1 {
 		// Restore persisted genesis metadata when reopening an existing DB without GenesisFile.
-		if rawSpork, err := n.nomStore.GetMetadata([]byte(genesis.GenesisSporkAddressMetaKey)); err == nil && len(rawSpork) == types.AddressSize {
-			copy(pCfg.SporkAddress[:], rawSpork)
+		// Fail closed if the persisted spork-address binding is missing, unreadable,
+		// or malformed rather than silently falling back to Alphanet's default authority.
+		rawSpork, sporkErr := n.nomStore.GetMetadata([]byte(genesis.GenesisSporkAddressMetaKey))
+		if sporkErr != nil {
+			if errors.Is(sporkErr, storage.ErrNotFound) {
+				return nil, fmt.Errorf("%w: key %q not found on height-%d store (restart once with the original GenesisFile to verify and re-bind)", ErrMissingGenesisSporkAddress, genesis.GenesisSporkAddressMetaKey, n.nomStore.Height())
+			}
+			return nil, fmt.Errorf("node: read persisted genesis spork address: %w", sporkErr)
 		}
+		if len(rawSpork) != types.AddressSize {
+			return nil, fmt.Errorf("%w: key %q has invalid length %d (want %d; restore from backup or resync)", ErrMissingGenesisSporkAddress, genesis.GenesisSporkAddressMetaKey, len(rawSpork), types.AddressSize)
+		}
+		copy(genesisSpork[:], rawSpork)
+		pCfg.SporkAddress = genesisSpork
+		sporkBound = true
+
 		view := n.nomStore.AcquireView()
 		if view != nil {
 			ms := chain.NewMomentumStoreReader(view, nil, nil, nil)
-			if m1, err := ms.ByHeight(1); err == nil && m1 != nil {
+			m1, m1Err := ms.ByHeight(1)
+			view.Release()
+			if m1Err == nil && m1 != nil {
 				if m1.ChainIdentifier != 0 {
 					pCfg.ChainIdentifier = m1.ChainIdentifier
+				}
+				if m1.TimestampUnix > math.MaxInt64 {
+					return nil, fmt.Errorf("%w: persisted genesis timestamp %d exceeds int64 max", common.ErrInvalidProtocolParams, m1.TimestampUnix)
 				}
 				if m1.TimestampUnix > 0 {
 					pCfg.GenesisTimestampSec = int64(m1.TimestampUnix)
 				}
 			}
-			view.Release()
 		}
 	}
-	return common.NewProtocolParams(pCfg)
+	isAlphanet := pCfg.ChainIdentifier == common.AlphanetParams().ChainIdentifier()
+	if prof != pow.PlasmaProfileDefault && isAlphanet {
+		return nil, fmt.Errorf("%w: PlasmaProfile %q is not allowed on Alphanet (chainIdentifier=%d); use on-chain Plasma.SetVariables",
+			ErrAlphanetPlasmaProfileForbidden, n.cfg.PlasmaProfile, pCfg.ChainIdentifier)
+	}
+	// On non-Alphanet chains, bind PlasmaProfile to store metadata so restarting
+	// a node without the same --plasma-profile flag fails closed instead of
+	// silently diverging on fallback Dynamic Plasma consensus parameters.
+	if !isAlphanet && n.nomStore != nil && n.nomStore.Height() >= 1 {
+		stored := pow.PlasmaProfileDefault
+		if rawProf, err := n.nomStore.GetMetadata([]byte(plasmaProfileMetaKey)); err == nil {
+			if s := strings.ToLower(strings.TrimSpace(string(rawProf))); s != "" {
+				stored = s
+			}
+		} else if !errors.Is(err, storage.ErrNotFound) {
+			return nil, fmt.Errorf("node: read persisted plasma profile: %w", err)
+		}
+		if stored != prof {
+			return nil, fmt.Errorf("%w: configured=%q persisted=%q", ErrPlasmaProfileMismatch, prof, stored)
+		}
+	}
+	if prof != pow.PlasmaProfileDefault {
+		vars, _ := pow.PlasmaVariablesForProfile(prof)
+		pCfg.DefaultMaxBasePlasmaInMomentum = vars.MaxBasePlasmaInMomentum
+		pCfg.DefaultFusedPlasmaTarget = vars.FusedPlasmaTarget
+		pCfg.DefaultPowPlasmaTarget = vars.PowPlasmaTarget
+		pCfg.DefaultMaxPriceChangePercent = vars.MaxPriceChangePercent
+		pCfg.DefaultPriceChangeDenominator = vars.PriceChangeDenominator
+		if n.logger != nil {
+			n.logger.Info("using non-default Dynamic Plasma fallback profile for non-Alphanet chain",
+				"profile", prof,
+				"chainIdentifier", pCfg.ChainIdentifier,
+				"maxBasePlasma", vars.MaxBasePlasmaInMomentum,
+				"fusedTarget", vars.FusedPlasmaTarget,
+			)
+		}
+	}
+	params, err := common.NewProtocolParams(pCfg)
+	if err != nil {
+		return nil, err
+	}
+	if sporkBound {
+		params = params.WithGenesis(pCfg.GenesisTimestampSec, genesisSpork)
+	}
+	return params, nil
 }
 
 func checkGenesisConfigUnimplementedSporks(genCfg *genesis.GenesisConfig, params *common.ProtocolParams) error {
@@ -848,9 +1005,6 @@ func (n *Node) initGenesisIfNeeded(genCfg *genesis.GenesisConfig, params *common
 		// disagrees with persisted height-1 genesis hash, ChainIdentifier,
 		// GenesisTimestampSec, or bound SporkAddress.
 		if genCfg != nil {
-			if err := genesis.BindGenesisSporkAddress(n.nomStore, genesis.EffectiveSporkAddress(genCfg)); err != nil {
-				return err
-			}
 			if err := genesis.CheckGenesis(genCfg); err != nil {
 				return fmt.Errorf("%w: check genesis: %v", ErrGenesisMismatch, err)
 			}
@@ -874,6 +1028,9 @@ func (n *Node) initGenesisIfNeeded(genCfg *genesis.GenesisConfig, params *common
 					persistedHash = m1.Hash
 				}
 				return fmt.Errorf("%w: supplied=%s persisted=%s", ErrGenesisMismatch, res.GenesisHash, persistedHash)
+			}
+			if err := genesis.BindGenesisSporkAddress(n.nomStore, genesis.EffectiveSporkAddress(genCfg)); err != nil {
+				return err
 			}
 		}
 		// Fail closed on existing-DB reopen (even at height == 1) if genesis
@@ -899,11 +1056,26 @@ func (n *Node) initGenesisIfNeeded(genCfg *genesis.GenesisConfig, params *common
 	if err != nil {
 		return fmt.Errorf("node: build genesis: %w", err)
 	}
-	if err := n.nomStore.Add(1, res.GenesisHash, res.MomentumPatch); err != nil {
-		return fmt.Errorf("node: commit genesis height 1: %w", err)
+	// Persist non-Alphanet PlasmaProfile BEFORE committing genesis height 1 so a
+	// crash between height-1 commit and PutMetadata can never leave an unpinned
+	// non-default datadir that later reopens as "default" (N-L1).
+	if params.ChainIdentifier() != common.AlphanetParams().ChainIdentifier() {
+		prof, err := canonicalPlasmaProfile(n.cfg.PlasmaProfile)
+		if err != nil {
+			return err
+		}
+		if err := n.nomStore.PutMetadata([]byte(plasmaProfileMetaKey), []byte(prof)); err != nil {
+			return fmt.Errorf("node: persist plasma profile: %w", err)
+		}
 	}
+	// Persist genesis spork-address binding BEFORE committing genesis height 1
+	// so a crash between commits can never leave Height() == 1 on disk without
+	// "genesis-spork-address" metadata (mirrors N-L1 for plasmaProfileMetaKey).
 	if err := genesis.BindGenesisSporkAddress(n.nomStore, genesis.EffectiveSporkAddress(genCfg)); err != nil {
 		return fmt.Errorf("node: bind genesis spork address: %w", err)
+	}
+	if err := n.nomStore.Add(1, res.GenesisHash, res.MomentumPatch); err != nil {
+		return fmt.Errorf("node: commit genesis height 1: %w", err)
 	}
 	return nil
 }

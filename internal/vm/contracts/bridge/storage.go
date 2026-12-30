@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -14,14 +15,14 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/0x3639/go-zenon-v1/internal/codec/abi"
-	"github.com/0x3639/go-zenon-v1/internal/codec/jsonx"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
+	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 // BridgeContract storage key prefixes inside [0x04] (spec/07 §5.1).
@@ -258,8 +259,6 @@ var bridgeABIOnce = sync.OnceValue(func() abi.ABI {
 func ABI() abi.ABI {
 	return bridgeABIOnce()
 }
-
-var errUint256Overflow = errors.New("bridge: uint256 arithmetic overflow")
 
 // -----------------------------------------------------------------------------
 // Storage Key Builders (spec/07 §5.1)
@@ -645,36 +644,159 @@ func SaveWrapTokenRequest(ctx abi_common.VmContext, req *WrapTokenRequest) error
 }
 
 // ListWrapTokenRequests iterates all [0x01] wrap requests in canonical
-// lexicographic key order (newest creationMomentumHeight first).
+// lexicographic key order (newest creationMomentumHeight first). Any entry
+// that fails to decode fails the whole listing.
 func ListWrapTokenRequests(ctx abi_common.VmContext) ([]*WrapTokenRequest, error) {
-	it, err := ctx.NewStorageIter([]byte{PrefixWrapRequest})
+	var out []*WrapTokenRequest
+	err := ScanWrapTokenRequests(context.Background(), ctx, func(id types.Hash, value []byte) error {
+		req, err := DecodeWrapTokenRequest(id, value)
+		if err != nil {
+			return err
+		}
+		out = append(out, req)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	var out []*WrapTokenRequest
+	return out, nil
+}
+
+// ScanWrapTokenRequests walks every [0x01] wrap request entry in canonical
+// lexicographic key order — exactly the entries, in exactly the order,
+// ListWrapTokenRequests returns (newest creationMomentumHeight first) — and
+// calls visit with the request id recovered from the key and the still
+// packed value, so a reader that needs only some of the requests decodes
+// only those with DecodeWrapTokenRequest. Keys too short to hold an id are
+// skipped, as ListWrapTokenRequests skips them. value is only valid for the
+// duration of the call.
+//
+// An entry with an empty value fails the walk, before visit sees it, with
+// the error decoding it returns — the error ListWrapTokenRequests always
+// returned for it — so every listing built on the walk fails on it whether
+// or not it would have decoded that entry (upstream go-zenon's scanEntries
+// likewise fails every wrap listing on an empty value).
+//
+// cctx is polled before the iterator is opened and before every entry; once
+// it is cancelled or past its deadline the walk stops and returns
+// cctx.Err(), even over an empty prefix. A nil cctx never cancels. The walk
+// also stops at the first error visit returns and returns it.
+func ScanWrapTokenRequests(cctx context.Context, ctx abi_common.VmContext, visit func(id types.Hash, value []byte) error) error {
+	if cErr := scanCtxErr(cctx); cErr != nil {
+		return cErr
+	}
+	it, err := ctx.NewStorageIter([]byte{PrefixWrapRequest})
+	if err != nil {
+		return err
+	}
 	for ok := it.First(); ok; ok = it.Next() {
+		if cErr := scanCtxErr(cctx); cErr != nil {
+			_ = it.Close()
+			return cErr
+		}
 		k := it.Key()
 		if len(k) < 1+types.HashSize {
 			continue
 		}
 		var id types.Hash
 		copy(id[:], k[len(k)-types.HashSize:])
-		req := &WrapTokenRequest{Id: id}
-		if decErr := ABI().UnpackVariable(req, "wrapRequest", it.Value()); decErr != nil {
+		value := it.Value()
+		if len(value) == 0 {
+			_, dErr := DecodeWrapTokenRequest(id, value)
+			if dErr == nil {
+				dErr = errEmptyWrapRequestValue
+			}
 			_ = it.Close()
-			return nil, decErr
+			return dErr
 		}
-		out = append(out, req)
+		if vErr := visit(id, value); vErr != nil {
+			_ = it.Close()
+			return vErr
+		}
 	}
 	iterErr := it.Error()
 	closeErr := it.Close()
 	if iterErr != nil {
-		return nil, iterErr
+		return iterErr
 	}
-	if closeErr != nil {
-		return nil, closeErr
+	return closeErr
+}
+
+// scanCtxErr is cctx.Err(), or nil for a nil cctx.
+func scanCtxErr(cctx context.Context) error {
+	if cctx == nil {
+		return nil
 	}
-	return out, nil
+	return cctx.Err()
+}
+
+// errEmptyWrapRequestValue fails a wrap request scan over an empty value
+// should decoding it ever stop failing on its own.
+var errEmptyWrapRequestValue = errors.New("bridge: empty wrap request value")
+
+// DecodeWrapTokenRequest decodes one packed [0x01] value handed out by
+// ScanWrapTokenRequests exactly as ListWrapTokenRequests decodes it.
+func DecodeWrapTokenRequest(id types.Hash, value []byte) (*WrapTokenRequest, error) {
+	req := &WrapTokenRequest{Id: id}
+	if err := ABI().UnpackVariable(req, "wrapRequest", value); err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// ScanUnwrapTokenRequests walks every [0x02] unwrap request entry in storage
+// key order (ascending transaction hash, then log index) and calls visit
+// with the transaction hash and log index recovered from the key and the
+// still packed value. Keys shorter than [0x02] || hash[32] || u32[4] and
+// entries with an empty value are skipped. value is only valid for the
+// duration of the call. Iterator close errors are not reported.
+//
+// cctx is polled before the iterator is opened and before every entry; once
+// it is cancelled or past its deadline the walk stops and returns
+// cctx.Err(), even over an empty prefix. A nil cctx never cancels. The walk
+// also stops at the first error visit returns and returns it.
+func ScanUnwrapTokenRequests(cctx context.Context, ctx abi_common.VmContext, visit func(txHash types.Hash, logIndex uint32, value []byte) error) error {
+	if cErr := scanCtxErr(cctx); cErr != nil {
+		return cErr
+	}
+	it, err := ctx.NewStorageIter([]byte{PrefixUnwrapRequest})
+	if err != nil {
+		return err
+	}
+	defer it.Close()
+	for it.First(); it.Valid(); it.Next() {
+		if cErr := scanCtxErr(cctx); cErr != nil {
+			return cErr
+		}
+		k := it.Key()
+		if len(k) < 1+types.HashSize+4 || k[0] != PrefixUnwrapRequest {
+			continue
+		}
+		val := it.Value()
+		if len(val) == 0 {
+			continue
+		}
+		var txHash types.Hash
+		copy(txHash[:], k[1:1+types.HashSize])
+		logIndex := binary.BigEndian.Uint32(k[1+types.HashSize : 1+types.HashSize+4])
+		if vErr := visit(txHash, logIndex, val); vErr != nil {
+			return vErr
+		}
+	}
+	return it.Error()
+}
+
+// DecodeUnwrapTokenRequest decodes one packed [0x02] value handed out by
+// ScanUnwrapTokenRequests exactly as GetUnwrapTokenRequest decodes it.
+func DecodeUnwrapTokenRequest(txHash types.Hash, logIndex uint32, value []byte) (*UnwrapTokenRequest, error) {
+	req := &UnwrapTokenRequest{
+		TransactionHash: txHash,
+		LogIndex:        logIndex,
+	}
+	if err := ABI().UnpackVariable(req, "unwrapRequest", value); err != nil {
+		return nil, err
+	}
+	return req, nil
 }
 
 // GetUnwrapTokenRequest loads [0x02] || txHash || be_u32(logIndex), returning
@@ -1049,60 +1171,4 @@ func (p SetTokenPairParam) Hash() types.Hash {
 		u32d[:],
 		metaHash[:],
 	))
-}
-
-// -----------------------------------------------------------------------------
-// Contract Definition (All 20 Active Methods; SetRedeemDelay Unwired)
-// -----------------------------------------------------------------------------
-
-// Contract implements abi_common.EmbeddedContract for BridgeContract.
-type Contract struct {
-	params  *common.ProtocolParams
-	methods map[[4]byte]abi_common.EmbeddedMethod
-}
-
-var _ abi_common.EmbeddedContract = (*Contract)(nil)
-
-// NewContract constructs a BridgeContract with all 20 active methods registered
-// (SetRedeemDelay 0xfd2411ec is intentionally omitted per spec/07 §5.1).
-func NewContract(params *common.ProtocolParams) *Contract {
-	resolved := abi_common.ResolveParams(params)
-	list := []abi_common.EmbeddedMethod{
-		&WrapTokenMethod{params: resolved},
-		&UpdateWrapRequestMethod{params: resolved},
-		&UnwrapTokenMethod{params: resolved},
-		&RevokeUnwrapRequestMethod{params: resolved},
-		&RedeemMethod{params: resolved},
-		&SetNetworkMethod{params: resolved},
-		&RemoveNetworkMethod{params: resolved},
-		&SetNetworkMetadataMethod{params: resolved},
-		&SetTokenPairMethod{params: resolved},
-		&RemoveTokenPairMethod{params: resolved},
-		&HaltMethod{params: resolved},
-		&UnhaltMethod{params: resolved},
-		&EmergencyMethod{params: resolved},
-		&ChangeTssECDSAPubKeyMethod{params: resolved},
-		&SetAllowKeyGenMethod{params: resolved},
-		&SetOrchestratorInfoMethod{params: resolved},
-		&SetBridgeMetadataMethod{params: resolved},
-		&ChangeAdministratorMethod{params: resolved},
-		&NominateGuardiansMethod{params: resolved},
-		&ProposeAdministratorMethod{params: resolved},
-	}
-	methods := make(map[[4]byte]abi_common.EmbeddedMethod, len(list))
-	for _, m := range list {
-		methods[m.Selector()] = m
-	}
-	return &Contract{
-		params:  resolved,
-		methods: methods,
-	}
-}
-
-func (*Contract) Address() types.Address { return types.BridgeContract }
-func (*Contract) Name() string           { return "Bridge" }
-
-func (c *Contract) GetMethod(selector [4]byte) (abi_common.EmbeddedMethod, bool) {
-	m, ok := c.methods[selector]
-	return m, ok
 }

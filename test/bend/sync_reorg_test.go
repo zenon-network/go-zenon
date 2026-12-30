@@ -24,21 +24,22 @@ import (
 
 	"github.com/libp2p/go-libp2p/core/peer"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/chain/cache"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/p2p"
-	"github.com/0x3639/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/0x3639/go-zenon-v1/internal/pow"
-	"github.com/0x3639/go-zenon-v1/internal/protocol"
-	"github.com/0x3639/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/supervisor"
-	"github.com/0x3639/go-zenon-v1/internal/vm/verifier"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 const (
@@ -419,6 +420,8 @@ func newSRChainNode(fundedTxIDs []uint64, canonNewestFirst []uint64, finalized u
 		Clock:            clk,
 		PreverifyWorkers: max(2, runtime.GOMAXPROCS(0)),
 		PrefetchWorkers:  pipeline.MinPrefetchWorkers,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		_ = mp.Close()
@@ -436,6 +439,8 @@ func newSRChainNode(fundedTxIDs []uint64, canonNewestFirst []uint64, finalized u
 		Quarantine:   q,
 		Params:       params,
 		Clock:        clk,
+
+		SealVerifier: nopSealVerifier{},
 	})
 	if err != nil {
 		_ = mp.Close()
@@ -1505,6 +1510,8 @@ func (st *syncReorgNodeState) evalQuarantineSet(args []string) (string, error) {
 			Quarantine:   st.quarantine,
 			Params:       st.chain.params,
 			Clock:        st.chain.clock,
+
+			SealVerifier: nopSealVerifier{},
 		})
 		if err != nil {
 			return "", err
@@ -2398,4 +2405,14 @@ func TestBendSyncReorgExhaustive(t *testing.T) {
 
 	fmt.Printf("exhaustive: test=%s shard=%d/%d depth=%d steps=%d compared=%d names=%s different=%d\n",
 		t.Name(), shard, totalShards, depth, steps, len(scenarios), namesDigest, diff)
+}
+
+// nopSealVerifier is a test-only engine.SealVerifier that accepts any producer
+// seal for synthetic fixtures not produced by an elected pillar, while still
+// enforcing momentum hash and Ed25519 signature verification in MomentumVM.
+type nopSealVerifier struct{}
+
+func (nopSealVerifier) VerifySeal(_ *chain.MomentumStore, _ *nom.Momentum) error { return nil }
+func (nopSealVerifier) MaxReorgDepth(frontier, finalized uint64) uint64 {
+	return engine.EffectiveMaxReorgDepth(frontier, finalized)
 }

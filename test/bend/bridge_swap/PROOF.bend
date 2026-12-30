@@ -3,7 +3,7 @@ import ../common/arith.bend as Arith
 import ./model.bend as M
 import ./LAWS.bend as Laws
 
-# Constructive Bend 2.0.40 proofs for all 22 universal laws in bridge_swap/LAWS.bend.
+# Constructive Bend 2.0.40 proofs for all 16 universal laws in bridge_swap/LAWS.bend.
 # Zero escape hatches, zero unfinished holes, strict structural termination.
 
 # =============================================================================
@@ -17,23 +17,22 @@ def bool_and_false_r(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
     case False{}:
       {==}
 
-def bool_and_true_r(a: Bool) -> {Bool.and(a, True{}) == a : Bool}:
+def bool_or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def nat_eq_sym(a: Nat, b: Nat) -> {Nat.is_eq(a, b) == Nat.is_eq(b, a) : Bool}:
-  match a b:
-    case 0n 0n:
-      {==}
-    case 0n 1n+bp:
-      {==}
-    case 1n+ap 0n:
-      {==}
-    case 1n+ap 1n+bp:
-      nat_eq_sym(ap, bp)
+def nat_add_lt_cancel_l(
+  k: Nat, a: Nat, b: Nat,
+  h: {Nat.is_lt(Nat.add(k, a), Nat.add(k, b)) == True{} : Bool}
+) -> {Nat.is_lt(a, b) == True{} : Bool}:
+  match k:
+    case 0n:
+      h
+    case 1n+kp:
+      nat_add_lt_cancel_l(kp, a, b, h)
 
 def nat_sub_le_self(+a: Nat, +b: Nat) -> {Nat.is_le(Nat.sub(a, b), a) == True{} : Bool}:
   match a b:
@@ -100,34 +99,6 @@ def nat_sub_add_ge(+b: Nat, +a: Nat, +c: Nat, h: {Nat.is_le(b, a) == True{} : Bo
       Arith.absurd({Nat.sub(c, 1n+bp) == c : Nat}, Arith.bool_false_ne_true(h))
     case 1n+bp 1n+ap:
       nat_sub_add_ge(bp, ap, c, h)
-
-def nat_mul_le_cancel_r_go(
-  +a: Nat, +b: Nat, +kp: Nat, +ok: Bool,
-  h: {Nat.is_le(Nat.mul(a, 1n+kp), Nat.mul(b, 1n+kp)) == True{} : Bool},
-  eok: {Nat.is_le(a, b) == ok : Bool}
-) -> {ok == True{} : Bool}:
-  match ok:
-    case True{}:
-      {==}
-    case False{}:
-      h_lt = Arith.nat_le_false_implies_lt(a, b, eok)
-      h_1b_le_a = Equal.trans(Bool, Nat.is_le(1n+b, a), Nat.is_lt(b, a), True{},
-        Equal.sym(Bool, Nat.is_lt(b, a), Nat.is_le(1n+b, a), Arith.nat_lt_to_succ_le(b, a)), h_lt)
-      h_mul = Arith.nat_mul_le_compat_r(1n+b, a, 1n+kp, h_1b_le_a)
-      h_lt_mul = Equal.trans(Bool,
-        Nat.is_lt(Nat.mul(b, 1n+kp), Nat.mul(1n+b, 1n+kp)),
-        Nat.is_lt(Nat.mul(b, 1n+kp), 1n+Nat.add(kp, Nat.mul(b, 1n+kp))),
-        True{},
-        {==},
-        Arith.nat_lt_add_r(Nat.mul(b, 1n+kp), kp))
-      h_b_lt_a = Arith.nat_lt_trans_le(Nat.mul(b, 1n+kp), Nat.mul(1n+b, 1n+kp), Nat.mul(a, 1n+kp), h_lt_mul, h_mul)
-      Arith.absurd({False{} == True{} : Bool}, Arith.nat_lt_not_le(Nat.mul(b, 1n+kp), Nat.mul(a, 1n+kp), h_b_lt_a, h))
-
-def nat_mul_le_cancel_r(
-  +a: Nat, +b: Nat, +kp: Nat,
-  h: {Nat.is_le(Nat.mul(a, 1n+kp), Nat.mul(b, 1n+kp)) == True{} : Bool}
-) -> {Nat.is_le(a, b) == True{} : Bool}:
-  nat_mul_le_cancel_r_go(a, b, kp, Nat.is_le(a, b), h, {==})
 
 def div_mono_go(
   +a: Nat, +b: Nat, +bp: Nat, +ok: Bool,
@@ -258,8 +229,10 @@ def nat_mul_div_le_self(
     h_div_lt)
 
 # =============================================================================
-# 1. SwapContract Proofs (Laws 1-4)
+# 1. SwapContract Proofs (Laws 1-2)
 # =============================================================================
+
+# Law 1: swap_claim_once
 
 def swap_find_put_same_step(
   eqk: Bool, +k: Nat, ez: Nat, eq: Nat, +rest: List<&2, M.SwapEntry>,
@@ -326,7 +299,7 @@ def swap_claim_once_go(
 def Laws.swap_claim_once(es, kid, e1, e2, hok):
   swap_claim_once_go(M.swap_find(es, kid), es, kid, e1, e2, hok)
 
-# Law 2: swap_decay_100_through_epoch_118
+# Law 2: swap_decay_spec
 
 def swap_decay_100_go(
   before: Bool, +e: Nat,
@@ -346,11 +319,6 @@ def swap_decay_100_go(
         h_sub_le)
       e_div0 = Arith.div_small(1n+Nat.sub(e, 90n), 29n, h_lt30)
       Equal.cong(Nat, Nat, t => Nat.sub(100n, Nat.mul(10n, t)), Nat.div(1n+Nat.sub(e, 90n), 30n), 0n, e_div0)
-
-def Laws.swap_decay_100_through_epoch_118(e, hle):
-  swap_decay_100_go(Nat.is_lt(e, 90n), e, hle, {==})
-
-# Law 3: swap_decay_monotone_10pct_per_30_epochs
 
 def swap_decay_mono_go(
   b1: Bool, b2: Bool, +e1: Nat, +e2: Nat,
@@ -417,11 +385,6 @@ def swap_decay_step30(+e1: Nat) -> {M.swap_decay_pct(Nat.add(Nat.add(90n, e1), 3
         Equal.cong(Nat, Nat, x => Nat.sub(x, 10n), M.swap_decay_pct(a), Nat.sub(100n, Nat.mul(10n, Nat.div(1n+Nat.sub(a, 90n), 30n))), e_pct_a),
         e_rhs_body)))
 
-def Laws.swap_decay_monotone_10pct_per_30_epochs(e1, e2, hle):
-  (swap_decay_mono_go(Nat.is_lt(e1, 90n), Nat.is_lt(e2, 90n), e1, e2, hle, {==}, {==}), swap_decay_step30(e1))
-
-# Law 4: swap_decay_zero_from_epoch_389
-
 def swap_decay_zero_pct(+e: Nat, +hge: {Nat.is_le(389n, e) == True{} : Bool}) -> {M.swap_decay_pct(e) == 0n : Nat}:
   h90_le = Arith.nat_le_trans(90n, 389n, e, {==}, hge)
   e_lt = Arith.nat_lt_false_of_le(e, 90n, h90_le)
@@ -433,68 +396,182 @@ def swap_decay_zero_pct(+e: Nat, +hge: {Nat.is_le(389n, e) == True{} : Bool}) ->
   Equal.trans(Nat, M.swap_decay_pct(e), M.swap_decay_go(False{}, e), 0n, e_pct,
     nat_sub_eq_zero_of_le(100n, Nat.mul(10n, Nat.div(1n+Nat.sub(e, 90n), 30n)), h_100))
 
-def Laws.swap_decay_zero_from_epoch_389(e, amt, hge):
-  +e_z = swap_decay_zero_pct(e, hge)
-  e_app = Equal.trans(Nat,
-    M.swap_apply_decay(amt, M.swap_decay_pct(e)),
+def swap_decay_le_100_go(b: Bool, +e: Nat) -> {Nat.is_le(M.swap_decay_go(b, e), 100n) == True{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      nat_sub_le_self(100n, Nat.mul(10n, Nat.div(1n+Nat.sub(e, 90n), 30n)))
+
+def Laws.swap_decay_spec(e_le118, e1, e2, e_ge389, amt, hle118, hle, hge389):
+  p1 = swap_decay_100_go(Nat.is_lt(e_le118, 90n), e_le118, hle118, {==})
+  p2 = swap_decay_mono_go(Nat.is_lt(e1, 90n), Nat.is_lt(e2, 90n), e1, e2, hle, {==}, {==})
+  p3 = swap_decay_step30(e1)
+  +p4 = swap_decay_zero_pct(e_ge389, hge389)
+  p5 = Equal.trans(Nat,
+    M.swap_apply_decay(amt, M.swap_decay_pct(e_ge389)),
     Nat.div(Nat.mul(amt, 0n), 100n),
     0n,
-    Equal.cong(Nat, Nat, p => M.swap_apply_decay(amt, p), M.swap_decay_pct(e), 0n, e_z),
+    Equal.cong(Nat, Nat, p => M.swap_apply_decay(amt, p), M.swap_decay_pct(e_ge389), 0n, p4),
     Equal.cong(Nat, Nat, x => Nat.div(x, 100n), Nat.mul(amt, 0n), 0n, Arith.mul_zero_r(amt)))
-  (e_z, e_app)
+  +p6 = swap_decay_le_100_go(Nat.is_lt(e1, 90n), e1)
+  p7 = nat_mul_div_le_self(amt, M.swap_decay_pct(e1), 99n, p6)
+  (p1, (p2, (p3, (p4, (p5, (p6, p7))))))
 
 # =============================================================================
-# 2. BridgeContract Proofs (Laws 5-15)
+# 2. BridgeContract Proofs (Laws 3-11)
 # =============================================================================
 
-# Law 5: wrap_fee_plus_net_equals_amount
+# Law 3: bridge_wrap_unwrap_redeem_conservation
 
-def Laws.wrap_fee_plus_net_equals_amount(owned, amt, fee_pct, bp, v, hfee):
-  match owned v:
-    case True{} M.WVault{_, _, _}:
+def wrap_fee_net_ok(
+  owned: Bool, +amt: Nat, +fee_pct: Nat, +bp: Nat, +locked: Nat, +fees: Nat, +burned: Nat,
+  hfee: {Nat.is_le(fee_pct, 1n+bp) == True{} : Bool}
+) -> {Nat.is_le(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), amt) == True{} : Bool} &
+     {Nat.add(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), M.wres_net(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == amt : Nat}:
+  match owned:
+    case True{}:
       +fee = M.wrap_calc_fee(amt, fee_pct, 1n+bp)
       +h_le = nat_mul_div_le_self(amt, fee_pct, bp, hfee)
-      h_sum = Arith.nat_le_add_sub(amt, fee, h_le)
-      (h_le, h_sum)
-    case False{} M.WVault{_, _, _}:
+      (h_le, Arith.nat_le_add_sub(amt, fee, h_le))
+    case False{}:
       +fee = M.wrap_calc_fee(amt, fee_pct, 1n+bp)
       +h_le = nat_mul_div_le_self(amt, fee_pct, bp, hfee)
-      h_sum = Arith.nat_le_add_sub(amt, fee, h_le)
-      (h_le, h_sum)
+      (h_le, Arith.nat_le_add_sub(amt, fee, h_le))
 
-# Law 6: owned_wrap_burns_net_keeps_fee
+def unowned_redeem_vault_ok(
+  +locked: Nat, +ap: Nat, +fee_pct: Nat, +bp: Nat, +tx_h: Nat, +log_i: Nat, +reg_h: Nat, +delay: Nat
+) -> {M.bstate_locked(M.bres_state(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, M.wvault_locked(M.wres_vault(M.bridge_wrap(False{}, 1n+ap, fee_pct, 1n+bp, M.WVault{locked, 0n, 0n})))}, tx_h, log_i, reg_h, 1n+ap, False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == locked : Nat} &
+     {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, Nat.add(locked, 1n+ap), False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == False{} : Bool}:
+  +e_keq = Arith.bool_and_intro(Nat.is_eq(tx_h, tx_h), Nat.is_eq(log_i, log_i), Arith.nat_eq_refl(tx_h), Arith.nat_eq_refl(log_i))
+  +e_del = Arith.nat_le_refl(Nat.add(reg_h, delay))
+  +locked1 = Nat.add(locked, 1n+ap)
+  +rec1 = {M.URec{tx_h, log_i, reg_h, 1n+ap, False{}, False{}, False{}, 0n, 0n} : M.UnwrapRec}
+  h_bal1 = Equal.trans(Bool,
+    Nat.is_le(1n+ap, locked1),
+    Nat.is_le(1n+ap, Nat.add(1n+ap, locked)),
+    True{},
+    Equal.cong(Nat, Bool, x => Nat.is_le(1n+ap, x), locked1, Nat.add(1n+ap, locked), Arith.add_comm(locked, 1n+ap)),
+    Arith.nat_le_add_r(1n+ap, locked))
+  e_f1 = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
+    c => M.pick_maybe_unwrap(c, Some{rec1}, None{}),
+    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
+  e_rd1 = Equal.trans(M.BridgeRes,
+    M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}),
+    M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
+    M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
+    Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes, f => M.bridge_redeem_found(f, [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}),
+      M.unwrap_find([rec1], tx_h, log_i), Some{rec1}, e_f1),
+    Equal.trans(M.BridgeRes,
+      M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
+      M.bridge_redeem_vault(Nat.is_le(1n+ap, locked1), [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
+      M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
+      Equal.cong(Bool, M.BridgeRes, c => M.bridge_redeem_check_delay(c, [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
+        M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), True{}, e_del),
+      Equal.cong(Bool, M.BridgeRes, c => M.bridge_redeem_vault(c, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
+        Nat.is_le(1n+ap, locked1), True{}, h_bal1)))
+  p1 = Equal.trans(Nat,
+    M.bstate_locked(M.bres_state(M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}))),
+    Nat.sub(locked1, 1n+ap),
+    locked,
+    Equal.cong(M.BridgeRes, Nat, r => M.bstate_locked(M.bres_state(r)),
+      M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}),
+      M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}), e_rd1),
+    Arith.add_sub_cancel_r(locked, 1n+ap))
+  # Over-vault redeem refused: locked < locked + (1+ap)
+  +rec2 = {M.URec{tx_h, log_i, reg_h, locked1, False{}, False{}, False{}, 0n, 0n} : M.UnwrapRec}
+  h_gt_pos = Equal.trans(Bool, Nat.is_gt(locked1, 0n), Nat.is_gt(1n+Nat.add(ap, locked), 0n), True{},
+    Equal.cong(Nat, Bool, x => Nat.is_gt(x, 0n), locked1, 1n+Nat.add(ap, locked), Arith.add_comm(locked, 1n+ap)), {==})
+  e_u2 = Equal.cong(Bool, M.BridgeRes,
+    c => M.bridge_unwrap_check_amt(c, Nil{}, locked, tx_h, log_i, reg_h, locked1, False{}, 0n, 0n),
+    Nat.is_gt(locked1, 0n), True{}, h_gt_pos)
+  e_bs2 = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
+    M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{}),
+    M.BRes{M.BOk{}, 0n, M.BState{[rec2], locked}}, e_u2)
+  e_f2 = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
+    c => M.pick_maybe_unwrap(c, Some{rec2}, None{}),
+    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
+  h_lt_over = Equal.trans(Bool,
+    Nat.is_lt(locked, locked1),
+    Nat.is_lt(locked, 1n+Nat.add(ap, locked)),
+    True{},
+    Equal.cong(Nat, Bool, x => Nat.is_lt(locked, x), locked1, 1n+Nat.add(ap, locked), Arith.add_comm(locked, 1n+ap)),
+    Arith.nat_lt_add_r(locked, ap))
+  e_bal_false = Arith.nat_le_false_of_lt(locked, locked1, h_lt_over)
+  p2 = Equal.trans(Bool,
+    M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))),
+    M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.BState{[rec2], locked}, tx_h, log_i, Nat.add(reg_h, delay), delay))),
+    False{},
+    Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, s, tx_h, log_i, Nat.add(reg_h, delay), delay))),
+      M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{})), M.BState{[rec2], locked}, e_bs2),
+    Equal.trans(Bool,
+      M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find([rec2], tx_h, log_i), [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}))),
+      M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(Nat.is_le(locked1, locked), [rec2], locked, tx_h, log_i, locked1, False{}))),
+      False{},
+      Equal.trans(Bool,
+        M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find([rec2], tx_h, log_i), [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}))),
+        M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec2], locked, tx_h, log_i, locked1, False{}, False{}))),
+        M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(Nat.is_le(locked1, locked), [rec2], locked, tx_h, log_i, locked1, False{}))),
+        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay, 0n, 0n, True{}))),
+          M.unwrap_find([rec2], tx_h, log_i), Some{rec2}, e_f2),
+        Equal.cong(Bool, Bool, c => M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(c, [rec2], locked, tx_h, log_i, locked1, False{}, False{}))),
+          M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), True{}, e_del)),
+      Equal.cong(Bool, Bool, c => M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(c, [rec2], locked, tx_h, log_i, locked1, False{}))),
+        Nat.is_le(locked1, locked), False{}, e_bal_false)))
+  (p1, p2)
 
-def Laws.owned_wrap_burns_net_keeps_fee(amt, fee_pct, bp, locked, fees, burned, hfee):
+def bridge_wrap_unwrap_redeem_join(
+  +owned: Bool, +amt: Nat, +ap: Nat, +fee_pct: Nat, +bp: Nat,
+  +locked: Nat, +fees: Nat, +burned: Nat, +tx_h: Nat, +log_i: Nat, +reg_h: Nat, +delay: Nat,
+  p12: {Nat.is_le(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), amt) == True{} : Bool} &
+       {Nat.add(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), M.wres_net(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == amt : Nat},
+  p6: {Nat.add(M.wres_burn_delta(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), M.wres_fee(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == amt : Nat},
+  p1112: {M.bstate_locked(M.bres_state(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, M.wvault_locked(M.wres_vault(M.bridge_wrap(False{}, 1n+ap, fee_pct, 1n+bp, M.WVault{locked, 0n, 0n})))}, tx_h, log_i, reg_h, 1n+ap, False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == locked : Nat} &
+         {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, Nat.add(locked, 1n+ap), False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == False{} : Bool}
+) -> {Nat.is_le(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), amt) == True{} : Bool} &
+     {Nat.add(M.wres_fee(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), M.wres_net(M.bridge_wrap(owned, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == amt : Nat} &
+     {M.wvault_locked(M.wres_vault(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == locked : Nat} &
+     {M.wvault_fees(M.wres_vault(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == Nat.add(fees, M.wres_fee(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) : Nat} &
+     {M.wvault_burned(M.wres_vault(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == Nat.add(burned, M.wres_burn_delta(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) : Nat} &
+     {Nat.add(M.wres_burn_delta(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})), M.wres_fee(M.bridge_wrap(True{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == amt : Nat} &
+     {M.wvault_locked(M.wres_vault(M.bridge_wrap(False{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == Nat.add(locked, amt) : Nat} &
+     {M.wvault_fees(M.wres_vault(M.bridge_wrap(False{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == Nat.add(fees, M.wres_fee(M.bridge_wrap(False{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) : Nat} &
+     {M.wvault_burned(M.wres_vault(M.bridge_wrap(False{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned}))) == burned : Nat} &
+     {M.wres_burn_delta(M.bridge_wrap(False{}, amt, fee_pct, 1n+bp, M.WVault{locked, fees, burned})) == 0n : Nat} &
+     {M.bstate_locked(M.bres_state(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, M.wvault_locked(M.wres_vault(M.bridge_wrap(False{}, 1n+ap, fee_pct, 1n+bp, M.WVault{locked, 0n, 0n})))}, tx_h, log_i, reg_h, 1n+ap, False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == locked : Nat} &
+     {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, Nat.add(locked, 1n+ap), False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))) == False{} : Bool}:
+  (p1, p2) = p12
+  (p1, (p2, ({==}, ({==}, ({==}, (p6, ({==}, ({==}, ({==}, ({==}, p1112))))))))))
+
+def Laws.bridge_wrap_unwrap_redeem_conservation(owned, amt, ap, fee_pct, bp, locked, fees, burned, tx_h, log_i, reg_h, delay, hfee):
   +fee = M.wrap_calc_fee(amt, fee_pct, 1n+bp)
   h_le = nat_mul_div_le_self(amt, fee_pct, bp, hfee)
-  h_sum = Equal.trans(Nat, Nat.add(Nat.sub(amt, fee), fee), Nat.add(fee, Nat.sub(amt, fee)), amt,
+  p6 = Equal.trans(Nat, Nat.add(Nat.sub(amt, fee), fee), Nat.add(fee, Nat.sub(amt, fee)), amt,
     Arith.add_comm(Nat.sub(amt, fee), fee), Arith.nat_le_add_sub(amt, fee, h_le))
-  ({==}, ({==}, ({==}, h_sum)))
+  bridge_wrap_unwrap_redeem_join(owned, amt, ap, fee_pct, bp, locked, fees, burned, tx_h, log_i, reg_h, delay,
+    wrap_fee_net_ok(owned, amt, fee_pct, bp, locked, fees, burned, hfee),
+    p6,
+    unowned_redeem_vault_ok(locked, ap, fee_pct, bp, tx_h, log_i, reg_h, delay))
 
-# Law 7: unowned_wrap_locks_full_amount
-
-def Laws.unowned_wrap_locks_full_amount(amt, fee_pct, bp, locked, fees, burned, hfee):
-  ({==}, ({==}, ({==}, {==})))
-
-# Law 8: unwrap_txhash_logindex_unique
+# Law 4: unwrap_txhash_logindex_unique
 
 def Laws.unwrap_txhash_logindex_unique(bs, tx_h, li1, li2, reg_h, ap, owned, hfresh1, hfresh2, hneq):
   match bs:
     case M.BState{+us, +locked}:
       +e_u1 = Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes,
-        f => M.bridge_unwrap_check_dup(f, us, locked, tx_h, li1, reg_h, 1n+ap, owned),
+        f => M.bridge_unwrap_check_dup(f, us, locked, tx_h, li1, reg_h, 1n+ap, owned, 0n, 0n),
         M.unwrap_find(us, tx_h, li1), None{}, hfresh1)
       p1 = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
         M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, li1, reg_h, 1n+ap, owned),
-        M.BRes{M.BOk{}, 0n, M.BState{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}} <> us, locked}}, e_u1)
-      +us1 = {M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}} <> us : List<&2, M.UnwrapRec>}
+        M.BRes{M.BOk{}, 0n, M.BState{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n} <> us, locked}}, e_u1)
+      +us1 = {M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n} <> us : List<&2, M.UnwrapRec>}
       +bs1_exact = {M.BState{us1, locked} : M.BridgeState}
       +e_bs1 = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
         M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, li1, reg_h, 1n+ap, owned),
         M.BRes{M.BOk{}, 0n, bs1_exact}, e_u1)
       e_keq_same = Arith.bool_and_intro(Nat.is_eq(tx_h, tx_h), Nat.is_eq(li1, li1), Arith.nat_eq_refl(tx_h), Arith.nat_eq_refl(li1))
       e_find_dup = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
-        c => M.pick_maybe_unwrap(c, Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}}}, M.unwrap_find(us, tx_h, li1)),
+        c => M.pick_maybe_unwrap(c, Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n}}, M.unwrap_find(us, tx_h, li1)),
         M.unwrap_key_eq(tx_h, li1, tx_h, li1), True{}, e_keq_same)
       p2 = Equal.trans(Bool,
         M.bstatus_ok(M.bres_status(M.bridge_unwrap(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, li1, reg_h, 1n+ap, owned)), tx_h, li1, reg_h, 1n+ap, owned))),
@@ -502,8 +579,8 @@ def Laws.unwrap_txhash_logindex_unique(bs, tx_h, li1, li2, reg_h, ap, owned, hfr
         False{},
         Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_unwrap(True{}, s, tx_h, li1, reg_h, 1n+ap, owned))),
           M.bres_state(M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, li1, reg_h, 1n+ap, owned)), bs1_exact, e_bs1),
-        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_unwrap_check_dup(f, us1, locked, tx_h, li1, reg_h, 1n+ap, owned))),
-          M.unwrap_find(us1, tx_h, li1), Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}}}, e_find_dup))
+        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_unwrap_check_dup(f, us1, locked, tx_h, li1, reg_h, 1n+ap, owned, 0n, 0n))),
+          M.unwrap_find(us1, tx_h, li1), Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n}}, e_find_dup))
       e_keq_diff = Equal.trans(Bool,
         Bool.and(Nat.is_eq(tx_h, tx_h), Nat.is_eq(li1, li2)),
         Bool.and(Nat.is_eq(tx_h, tx_h), False{}),
@@ -515,7 +592,7 @@ def Laws.unwrap_txhash_logindex_unique(bs, tx_h, li1, li2, reg_h, ap, owned, hfr
         M.unwrap_find(us, tx_h, li2),
         None{},
         Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
-          c => M.pick_maybe_unwrap(c, Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}}}, M.unwrap_find(us, tx_h, li2)),
+          c => M.pick_maybe_unwrap(c, Some{M.URec{tx_h, li1, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n}}, M.unwrap_find(us, tx_h, li2)),
           M.unwrap_key_eq(tx_h, li1, tx_h, li2), False{}, e_keq_diff),
         hfresh2)
       p3 = Equal.trans(Bool,
@@ -524,20 +601,27 @@ def Laws.unwrap_txhash_logindex_unique(bs, tx_h, li1, li2, reg_h, ap, owned, hfr
         True{},
         Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_unwrap(True{}, s, tx_h, li2, reg_h, 1n+ap, owned))),
           M.bres_state(M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, li1, reg_h, 1n+ap, owned)), bs1_exact, e_bs1),
-        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_unwrap_check_dup(f, us1, locked, tx_h, li2, reg_h, 1n+ap, owned))),
+        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_unwrap_check_dup(f, us1, locked, tx_h, li2, reg_h, 1n+ap, owned, 0n, 0n))),
           M.unwrap_find(us1, tx_h, li2), None{}, e_find_diff))
       (p1, (p2, p3))
 
-# Law 9: redeem_requires_delay_and_unrevoked
+# Law 5: redeem_guard_and_once_only
 
-def Laws.redeem_requires_delay_and_unrevoked(bs, tx_h, log_i, reg_h, ap, owned, delay, h_early, h_due, hfresh, hearth, hdue):
+def redeem_delay_unrevoked_ok(
+  bs: M.BridgeState, +tx_h: Nat, +log_i: Nat, +reg_h: Nat, +ap: Nat, +owned: Bool,
+  +delay: Nat, +h_early: Nat, +h_due: Nat,
+  hfresh: {M.unwrap_find(M.bstate_unwraps(bs), tx_h, log_i) == None{} : Maybe<&2, M.UnwrapRec>},
+  hearth: {Nat.is_lt(h_early, Nat.add(reg_h, delay)) == True{} : Bool},
+  hdue: {Nat.is_le(Nat.add(reg_h, delay), h_due) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, bs, tx_h, log_i, reg_h, 1n+ap, owned)), tx_h, log_i, h_early, delay))) == False{} : Bool} &
+     {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_revoke_unwrap(M.bres_state(M.bridge_unwrap(True{}, bs, tx_h, log_i, reg_h, 1n+ap, owned)), tx_h, log_i)), tx_h, log_i, h_due, delay))) == False{} : Bool}:
   match bs:
     case M.BState{+us, +locked}:
-      +rec0 = {M.URec{tx_h, log_i, reg_h, 1n+ap, owned, False{}, False{}} : M.UnwrapRec}
+      +rec0 = {M.URec{tx_h, log_i, reg_h, 1n+ap, owned, False{}, False{}, 0n, 0n} : M.UnwrapRec}
       +us1 = {rec0 <> us : List<&2, M.UnwrapRec>}
       +bs1_exact = {M.BState{us1, locked} : M.BridgeState}
       e_u1 = Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes,
-        f => M.bridge_unwrap_check_dup(f, us, locked, tx_h, log_i, reg_h, 1n+ap, owned),
+        f => M.bridge_unwrap_check_dup(f, us, locked, tx_h, log_i, reg_h, 1n+ap, owned, 0n, 0n),
         M.unwrap_find(us, tx_h, log_i), None{}, hfresh)
       +e_bs1 = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
         M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, log_i, reg_h, 1n+ap, owned),
@@ -554,15 +638,15 @@ def Laws.redeem_requires_delay_and_unrevoked(bs, tx_h, log_i, reg_h, ap, owned, 
         Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, s, tx_h, log_i, h_early, delay))),
           M.bres_state(M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, log_i, reg_h, 1n+ap, owned)), bs1_exact, e_bs1),
         Equal.trans(Bool,
-          M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find(us1, tx_h, log_i), us1, locked, tx_h, log_i, h_early, delay))),
+          M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find(us1, tx_h, log_i), us1, locked, tx_h, log_i, h_early, delay, 0n, 0n, True{}))),
           M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, h_early), us1, locked, tx_h, log_i, 1n+ap, owned, False{}))),
           False{},
-          Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, us1, locked, tx_h, log_i, h_early, delay))),
+          Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, us1, locked, tx_h, log_i, h_early, delay, 0n, 0n, True{}))),
             M.unwrap_find(us1, tx_h, log_i), Some{rec0}, e_find1),
           Equal.cong(Bool, Bool, c => M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(c, us1, locked, tx_h, log_i, 1n+ap, owned, False{}))),
             M.redeem_delay_ok(reg_h, delay, h_early), False{}, e_del_false)))
       # Revoked case
-      +rec_rev = {M.URec{tx_h, log_i, reg_h, 1n+ap, owned, False{}, True{}} : M.UnwrapRec}
+      +rec_rev = {M.URec{tx_h, log_i, reg_h, 1n+ap, owned, False{}, True{}, 0n, 0n} : M.UnwrapRec}
       +us_rev = {rec_rev <> us : List<&2, M.UnwrapRec>}
       +bs_rev_exact = {M.BState{us_rev, locked} : M.BridgeState}
       e_set = Equal.cong(Bool, List<&2, M.UnwrapRec>,
@@ -591,18 +675,16 @@ def Laws.redeem_requires_delay_and_unrevoked(bs, tx_h, log_i, reg_h, ap, owned, 
         False{},
         Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, s, tx_h, log_i, h_due, delay))),
           M.bres_state(M.bridge_revoke_unwrap(M.bres_state(M.bridge_unwrap(True{}, M.BState{us, locked}, tx_h, log_i, reg_h, 1n+ap, owned)), tx_h, log_i)), bs_rev_exact, e_rev_st),
-        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, us_rev, locked, tx_h, log_i, h_due, delay))),
+        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, us_rev, locked, tx_h, log_i, h_due, delay, 0n, 0n, True{}))),
           M.unwrap_find(us_rev, tx_h, log_i), Some{rec_rev}, e_find_rev))
       (p_early, p_rev)
-
-# Law 10: redeem_once_only
 
 def maybe_urec_set_flags(m: Maybe<&2, M.UnwrapRec>, nr: Bool, nv: Bool) -> Maybe<&2, M.UnwrapRec>:
   match m:
     case None{}:
       None{}
-    case Some{M.URec{a, b, c, d, e, _, _}}:
-      Some{M.URec{a, b, c, d, e, nr, nv}}
+    case Some{M.URec{a, b, c, d, e, _, _, rz, ra}}:
+      Some{M.URec{a, b, c, d, e, nr, nv, rz, ra}}
 
 def maybe_urec_disc(m: Maybe<&2, M.UnwrapRec>) -> Type:
   match m:
@@ -618,49 +700,49 @@ def maybe_none_ne_some_urec(
   Unit{}
 
 def unwrap_find_set_flags_hit_step(
-  eqk: Bool, +th: Nat, +li: Nat, +rh: Nat, +amt: Nat, +ow: Bool, red: Bool, rev: Bool,
+  eqk: Bool, +th: Nat, +li: Nat, +rh: Nat, +amt: Nat, +ow: Bool, red: Bool, rev: Bool, +rz: Nat, +ra: Nat,
   +rest: List<&2, M.UnwrapRec>, +tx_h: Nat, +log_i: Nat, +nr: Bool, +nv: Bool,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool,
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
   heq: {M.unwrap_key_eq(th, li, tx_h, log_i) == eqk : Bool},
-  hfound: {M.pick_maybe_unwrap(eqk, Some{M.URec{th, li, rh, amt, ow, red, rev}}, M.unwrap_find(rest, tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>},
-  ih: ({M.unwrap_find(rest, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>}) ->
-      {M.unwrap_find(M.unwrap_set_flags(rest, tx_h, log_i, nr, nv), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>}
-) -> {M.unwrap_find(M.pick_unwrap_list(eqk, M.URec{th, li, rh, amt, ow, nr, nv} <> rest, M.URec{th, li, rh, amt, ow, red, rev} <> M.unwrap_set_flags(rest, tx_h, log_i, nr, nv)), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>}:
+  hfound: {M.pick_maybe_unwrap(eqk, Some{M.URec{th, li, rh, amt, ow, red, rev, rz, ra}}, M.unwrap_find(rest, tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
+  ih: ({M.unwrap_find(rest, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>}) ->
+      {M.unwrap_find(M.unwrap_set_flags(rest, tx_h, log_i, nr, nv), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>}
+) -> {M.unwrap_find(M.pick_unwrap_list(eqk, M.URec{th, li, rh, amt, ow, nr, nv, rz, ra} <> rest, M.URec{th, li, rh, amt, ow, red, rev, rz, ra} <> M.unwrap_set_flags(rest, tx_h, log_i, nr, nv)), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>}:
   match eqk:
     case True{}:
-      %Equal.sym(Bool, M.unwrap_key_eq(th, li, tx_h, log_i), True{}, heq) : {M.pick_maybe_unwrap(_, Some{M.URec{th, li, rh, amt, ow, nr, nv}}, M.unwrap_find(rest, tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>}
+      %Equal.sym(Bool, M.unwrap_key_eq(th, li, tx_h, log_i), True{}, heq) : {M.pick_maybe_unwrap(_, Some{M.URec{th, li, rh, amt, ow, nr, nv, rz, ra}}, M.unwrap_find(rest, tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>}
       Equal.cong(Maybe<&2, M.UnwrapRec>, Maybe<&2, M.UnwrapRec>,
         m => maybe_urec_set_flags(m, nr, nv),
-        Some{M.URec{th, li, rh, amt, ow, red, rev}}, Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}}, hfound)
+        Some{M.URec{th, li, rh, amt, ow, red, rev, rz, ra}}, Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}}, hfound)
     case False{}:
-      %Equal.sym(Bool, M.unwrap_key_eq(th, li, tx_h, log_i), False{}, heq) : {M.pick_maybe_unwrap(_, Some{M.URec{th, li, rh, amt, ow, red, rev}}, M.unwrap_find(M.unwrap_set_flags(rest, tx_h, log_i, nr, nv), tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>}
+      %Equal.sym(Bool, M.unwrap_key_eq(th, li, tx_h, log_i), False{}, heq) : {M.pick_maybe_unwrap(_, Some{M.URec{th, li, rh, amt, ow, red, rev, rz, ra}}, M.unwrap_find(M.unwrap_set_flags(rest, tx_h, log_i, nr, nv), tx_h, log_i)) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>}
       ih(hfound)
 
 def unwrap_find_set_flags_exact(
   us: List<&2, M.UnwrapRec>, +tx_h: Nat, +log_i: Nat, +nr: Bool, +nv: Bool,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>}
-) -> {M.unwrap_find(M.unwrap_set_flags(us, tx_h, log_i, nr, nv), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>}:
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>}
+) -> {M.unwrap_find(M.unwrap_set_flags(us, tx_h, log_i, nr, nv), tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>}:
   match us:
     case Nil{}:
-      Arith.absurd({None{} == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv}} : Maybe<&2, M.UnwrapRec>},
-        maybe_none_ne_some_urec(M.URec{oth, oli, orh, oamt, oow, ored, orev}, hfound))
-    case M.URec{+th, +li, +rh, +amt, +ow, red, rev} <> +rest:
-      unwrap_find_set_flags_hit_step(M.unwrap_key_eq(th, li, tx_h, log_i), th, li, rh, amt, ow, red, rev, rest, tx_h, log_i, nr, nv,
-        oth, oli, orh, oamt, oow, ored, orev, {==}, hfound,
-        hf => unwrap_find_set_flags_exact(rest, tx_h, log_i, nr, nv, oth, oli, orh, oamt, oow, ored, orev, hf))
+      Arith.absurd({None{} == Some{M.URec{oth, oli, orh, oamt, oow, nr, nv, orz, ora}} : Maybe<&2, M.UnwrapRec>},
+        maybe_none_ne_some_urec(M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}, hfound))
+    case M.URec{+th, +li, +rh, +amt, +ow, red, rev, +rz, +ra} <> +rest:
+      unwrap_find_set_flags_hit_step(M.unwrap_key_eq(th, li, tx_h, log_i), th, li, rh, amt, ow, red, rev, rz, ra, rest, tx_h, log_i, nr, nv,
+        oth, oli, orh, oamt, oow, ored, orev, orz, ora, {==}, hfound,
+        hf => unwrap_find_set_flags_exact(rest, tx_h, log_i, nr, nv, oth, oli, orh, oamt, oow, ored, orev, orz, ora, hf))
 
 def redeem_once_after_set(
   +us: List<&2, M.UnwrapRec>, +new_locked: Nat, +tx_h: Nat, +log_i: Nat, +h2: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>}
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>}
 ) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.BState{M.unwrap_set_flags(us, tx_h, log_i, True{}, orev), new_locked}, tx_h, log_i, h2, d2))) == False{} : Bool} &
      {M.bres_paid(M.bridge_redeem(True{}, M.BState{M.unwrap_set_flags(us, tx_h, log_i, True{}, orev), new_locked}, tx_h, log_i, h2, d2)) == 0n : Nat}:
   +us1 = M.unwrap_set_flags(us, tx_h, log_i, True{}, orev)
-  e_f = unwrap_find_set_flags_exact(us, tx_h, log_i, True{}, orev, oth, oli, orh, oamt, oow, ored, orev, hfound)
+  e_f = unwrap_find_set_flags_exact(us, tx_h, log_i, True{}, orev, oth, oli, orh, oamt, oow, ored, orev, orz, ora, hfound)
   +e_r2 = Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes,
-    f => M.bridge_redeem_found(f, us1, new_locked, tx_h, log_i, h2, d2),
-    M.unwrap_find(us1, tx_h, log_i), Some{M.URec{oth, oli, orh, oamt, oow, True{}, orev}}, e_f)
+    f => M.bridge_redeem_found(f, us1, new_locked, tx_h, log_i, h2, d2, 0n, 0n, True{}),
+    M.unwrap_find(us1, tx_h, log_i), Some{M.URec{oth, oli, orh, oamt, oow, True{}, orev, orz, ora}}, e_f)
   p1 = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
     M.bridge_redeem(True{}, M.BState{us1, new_locked}, tx_h, log_i, h2, d2),
     M.BRes{M.BErrAlreadyRedeemed{}, 0n, M.BState{us1, new_locked}}, e_r2)
@@ -671,8 +753,8 @@ def redeem_once_after_set(
 
 def redeem_once_vault(
   has_bal: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h2: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, False{}, ored, orev}} : Maybe<&2, M.UnwrapRec>},
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, False{}, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
   hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(has_bal, us, locked, tx_h, log_i, oamt, orev))) == True{} : Bool}
 ) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_vault(has_bal, us, locked, tx_h, log_i, oamt, orev)), tx_h, log_i, h2, d2))) == False{} : Bool} &
      {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_vault(has_bal, us, locked, tx_h, log_i, oamt, orev)), tx_h, log_i, h2, d2)) == 0n : Nat}:
@@ -683,25 +765,25 @@ def redeem_once_vault(
         {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
         Arith.bool_false_ne_true(hok))
     case True{}:
-      redeem_once_after_set(us, Nat.sub(locked, oamt), tx_h, log_i, h2, d2, oth, oli, orh, oamt, False{}, ored, orev, hfound)
+      redeem_once_after_set(us, Nat.sub(locked, oamt), tx_h, log_i, h2, d2, oth, oli, orh, oamt, False{}, ored, orev, orz, ora, hfound)
 
 def redeem_once_payout(
   owned: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h2: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, owned, ored, orev}} : Maybe<&2, M.UnwrapRec>},
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, owned, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
   hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_payout(owned, us, locked, tx_h, log_i, oamt, orev))) == True{} : Bool}
 ) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_payout(owned, us, locked, tx_h, log_i, oamt, orev)), tx_h, log_i, h2, d2))) == False{} : Bool} &
      {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_payout(owned, us, locked, tx_h, log_i, oamt, orev)), tx_h, log_i, h2, d2)) == 0n : Nat}:
   match owned:
     case True{}:
-      redeem_once_after_set(us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, True{}, ored, orev, hfound)
+      redeem_once_after_set(us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, True{}, ored, orev, orz, ora, hfound)
     case False{}:
-      redeem_once_vault(Nat.is_le(oamt, locked), us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, ored, orev, hfound, hok)
+      redeem_once_vault(Nat.is_le(oamt, locked), us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, ored, orev, orz, ora, hfound, hok)
 
 def redeem_once_delay(
   delay_ok: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h2: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>},
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
   hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(delay_ok, us, locked, tx_h, log_i, oamt, oow, orev))) == True{} : Bool}
 ) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_delay(delay_ok, us, locked, tx_h, log_i, oamt, oow, orev)), tx_h, log_i, h2, d2))) == False{} : Bool} &
      {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_delay(delay_ok, us, locked, tx_h, log_i, oamt, oow, orev)), tx_h, log_i, h2, d2)) == 0n : Nat}:
@@ -712,15 +794,31 @@ def redeem_once_delay(
         {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
         Arith.bool_false_ne_true(hok))
     case True{}:
-      redeem_once_payout(oow, us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, ored, orev, hfound, hok)
+      redeem_once_payout(oow, us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, ored, orev, orz, ora, hfound, hok)
+
+def redeem_once_pair(
+  pair_ok: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h1: Nat, +h2: Nat, +d1: Nat, +d2: Nat,
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
+  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_pair(pair_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1))) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_pair(pair_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
+     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_pair(pair_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat}:
+  match pair_ok:
+    case False{}:
+      Arith.absurd(
+        {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2))) == False{} : Bool} &
+        {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
+        Arith.bool_false_ne_true(hok))
+    case True{}:
+      redeem_once_delay(M.redeem_delay_ok(orh, d1, h1), us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, oow, ored, orev, orz, ora, hfound, hok)
 
 def redeem_once_rev(
   unrev_ok: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h1: Nat, +h2: Nat, +d1: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev}} : Maybe<&2, M.UnwrapRec>},
-  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1))) == True{} : Bool}
-) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
-     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat}:
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +ored: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, ored, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
+  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{}))) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2))) == False{} : Bool} &
+     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_rev(unrev_ok, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2)) == 0n : Nat}:
   match unrev_ok:
     case False{}:
       Arith.absurd(
@@ -728,15 +826,15 @@ def redeem_once_rev(
         {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
         Arith.bool_false_ne_true(hok))
     case True{}:
-      redeem_once_delay(M.redeem_delay_ok(orh, d1, h1), us, locked, tx_h, log_i, h2, d2, oth, oli, orh, oamt, oow, ored, orev, hfound, hok)
+      redeem_once_pair(M.bridge_redeem_pair_check(orz, ora, 0n, 0n, True{}), us, locked, tx_h, log_i, h1, h2, d1, d2, oth, oli, orh, oamt, oow, ored, orev, orz, ora, hfound, hok)
 
 def redeem_once_red(
   red: Bool, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h1: Nat, +h2: Nat, +d1: Nat, +d2: Nat,
-  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +orev: Bool,
-  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, red, orev}} : Maybe<&2, M.UnwrapRec>},
-  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1))) == True{} : Bool}
-) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
-     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat}:
+  +oth: Nat, +oli: Nat, +orh: Nat, +oamt: Nat, +oow: Bool, +orev: Bool, +orz: Nat, +ora: Nat,
+  hfound: {M.unwrap_find(us, tx_h, log_i) == Some{M.URec{oth, oli, orh, oamt, oow, red, orev, orz, ora}} : Maybe<&2, M.UnwrapRec>},
+  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{}))) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2))) == False{} : Bool} &
+     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_check_red(red, us, locked, tx_h, log_i, orh, oamt, oow, orev, orz, ora, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2)) == 0n : Nat}:
   match red:
     case True{}:
       Arith.absurd(
@@ -744,29 +842,161 @@ def redeem_once_red(
         {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
         Arith.bool_false_ne_true(hok))
     case False{}:
-      redeem_once_rev(M.redeem_unrevoked_ok(orev), us, locked, tx_h, log_i, h1, h2, d1, d2, oth, oli, orh, oamt, oow, False{}, orev, hfound, hok)
+      redeem_once_rev(M.redeem_unrevoked_ok(orev), us, locked, tx_h, log_i, h1, h2, d1, d2, oth, oli, orh, oamt, oow, False{}, orev, orz, ora, hfound, hok)
 
 def redeem_once_go(
   found: Maybe<&2, M.UnwrapRec>, +us: List<&2, M.UnwrapRec>, +locked: Nat, +tx_h: Nat, +log_i: Nat, +h1: Nat, +h2: Nat, +d1: Nat, +d2: Nat,
   ef: {M.unwrap_find(us, tx_h, log_i) == found : Maybe<&2, M.UnwrapRec>},
-  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1))) == True{} : Bool}
-) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
-     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat}:
+  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1, 0n, 0n, True{}))) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2))) == False{} : Bool} &
+     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem_found(found, us, locked, tx_h, log_i, h1, d1, 0n, 0n, True{})), tx_h, log_i, h2, d2)) == 0n : Nat}:
   match found:
     case None{}:
       Arith.absurd(
         {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2))) == False{} : Bool} &
         {M.bres_paid(M.bridge_redeem(True{}, M.BState{us, locked}, tx_h, log_i, h2, d2)) == 0n : Nat},
         Arith.bool_false_ne_true(hok))
-    case Some{M.URec{+th, +li, +rh, +amt, +ow, +red, +rev}}:
-      redeem_once_red(red, us, locked, tx_h, log_i, h1, h2, d1, d2, th, li, rh, amt, ow, rev, ef, hok)
+    case Some{M.URec{+th, +li, +rh, +amt, +ow, +red, +rev, +rz, +ra}}:
+      redeem_once_red(red, us, locked, tx_h, log_i, h1, h2, d1, d2, th, li, rh, amt, ow, rev, rz, ra, ef, hok)
 
-def Laws.redeem_once_only(bs, tx_h, log_i, h1, h2, d1, d2, hok):
+def redeem_once_only_ok(
+  bs: M.BridgeState, +tx_h: Nat, +log_i: Nat, +h1: Nat, +h2: Nat, +d1: Nat, +d2: Nat,
+  hok: {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, bs, tx_h, log_i, h1, d1))) == True{} : Bool}
+) -> {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem(True{}, bs, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
+     {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem(True{}, bs, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat}:
   match bs:
     case M.BState{+us, +locked}:
       redeem_once_go(M.unwrap_find(us, tx_h, log_i), us, locked, tx_h, log_i, h1, h2, d1, d2, {==}, hok)
 
-# Law 11: halt_blocks_actions_including_unhalt_cooldown
+def redeem_guard_join(
+  -A: Type, -B: Type, -C: Type,
+  p12: A & B, p34: C
+) -> A & B & C:
+  (p1, p2) = p12
+  (p1, (p2, p34))
+
+def Laws.redeem_guard_and_once_only(bs_fresh, bs_red, tx_h, log_i, reg_h, ap, owned, delay, h_early, h_due, h1, h2, d1, d2, hfresh, hearth, hdue, hok):
+  redeem_guard_join(
+    {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, bs_fresh, tx_h, log_i, reg_h, 1n+ap, owned)), tx_h, log_i, h_early, delay))) == False{} : Bool},
+    {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_revoke_unwrap(M.bres_state(M.bridge_unwrap(True{}, bs_fresh, tx_h, log_i, reg_h, 1n+ap, owned)), tx_h, log_i)), tx_h, log_i, h_due, delay))) == False{} : Bool},
+    {M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem(True{}, bs_red, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2))) == False{} : Bool} &
+    {M.bres_paid(M.bridge_redeem(True{}, M.bres_state(M.bridge_redeem(True{}, bs_red, tx_h, log_i, h1, d1)), tx_h, log_i, h2, d2)) == 0n : Nat},
+    redeem_delay_unrevoked_ok(bs_fresh, tx_h, log_i, reg_h, ap, owned, delay, h_early, h_due, hfresh, hearth, hdue),
+    redeem_once_only_ok(bs_red, tx_h, log_i, h1, h2, d1, d2, hok))
+
+# Law 6: bridge_redeem_requires_pair_match_and_redeemable
+
+def bridge_redeem_pair_rejected_res(
+  +tx_h: Nat, +log_i: Nat, +reg_h: Nat, +ap: Nat, +delay: Nat, +locked: Nat,
+  +req_zts: Nat, +req_addr: Nat, +pz: Nat, +pa: Nat, +pred: Bool,
+  hcheck_false: {M.bridge_redeem_pair_check(req_zts, req_addr, pz, pa, pred) == False{} : Bool}
+) -> {M.bridge_redeem_with_pair(True{}, M.bres_state(M.bridge_unwrap_pair(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, 1n+ap, False{}, req_zts, req_addr)), tx_h, log_i, Nat.add(reg_h, delay), delay, pz, pa, pred)
+      == M.BRes{M.BErrPairRejected{}, 0n, M.BState{[M.URec{tx_h, log_i, reg_h, 1n+ap, False{}, False{}, False{}, req_zts, req_addr}], locked}} : M.BridgeRes}:
+  +rec = {M.URec{tx_h, log_i, reg_h, 1n+ap, False{}, False{}, False{}, req_zts, req_addr} : M.UnwrapRec}
+  +e_keq = Arith.bool_and_intro(Nat.is_eq(tx_h, tx_h), Nat.is_eq(log_i, log_i), Arith.nat_eq_refl(tx_h), Arith.nat_eq_refl(log_i))
+  e_find = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
+    c => M.pick_maybe_unwrap(c, Some{rec}, None{}),
+    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
+  Equal.trans(M.BridgeRes,
+    M.bridge_redeem_found(M.unwrap_find([rec], tx_h, log_i), [rec], locked, tx_h, log_i, Nat.add(reg_h, delay), delay, pz, pa, pred),
+    M.bridge_redeem_check_pair(M.bridge_redeem_pair_check(req_zts, req_addr, pz, pa, pred), [rec], locked, tx_h, log_i, reg_h, 1n+ap, False{}, False{}, Nat.add(reg_h, delay), delay),
+    M.BRes{M.BErrPairRejected{}, 0n, M.BState{[rec], locked}},
+    Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes,
+      f => M.bridge_redeem_found(f, [rec], locked, tx_h, log_i, Nat.add(reg_h, delay), delay, pz, pa, pred),
+      M.unwrap_find([rec], tx_h, log_i), Some{rec}, e_find),
+    Equal.cong(Bool, M.BridgeRes,
+      c => M.bridge_redeem_check_pair(c, [rec], locked, tx_h, log_i, reg_h, 1n+ap, False{}, False{}, Nat.add(reg_h, delay), delay),
+      M.bridge_redeem_pair_check(req_zts, req_addr, pz, pa, pred), False{}, hcheck_false))
+
+def Laws.bridge_redeem_requires_pair_match_and_redeemable(tx_h, log_i, reg_h, ap, delay, locked, req_zts, req_addr, pair_zts, pair_addr, redeemable, other_zts, other_addr, hz_neq, ha_neq, hvault):
+  +rec = {M.URec{tx_h, log_i, reg_h, 1n+ap, False{}, False{}, False{}, req_zts, req_addr} : M.UnwrapRec}
+  +bs_reg = {M.BState{[rec], locked} : M.BridgeState}
+  +h_due = Nat.add(reg_h, delay)
+  +e_keq = Arith.bool_and_intro(Nat.is_eq(tx_h, tx_h), Nat.is_eq(log_i, log_i), Arith.nat_eq_refl(tx_h), Arith.nat_eq_refl(log_i))
+  +e_find = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
+    c => M.pick_maybe_unwrap(c, Some{rec}, None{}),
+    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
+  +ez = Arith.nat_eq_refl(req_zts)
+  +ea = Arith.nat_eq_refl(req_addr)
+  +e_match = Arith.bool_and_intro(Nat.is_eq(req_zts, req_zts), Nat.is_eq(req_addr, req_addr), ez, ea)
+  +e_chk_ok = Arith.bool_and_intro(M.bridge_redeem_pair_match(req_zts, req_addr, req_zts, req_addr), True{}, e_match, {==})
+  +e_del_ok = Arith.nat_le_refl(h_due)
+  +e_rd_ok = Equal.trans(M.BridgeRes,
+    M.bridge_redeem_found(M.unwrap_find([rec], tx_h, log_i), [rec], locked, tx_h, log_i, h_due, delay, req_zts, req_addr, True{}),
+    M.bridge_redeem_check_pair(M.bridge_redeem_pair_check(req_zts, req_addr, req_zts, req_addr, True{}), [rec], locked, tx_h, log_i, reg_h, 1n+ap, False{}, False{}, h_due, delay),
+    M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}),
+    Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes,
+      f => M.bridge_redeem_found(f, [rec], locked, tx_h, log_i, h_due, delay, req_zts, req_addr, True{}),
+      M.unwrap_find([rec], tx_h, log_i), Some{rec}, e_find),
+    Equal.trans(M.BridgeRes,
+      M.bridge_redeem_check_pair(M.bridge_redeem_pair_check(req_zts, req_addr, req_zts, req_addr, True{}), [rec], locked, tx_h, log_i, reg_h, 1n+ap, False{}, False{}, h_due, delay),
+      M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, h_due), [rec], locked, tx_h, log_i, 1n+ap, False{}, False{}),
+      M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}),
+      Equal.cong(Bool, M.BridgeRes,
+        c => M.bridge_redeem_check_pair(c, [rec], locked, tx_h, log_i, reg_h, 1n+ap, False{}, False{}, h_due, delay),
+        M.bridge_redeem_pair_check(req_zts, req_addr, req_zts, req_addr, True{}), True{}, e_chk_ok),
+      Equal.trans(M.BridgeRes,
+        M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, h_due), [rec], locked, tx_h, log_i, 1n+ap, False{}, False{}),
+        M.bridge_redeem_vault(Nat.is_le(1n+ap, locked), [rec], locked, tx_h, log_i, 1n+ap, False{}),
+        M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}),
+        Equal.cong(Bool, M.BridgeRes,
+          c => M.bridge_redeem_check_delay(c, [rec], locked, tx_h, log_i, 1n+ap, False{}, False{}),
+          M.redeem_delay_ok(reg_h, delay, h_due), True{}, e_del_ok),
+        Equal.cong(Bool, M.BridgeRes,
+          c => M.bridge_redeem_vault(c, [rec], locked, tx_h, log_i, 1n+ap, False{}),
+          Nat.is_le(1n+ap, locked), True{}, hvault))))
+  p_ok_st = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, True{}),
+    M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}), e_rd_ok)
+  p_ok_paid = Equal.cong(M.BridgeRes, Nat, M.bres_paid,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, True{}),
+    M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}), e_rd_ok)
+  p_ok_vault = Equal.cong(M.BridgeRes, Nat, r => M.bstate_locked(M.bres_state(r)),
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, True{}),
+    M.bridge_redeem_vault(True{}, [rec], locked, tx_h, log_i, 1n+ap, False{}), e_rd_ok)
+  # Address changed after unwrap:
+  e_m_addr = Equal.trans(Bool,
+    Bool.and(Nat.is_eq(req_zts, req_zts), Nat.is_eq(req_addr, other_addr)),
+    Bool.and(Nat.is_eq(req_zts, req_zts), False{}),
+    False{},
+    Equal.cong(Bool, Bool, x => Bool.and(Nat.is_eq(req_zts, req_zts), x), Nat.is_eq(req_addr, other_addr), False{}, ha_neq),
+    bool_and_false_r(Nat.is_eq(req_zts, req_zts)))
+  e_chk_addr = Equal.cong(Bool, Bool, x => Bool.and(x, True{}), M.bridge_redeem_pair_match(req_zts, req_addr, req_zts, other_addr), False{}, e_m_addr)
+  +e_r_addr = bridge_redeem_pair_rejected_res(tx_h, log_i, reg_h, ap, delay, locked, req_zts, req_addr, req_zts, other_addr, True{}, e_chk_addr)
+  p_addr_st = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, other_addr, True{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_addr)
+  p_addr_paid = Equal.cong(M.BridgeRes, Nat, M.bres_paid,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, other_addr, True{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_addr)
+  p_addr_bs = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, other_addr, True{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_addr)
+  # TokenStandard mismatch:
+  e_m_zts = Equal.cong(Bool, Bool, x => Bool.and(x, Nat.is_eq(req_addr, req_addr)), Nat.is_eq(req_zts, other_zts), False{}, hz_neq)
+  e_chk_zts = Equal.cong(Bool, Bool, x => Bool.and(x, True{}), M.bridge_redeem_pair_match(req_zts, req_addr, other_zts, req_addr), False{}, e_m_zts)
+  +e_r_zts = bridge_redeem_pair_rejected_res(tx_h, log_i, reg_h, ap, delay, locked, req_zts, req_addr, other_zts, req_addr, True{}, e_chk_zts)
+  p_zts_st = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, other_zts, req_addr, True{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_zts)
+  p_zts_bs = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, other_zts, req_addr, True{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_zts)
+  # Disabled redemption:
+  e_chk_unred = bool_and_false_r(M.bridge_redeem_pair_match(req_zts, req_addr, req_zts, req_addr))
+  +e_r_unred = bridge_redeem_pair_rejected_res(tx_h, log_i, reg_h, ap, delay, locked, req_zts, req_addr, req_zts, req_addr, False{}, e_chk_unred)
+  p_unred_st = Equal.cong(M.BridgeRes, Bool, r => M.bstatus_ok(M.bres_status(r)),
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, False{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_unred)
+  p_unred_paid = Equal.cong(M.BridgeRes, Nat, M.bres_paid,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, False{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_unred)
+  p_unred_bs = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
+    M.bridge_redeem_with_pair(True{}, bs_reg, tx_h, log_i, h_due, delay, req_zts, req_addr, False{}),
+    M.BRes{M.BErrPairRejected{}, 0n, bs_reg}, e_r_unred)
+  ({==}, (p_ok_st, (p_ok_paid, (p_ok_vault, (p_addr_st, (p_addr_paid, (p_addr_bs, (p_zts_st, (p_zts_bs, (p_unred_st, (p_unred_paid, p_unred_bs)))))))))))
+
+# Law 7: halt_blocks_actions_including_unhalt_cooldown
 
 def Laws.halt_blocks_actions_including_unhalt_cooldown(init, ng, ua, ud, h_cool, h_after, orch, bs, tx_h, log_i, amt, hcool, hafter, hng):
   +p1 = Equal.trans(Bool,
@@ -787,7 +1017,7 @@ def Laws.halt_blocks_actions_including_unhalt_cooldown(init, ng, ua, ud, h_cool,
     Arith.bool_and_intro(Nat.is_lt(Nat.add(ua, ud), h_after), True{}, hafter, {==}))
   (p1, (p2, (p3, ({==}, {==}))))
 
-# Law 12: bridge_can_perform_action_requires_min_guardians
+# Law 8: bridge_can_perform_action_requires_min_guardians
 
 def Laws.bridge_can_perform_action_requires_min_guardians(ng, ua, ud, fh, hlt):
   e_ng = Arith.nat_le_false_of_lt(ng, 5n, hlt)
@@ -795,9 +1025,9 @@ def Laws.bridge_can_perform_action_requires_min_guardians(ng, ua, ud, fh, hlt):
   p3 = bool_and_false_r(M.unhalt_cooldown_passed(ua, ud, fh))
   (p1, ({==}, p3))
 
-# Law 13: time_challenge_starts_then_executes_strictly_after_delay
+# Law 9: time_challenge_spec
 
-def Laws.time_challenge_starts_then_executes_strictly_after_delay(hp, start_h, delay, h_not_due, h_due, hnd, hd):
+def Laws.time_challenge_spec(hp, h2p, start_h, delay, h_not_due, h_due, fh, hnd, hd, hneq):
   +e_eq = Arith.nat_eq_refl(1n+hp)
   e_nd = Arith.nat_lt_false_of_le(Nat.add(start_h, delay), h_not_due, hnd)
   +e_r_nd = Equal.trans(M.TCRes,
@@ -837,20 +1067,134 @@ def Laws.time_challenge_starts_then_executes_strictly_after_delay(hp, start_h, d
   p5 = Equal.cong(M.ChallengeState, M.TCStatus, s => M.tcres_status(M.time_challenge_step(s, 1n+hp, delay, 1n+h_due)),
     M.tcres_state(M.time_challenge_step(M.tcres_state(M.time_challenge_step(M.CState{1n+hp, start_h}, 1n+hp, delay, h_not_due)), 1n+hp, delay, h_due)),
     M.CState{0n, start_h}, e_st_exec)
-  ({==}, (p2, (p3, (p4, p5))))
+  +e_r_chg = Equal.cong(Bool, M.TCRes,
+    c => M.time_challenge_match(c, 1n+hp, start_h, 1n+h2p, delay, fh),
+    Nat.is_eq(1n+hp, 1n+h2p), False{}, hneq)
+  p6 = Equal.cong(M.TCRes, M.TCStatus, M.tcres_status, M.time_challenge_step(M.CState{1n+hp, start_h}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r_chg)
+  p7 = Equal.cong(M.TCRes, Nat, r => M.cstate_hash(M.tcres_state(r)), M.time_challenge_step(M.CState{1n+hp, start_h}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r_chg)
+  p8 = Equal.cong(M.TCRes, Nat, r => M.cstate_start(M.tcres_state(r)), M.time_challenge_step(M.CState{1n+hp, start_h}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r_chg)
+  ({==}, (p2, (p3, (p4, (p5, (p6, (p7, p8)))))))
 
-# Law 14: time_challenge_changed_params_restarts_clock
+# Law 10: time_challenge_comparison_overflow_safe
 
-def Laws.time_challenge_changed_params_restarts_clock(h1p, h2p, sh, delay, fh, hneq):
-  +e_r = Equal.cong(Bool, M.TCRes,
-    c => M.time_challenge_match(c, 1n+h1p, sh, 1n+h2p, delay, fh),
-    Nat.is_eq(1n+h1p, 1n+h2p), False{}, hneq)
-  p1 = Equal.cong(M.TCRes, M.TCStatus, M.tcres_status, M.time_challenge_step(M.CState{1n+h1p, sh}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r)
-  p2 = Equal.cong(M.TCRes, Nat, r => M.cstate_hash(M.tcres_state(r)), M.time_challenge_step(M.CState{1n+h1p, sh}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r)
-  p3 = Equal.cong(M.TCRes, Nat, r => M.cstate_start(M.tcres_state(r)), M.time_challenge_step(M.CState{1n+h1p, sh}, 1n+h2p, delay, fh), M.TCOk{M.TCStarted{}, M.CState{1n+h2p, fh}}, e_r)
-  (p1, (p2, p3))
+def tc_not_due_safe_gt_go(
+  c: Bool, +fh: Nat, +start_h: Nat, +delay: Nat,
+  h_st_le_fh: {Nat.is_le(start_h, fh) == True{} : Bool},
+  ec: {Nat.is_le(Nat.sub(fh, start_h), delay) == c : Bool}
+) -> {c == Nat.is_le(fh, Nat.add(start_h, delay)) : Bool}:
+  match c:
+    case True{}:
+      h_add = Arith.nat_add_le_compat_l(start_h, Nat.sub(fh, start_h), delay, ec)
+      h_le = Equal.trans(Bool,
+        Nat.is_le(fh, Nat.add(start_h, delay)),
+        Nat.is_le(Nat.add(start_h, Nat.sub(fh, start_h)), Nat.add(start_h, delay)),
+        True{},
+        Equal.cong(Nat, Bool, x => Nat.is_le(x, Nat.add(start_h, delay)), fh, Nat.add(start_h, Nat.sub(fh, start_h)),
+          Equal.sym(Nat, Nat.add(start_h, Nat.sub(fh, start_h)), fh, Arith.nat_le_add_sub(fh, start_h, h_st_le_fh))),
+        h_add)
+      Equal.sym(Bool, Nat.is_le(fh, Nat.add(start_h, delay)), True{}, h_le)
+    case False{}:
+      h_dl_lt = Arith.nat_le_false_implies_lt(Nat.sub(fh, start_h), delay, ec)
+      h_add_lt = Arith.nat_add_lt_compat_l(start_h, delay, Nat.sub(fh, start_h), h_dl_lt)
+      h_lt = Equal.trans(Bool,
+        Nat.is_lt(Nat.add(start_h, delay), fh),
+        Nat.is_lt(Nat.add(start_h, delay), Nat.add(start_h, Nat.sub(fh, start_h))),
+        True{},
+        Equal.cong(Nat, Bool, x => Nat.is_lt(Nat.add(start_h, delay), x), fh, Nat.add(start_h, Nat.sub(fh, start_h)),
+          Equal.sym(Nat, Nat.add(start_h, Nat.sub(fh, start_h)), fh, Arith.nat_le_add_sub(fh, start_h, h_st_le_fh))),
+        h_add_lt)
+      Equal.sym(Bool, Nat.is_le(fh, Nat.add(start_h, delay)), False{},
+        Arith.nat_le_false_of_lt(Nat.add(start_h, delay), fh, h_lt))
 
-# Law 15: guardian_emergency_strict_majority
+def tc_not_due_safe_go(
+  b: Bool, +fh: Nat, +start_h: Nat, +delay: Nat,
+  eb: {Nat.is_le(fh, start_h) == b : Bool}
+) -> {Bool.or(b, Nat.is_le(Nat.sub(fh, start_h), delay)) == Nat.is_le(fh, Nat.add(start_h, delay)) : Bool}:
+  match b:
+    case True{}:
+      h_le = Arith.nat_le_trans(fh, start_h, Nat.add(start_h, delay), eb, Arith.nat_le_add_r(start_h, delay))
+      Equal.sym(Bool, Nat.is_le(fh, Nat.add(start_h, delay)), True{}, h_le)
+    case False{}:
+      h_st_le_fh = Arith.nat_lt_implies_le(start_h, fh, Arith.nat_le_false_implies_lt(fh, start_h, eb))
+      tc_not_due_safe_gt_go(Nat.is_le(Nat.sub(fh, start_h), delay), fh, start_h, delay, h_st_le_fh, {==})
+
+def Laws.time_challenge_comparison_overflow_safe(mw, hp, fh, start_h, delay, h_due, fh_w, sh_w, dl_w, hsh_lt, hdl_lt, hwrap, hge, hdiff, hdue):
+  p1 = tc_not_due_safe_go(Nat.is_le(fh, start_h), fh, start_h, delay, {==})
+  +mod_w = {1n+mw : Nat}
+  +sum_w = Nat.add(sh_w, dl_w)
+  +r = Nat.sub(sum_w, mod_w)
+  +e_decomp = Arith.nat_le_add_sub(sum_w, mod_w, hwrap)
+  h_sum_lt = Arith.nat_add_lt_compat_l(sh_w, dl_w, mod_w, hdl_lt)
+  h_mr_lt_ms = Equal.trans(Bool,
+    Nat.is_lt(Nat.add(mod_w, r), Nat.add(mod_w, sh_w)),
+    Nat.is_lt(sum_w, Nat.add(sh_w, mod_w)),
+    True{},
+    Equal.trans(Bool,
+      Nat.is_lt(Nat.add(mod_w, r), Nat.add(mod_w, sh_w)),
+      Nat.is_lt(sum_w, Nat.add(mod_w, sh_w)),
+      Nat.is_lt(sum_w, Nat.add(sh_w, mod_w)),
+      Equal.cong(Nat, Bool, x => Nat.is_lt(x, Nat.add(mod_w, sh_w)), Nat.add(mod_w, r), sum_w, e_decomp),
+      Equal.cong(Nat, Bool, x => Nat.is_lt(sum_w, x), Nat.add(mod_w, sh_w), Nat.add(sh_w, mod_w), Arith.add_comm(mod_w, sh_w))),
+    h_sum_lt)
+  +h_r_lt_sh = nat_add_lt_cancel_l(mod_w, r, sh_w, h_mr_lt_ms)
+  h_r_lt_mod = Arith.nat_lt_trans_le(r, sh_w, mod_w, h_r_lt_sh, Arith.nat_lt_implies_le(sh_w, mod_w, hsh_lt))
+  e_mul1 = Arith.add_zero_r(mod_w)
+  e_sum_to_mul = Equal.trans(Nat,
+    sum_w,
+    Nat.add(mod_w, r),
+    Nat.add(Nat.mul(1n, mod_w), r),
+    Equal.sym(Nat, Nat.add(mod_w, r), sum_w, e_decomp),
+    Equal.cong(Nat, Nat, x => Nat.add(x, r), mod_w, Nat.mul(1n, mod_w), Equal.sym(Nat, Nat.mul(1n, mod_w), mod_w, e_mul1)))
+  e_mod_eq = Equal.trans(Nat,
+    Nat.mod(sum_w, mod_w),
+    Nat.mod(Nat.add(Nat.mul(1n, mod_w), r), mod_w),
+    r,
+    Equal.cong(Nat, Nat, x => Nat.mod(x, mod_w), sum_w, Nat.add(Nat.mul(1n, mod_w), r), e_sum_to_mul),
+    Arith.mod_add_mul(1n, r, mw, h_r_lt_mod))
+  h_r_lt_fh = Arith.nat_lt_trans_le(r, sh_w, fh_w, h_r_lt_sh, hge)
+  +p2 = Equal.trans(Bool,
+    Nat.is_lt(Nat.mod(sum_w, mod_w), fh_w),
+    Nat.is_lt(r, fh_w),
+    True{},
+    Equal.cong(Nat, Bool, x => Nat.is_lt(x, fh_w), Nat.mod(sum_w, mod_w), r, e_mod_eq),
+    h_r_lt_fh)
+  p3 = Arith.nat_le_false_of_lt(Nat.mod(sum_w, mod_w), fh_w, p2)
+  e_not_due_w = Equal.trans(Bool,
+    Bool.or(Nat.is_le(fh_w, sh_w), Nat.is_le(Nat.sub(fh_w, sh_w), dl_w)),
+    Bool.or(Nat.is_le(fh_w, sh_w), True{}),
+    True{},
+    Equal.cong(Bool, Bool, x => Bool.or(Nat.is_le(fh_w, sh_w), x), Nat.is_le(Nat.sub(fh_w, sh_w), dl_w), True{}, hdiff),
+    bool_or_true_r(Nat.is_le(fh_w, sh_w)))
+  +e_hp_eq = Arith.nat_eq_refl(1n+hp)
+  p4 = Equal.trans(M.TCRes,
+    M.time_challenge_match_bounded(Nat.is_eq(1n+hp, 1n+hp), mod_w, 1n+hp, sh_w, 1n+hp, dl_w, fh_w),
+    M.time_challenge_check_due(Bool.not(M.tc_not_due_guarded(mod_w, fh_w, sh_w, dl_w)), 1n+hp, sh_w),
+    M.TCOk{M.TCNotDue{}, M.CState{1n+hp, sh_w}},
+    Equal.cong(Bool, M.TCRes,
+      c => M.time_challenge_match_bounded(c, mod_w, 1n+hp, sh_w, 1n+hp, dl_w, fh_w),
+      Nat.is_eq(1n+hp, 1n+hp), True{}, e_hp_eq),
+    Equal.cong(Bool, M.TCRes,
+      b => M.time_challenge_check_due(Bool.not(b), 1n+hp, sh_w),
+      M.tc_not_due_guarded(mod_w, fh_w, sh_w, dl_w), True{}, e_not_due_w))
+  e_not_due_false = Equal.trans(Bool,
+    M.tc_not_due_safe(h_due, start_h, delay),
+    Nat.is_le(h_due, Nat.add(start_h, delay)),
+    False{},
+    tc_not_due_safe_go(Nat.is_le(h_due, start_h), h_due, start_h, delay, {==}),
+    Arith.nat_le_false_of_lt(Nat.add(start_h, delay), h_due, hdue))
+  p5 = Equal.trans(M.TCRes,
+    M.time_challenge_match_bounded(Nat.is_eq(1n+hp, 1n+hp), mod_w, 1n+hp, start_h, 1n+hp, delay, h_due),
+    M.time_challenge_check_due(Bool.not(M.tc_not_due_guarded(mod_w, h_due, start_h, delay)), 1n+hp, start_h),
+    M.TCOk{M.TCExecuted{}, M.CState{0n, start_h}},
+    Equal.cong(Bool, M.TCRes,
+      c => M.time_challenge_match_bounded(c, mod_w, 1n+hp, start_h, 1n+hp, delay, h_due),
+      Nat.is_eq(1n+hp, 1n+hp), True{}, e_hp_eq),
+    Equal.cong(Bool, M.TCRes,
+      b => M.time_challenge_check_due(Bool.not(b), 1n+hp, start_h),
+      M.tc_not_due_guarded(mod_w, h_due, start_h, delay), False{}, e_not_due_false))
+  (p1, (p2, (p3, (p4, p5))))
+
+# Law 11: guardian_emergency_strict_majority
 
 def div2_lt_iff_go(
   +n: Nat, +v: Nat, +b: Bool,
@@ -933,7 +1277,6 @@ def disjoint_maj_go(
       h2 = Equal.trans(Bool, Nat.is_le(1n+n, Nat.mul(2n, v2)), Nat.is_lt(n, Nat.mul(2n, v2)), True{},
         Equal.sym(Bool, Nat.is_lt(n, Nat.mul(2n, v2)), Nat.is_le(1n+n, Nat.mul(2n, v2)), Arith.nat_lt_to_succ_le(n, Nat.mul(2n, v2))), e2)
       h_add = Arith.nat_add_le_compat(1n+n, Nat.mul(2n, v1), 1n+n, Nat.mul(2n, v2), h1, h2)
-      e_rhs = Equal.sym(Nat, Nat.mul(2n, Nat.add(v1, v2)), Nat.add(Nat.mul(2n, v1), Nat.mul(2n, v2)), Arith.mul_add_distr_l(2n, v1, v2))
       h_to_2n = Arith.nat_le_trans(Nat.add(1n+n, 1n+n), Nat.mul(2n, Nat.add(v1, v2)), Nat.mul(2n, n),
         Equal.trans(Bool, Nat.is_le(Nat.add(1n+n, 1n+n), Nat.mul(2n, Nat.add(v1, v2))), Nat.is_le(Nat.add(1n+n, 1n+n), Nat.add(Nat.mul(2n, v1), Nat.mul(2n, v2))), True{},
           Equal.cong(Nat, Bool, x => Nat.is_le(Nat.add(1n+n, 1n+n), x), Nat.mul(2n, Nat.add(v1, v2)), Nat.add(Nat.mul(2n, v1), Nat.mul(2n, v2)), Arith.mul_add_distr_l(2n, v1, v2)), h_add),
@@ -990,10 +1333,10 @@ def Laws.guardian_emergency_strict_majority(n, v1, v2, k, hn, hsum):
   (p1, (p2, p3))
 
 # =============================================================================
-# 3. LiquidityContract Proofs (Laws 16-20)
+# 3. LiquidityContract Proofs (Laws 12-16)
 # =============================================================================
 
-# Law 16: liquidity_tuple_10000_bps_exact_post_dp
+# Law 12: liquidity_tuple_10000_bps_exact_post_dp
 
 def Laws.liquidity_tuple_10000_bps_exact_post_dp(zh, zt, qh, qt, bp, mc, hbp_lt, hvalid):
   +h_z = Arith.bool_and_elim_l(M.tuple_validate_post_dp(zh <> zt, 1n+bp, 1n+mc), M.tuple_validate_post_dp(qh <> qt, 1n+bp, 1n+mc), hvalid)
@@ -1050,46 +1393,40 @@ def Laws.liquidity_tuple_10000_bps_exact_post_dp(zh, zt, qh, qt, bp, mc, hbp_lt,
     Nat.is_eq(Nat.mod(Nat.add(1n+bp, 0n), 1n+mc), 1n+bp), h_pre_z, h_pre_q)
   ({==}, (p_sum_eq, (p_all, (p_post_rej, p_pre_acc))))
 
-# Law 17: liquidity_stake_linear_weight_1x_to_12x
+# Law 13: liquidity_stake_linear_weight_1x_to_12x
 
-def Laws.liquidity_stake_linear_weight_1x_to_12x(amt1, amt2, m1, m2, over, ha, hm):
+def Laws.liquidity_stake_linear_weight_1x_to_12x(amt1, amt2, m1, m2, m_ok, over, ha, hm, hm_lo, hm_hi):
+  p_step = Equal.trans(Nat,
+    Nat.mul(amt1, 1n+m1),
+    Nat.add(amt1, Nat.mul(amt1, m1)),
+    Nat.add(Nat.mul(amt1, m1), amt1),
+    Arith.mul_succ_r(amt1, m1),
+    Arith.add_comm(amt1, Nat.mul(amt1, m1)))
   p_mono = Arith.nat_le_trans(Nat.mul(amt1, m1), Nat.mul(amt2, m1), Nat.mul(amt2, m2),
     Arith.nat_mul_le_compat_r(amt1, amt2, m1, ha),
     Arith.nat_mul_le_compat_l(amt2, m1, m2, hm))
-  (Arith.mul_one_r(amt1), ({==}, (p_mono, ({==}, {==}))))
+  p_valid = Arith.bool_and_intro(Nat.is_le(1n, m_ok), Nat.is_le(m_ok, 12n), hm_lo, hm_hi)
+  ({==}, (p_step, (p_mono, (p_valid, ({==}, {==})))))
 
-# Law 18: liquidity_reward_distribution_conserves_pool
+# Law 14: liquidity_reward_distribution_conserves_pool (reuses Arith.share_distribution_conserves_pool)
 
-def liq_dist_mul_le(+pool: Nat, +tp: Nat, ws: List<&2, Nat>) -> {Nat.is_le(Nat.mul(M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)), 1n+tp), Nat.mul(pool, M.sum_list(ws))) == True{} : Bool}:
+def sum_list_eq_arith(xs: List<&2, Nat>) -> {M.sum_list(xs) == Arith.nat_list_sum(xs) : Nat}:
+  match xs:
+    case Nil{}:
+      {==}
+    case x <> rest:
+      Equal.cong(Nat, Nat, s => Nat.add(x, s), M.sum_list(rest), Arith.nat_list_sum(rest), sum_list_eq_arith(rest))
+
+def liq_dist_pos_eq_arith(
+  +pool: Nat, +tp: Nat, ws: List<&2, Nat>
+) -> {M.liq_distribute_go(pool, 1n+tp, ws) == Arith.pro_rata_shares_pos(ws, pool, 1n+tp) : List<&2, Nat>}:
   match ws:
     case Nil{}:
-      Arith.nat_le_zero(Nat.mul(pool, 0n))
-    case +w <> +rest:
-      +sh = Nat.div(Nat.mul(pool, w), 1n+tp)
-      +rem = Nat.mod(Nat.mul(pool, w), 1n+tp)
-      +rest_sh = M.sum_list(M.liq_distribute_go(pool, 1n+tp, rest))
-      h_head = Equal.trans(Bool,
-        Nat.is_le(Nat.mul(sh, 1n+tp), Nat.mul(pool, w)),
-        Nat.is_le(Nat.mul(sh, 1n+tp), Nat.add(Nat.mul(sh, 1n+tp), rem)),
-        True{},
-        Equal.cong(Nat, Bool, x => Nat.is_le(Nat.mul(sh, 1n+tp), x), Nat.mul(pool, w), Nat.add(Nat.mul(sh, 1n+tp), rem),
-          Equal.sym(Nat, Nat.add(Nat.mul(sh, 1n+tp), rem), Nat.mul(pool, w), Arith.divmod_euclid(Nat.mul(pool, w), tp))),
-        Arith.nat_le_add_r(Nat.mul(sh, 1n+tp), rem))
-      h_tail = liq_dist_mul_le(pool, tp, rest)
-      h_both = Arith.nat_add_le_compat(Nat.mul(sh, 1n+tp), Nat.mul(pool, w), Nat.mul(rest_sh, 1n+tp), Nat.mul(pool, M.sum_list(rest)), h_head, h_tail)
-      e_l = Arith.mul_add_distr_r(sh, rest_sh, 1n+tp)
-      e_r = Arith.mul_add_distr_l(pool, w, M.sum_list(rest))
-      Equal.trans(Bool,
-        Nat.is_le(Nat.mul(Nat.add(sh, rest_sh), 1n+tp), Nat.mul(pool, Nat.add(w, M.sum_list(rest)))),
-        Nat.is_le(Nat.add(Nat.mul(sh, 1n+tp), Nat.mul(rest_sh, 1n+tp)), Nat.add(Nat.mul(pool, w), Nat.mul(pool, M.sum_list(rest)))),
-        True{},
-        Equal.trans(Bool,
-          Nat.is_le(Nat.mul(Nat.add(sh, rest_sh), 1n+tp), Nat.mul(pool, Nat.add(w, M.sum_list(rest)))),
-          Nat.is_le(Nat.add(Nat.mul(sh, 1n+tp), Nat.mul(rest_sh, 1n+tp)), Nat.mul(pool, Nat.add(w, M.sum_list(rest)))),
-          Nat.is_le(Nat.add(Nat.mul(sh, 1n+tp), Nat.mul(rest_sh, 1n+tp)), Nat.add(Nat.mul(pool, w), Nat.mul(pool, M.sum_list(rest)))),
-          Equal.cong(Nat, Bool, x => Nat.is_le(x, Nat.mul(pool, Nat.add(w, M.sum_list(rest)))), Nat.mul(Nat.add(sh, rest_sh), 1n+tp), Nat.add(Nat.mul(sh, 1n+tp), Nat.mul(rest_sh, 1n+tp)), e_l),
-          Equal.cong(Nat, Bool, x => Nat.is_le(Nat.add(Nat.mul(sh, 1n+tp), Nat.mul(rest_sh, 1n+tp)), x), Nat.mul(pool, Nat.add(w, M.sum_list(rest))), Nat.add(Nat.mul(pool, w), Nat.mul(pool, M.sum_list(rest))), e_r)),
-        h_both)
+      {==}
+    case w <> rest:
+      Equal.cong(List<&2, Nat>, List<&2, Nat>, xs => Nat.div(Nat.mul(pool, w), 1n+tp) <> xs,
+        M.liq_distribute_go(pool, 1n+tp, rest), Arith.pro_rata_shares_pos(rest, pool, 1n+tp),
+        liq_dist_pos_eq_arith(pool, tp, rest))
 
 def liq_dist_zero_sum(pool: Nat, ws: List<&2, Nat>) -> {M.sum_list(M.liq_distribute_go(pool, 0n, ws)) == 0n : Nat}:
   match ws:
@@ -1098,33 +1435,43 @@ def liq_dist_zero_sum(pool: Nat, ws: List<&2, Nat>) -> {M.sum_list(M.liq_distrib
     case _ <> rest:
       liq_dist_zero_sum(pool, rest)
 
-def liq_dist_conserve_go(
-  +tot: Nat, +pool: Nat, +ws: List<&2, Nat>,
-  etot: {M.sum_list(ws) == tot : Nat}
-) -> {Nat.is_le(M.sum_list(M.liq_distribute_go(pool, tot, ws)), pool) == True{} : Bool}:
+def liq_dist_sum_eq_arith(
+  +tot: Nat, +pool: Nat, +ws: List<&2, Nat>
+) -> {M.sum_list(M.liq_distribute_go(pool, tot, ws)) == Arith.nat_list_sum(Arith.pro_rata_shares(pool, ws, tot)) : Nat}:
   match tot:
     case 0n:
-      Equal.trans(Bool,
-        Nat.is_le(M.sum_list(M.liq_distribute_go(pool, 0n, ws)), pool),
-        Nat.is_le(0n, pool),
-        True{},
-        Equal.cong(Nat, Bool, x => Nat.is_le(x, pool), M.sum_list(M.liq_distribute_go(pool, 0n, ws)), 0n, liq_dist_zero_sum(pool, ws)),
-        Arith.nat_le_zero(pool))
+      liq_dist_zero_sum(pool, ws)
     case 1n+tp:
-      h_mul = Equal.trans(Bool,
-        Nat.is_le(Nat.mul(M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)), 1n+tp), Nat.mul(pool, 1n+tp)),
-        Nat.is_le(Nat.mul(M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)), 1n+tp), Nat.mul(pool, M.sum_list(ws))),
-        True{},
-        Equal.cong(Nat, Bool, x => Nat.is_le(Nat.mul(M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)), 1n+tp), Nat.mul(pool, x)), 1n+tp, M.sum_list(ws),
-          Equal.sym(Nat, M.sum_list(ws), 1n+tp, etot)),
-        liq_dist_mul_le(pool, tp, ws))
-      nat_mul_le_cancel_r(M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)), pool, tp, h_mul)
+      Equal.trans(Nat,
+        M.sum_list(M.liq_distribute_go(pool, 1n+tp, ws)),
+        M.sum_list(Arith.pro_rata_shares_pos(ws, pool, 1n+tp)),
+        Arith.nat_list_sum(Arith.pro_rata_shares_pos(ws, pool, 1n+tp)),
+        Equal.cong(List<&2, Nat>, Nat, M.sum_list, M.liq_distribute_go(pool, 1n+tp, ws), Arith.pro_rata_shares_pos(ws, pool, 1n+tp),
+          liq_dist_pos_eq_arith(pool, tp, ws)),
+        sum_list_eq_arith(Arith.pro_rata_shares_pos(ws, pool, 1n+tp)))
 
 def Laws.liquidity_reward_distribution_conserves_pool(pool, ws):
-  +h_le = liq_dist_conserve_go(M.sum_list(ws), pool, ws, {==})
+  +tot = M.sum_list(ws)
+  h_sum_le = Equal.trans(Bool,
+    Nat.is_le(Arith.nat_list_sum(ws), tot),
+    Nat.is_le(tot, tot),
+    True{},
+    Equal.cong(Nat, Bool, x => Nat.is_le(x, tot), Arith.nat_list_sum(ws), tot,
+      Equal.sym(Nat, tot, Arith.nat_list_sum(ws), sum_list_eq_arith(ws))),
+    Arith.nat_le_refl(tot))
+  h_arith = Arith.share_distribution_conserves_pool(pool, ws, tot, h_sum_le)
+  +h_le = Equal.trans(Bool,
+    Nat.is_le(M.sum_list(M.liq_distribute(pool, ws)), pool),
+    Nat.is_le(Arith.nat_list_sum(Arith.pro_rata_shares(pool, ws, tot)), pool),
+    True{},
+    Equal.cong(Nat, Bool, x => Nat.is_le(x, pool),
+      M.sum_list(M.liq_distribute(pool, ws)),
+      Arith.nat_list_sum(Arith.pro_rata_shares(pool, ws, tot)),
+      liq_dist_sum_eq_arith(tot, pool, ws)),
+    h_arith)
   (h_le, Arith.nat_le_add_sub(pool, M.sum_list(M.liq_distribute(pool, ws)), h_le))
 
-# Law 19: legacy_liquidity_11th_epoch_skip_preserved
+# Law 15: legacy_liquidity_11th_epoch_skip_preserved
 
 def legacy_small_ok(
   small: Nat, last_ep: Nat,
@@ -1164,7 +1511,7 @@ def Laws.legacy_liquidity_11th_epoch_skip_preserved(last_ep, k, small, hsm):
   e_le = Arith.add_comm(11n, last_ep)
   (e_le, ({==}, ({==}, ({==}, legacy_small_ok(small, last_ep, hsm)))))
 
-# Law 20: post_spork_liquidity_update_caps_at_1_epoch
+# Law 16: post_spork_liquidity_update_caps_at_1_epoch
 
 def Laws.post_spork_liquidity_update_caps_at_1_epoch(due, is_halted, last_ep, pool, ws):
   match due is_halted:
@@ -1176,100 +1523,3 @@ def Laws.post_spork_liquidity_update_caps_at_1_epoch(due, is_halted, last_ep, po
     case 1n+_ False{}:
       ({==}, ({==}, (Equal.sym(Nat, Nat.add(last_ep, 1n), 1n+last_ep, Equal.trans(Nat, Nat.add(last_ep, 1n), 1n+Nat.add(last_ep, 0n), 1n+last_ep,
         Arith.add_succ_r(last_ep, 0n), Equal.cong(Nat, Nat, x => 1n+x, Nat.add(last_ep, 0n), last_ep, Arith.add_zero_r(last_ep)))), ({==}, {==}))))
-
-# =============================================================================
-# 4. Vault Conservation & End-to-End Story (Laws 21-22)
-# =============================================================================
-
-# Law 21: bridge_unowned_redeem_conserves_locked_vault
-
-def Laws.bridge_unowned_redeem_conserves_locked_vault(locked, ap, fee_pct, bp, tx_h, log_i, reg_h, delay, hfee):
-  +e_keq = Arith.bool_and_intro(Nat.is_eq(tx_h, tx_h), Nat.is_eq(log_i, log_i), Arith.nat_eq_refl(tx_h), Arith.nat_eq_refl(log_i))
-  +e_del = Arith.nat_le_refl(Nat.add(reg_h, delay))
-  +locked1 = Nat.add(locked, 1n+ap)
-  +rec1 = {M.URec{tx_h, log_i, reg_h, 1n+ap, False{}, False{}, False{}} : M.UnwrapRec}
-  h_bal1 = Equal.trans(Bool,
-    Nat.is_le(1n+ap, locked1),
-    Nat.is_le(1n+ap, Nat.add(1n+ap, locked)),
-    True{},
-    Equal.cong(Nat, Bool, x => Nat.is_le(1n+ap, x), locked1, Nat.add(1n+ap, locked), Arith.add_comm(locked, 1n+ap)),
-    Arith.nat_le_add_r(1n+ap, locked))
-  e_f1 = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
-    c => M.pick_maybe_unwrap(c, Some{rec1}, None{}),
-    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
-  e_rd1 = Equal.trans(M.BridgeRes,
-    M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay),
-    M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
-    M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
-    Equal.cong(Maybe<&2, M.UnwrapRec>, M.BridgeRes, f => M.bridge_redeem_found(f, [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay),
-      M.unwrap_find([rec1], tx_h, log_i), Some{rec1}, e_f1),
-    Equal.trans(M.BridgeRes,
-      M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
-      M.bridge_redeem_vault(Nat.is_le(1n+ap, locked1), [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
-      M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
-      Equal.cong(Bool, M.BridgeRes, c => M.bridge_redeem_check_delay(c, [rec1], locked1, tx_h, log_i, 1n+ap, False{}, False{}),
-        M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), True{}, e_del),
-      Equal.cong(Bool, M.BridgeRes, c => M.bridge_redeem_vault(c, [rec1], locked1, tx_h, log_i, 1n+ap, False{}),
-        Nat.is_le(1n+ap, locked1), True{}, h_bal1)))
-  p1 = Equal.trans(Nat,
-    M.bstate_locked(M.bres_state(M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-    Nat.sub(locked1, 1n+ap),
-    locked,
-    Equal.cong(M.BridgeRes, Nat, r => M.bstate_locked(M.bres_state(r)),
-      M.bridge_redeem_found(M.unwrap_find([rec1], tx_h, log_i), [rec1], locked1, tx_h, log_i, Nat.add(reg_h, delay), delay),
-      M.bridge_redeem_vault(True{}, [rec1], locked1, tx_h, log_i, 1n+ap, False{}), e_rd1),
-    Arith.add_sub_cancel_r(locked, 1n+ap))
-  # Over-vault redeem refused: locked < locked + (1+ap)
-  +rec2 = {M.URec{tx_h, log_i, reg_h, locked1, False{}, False{}, False{}} : M.UnwrapRec}
-  h_gt_pos = Equal.trans(Bool, Nat.is_gt(locked1, 0n), Nat.is_gt(1n+Nat.add(ap, locked), 0n), True{},
-    Equal.cong(Nat, Bool, x => Nat.is_gt(x, 0n), locked1, 1n+Nat.add(ap, locked), Arith.add_comm(locked, 1n+ap)), {==})
-  e_u2 = Equal.cong(Bool, M.BridgeRes,
-    c => M.bridge_unwrap_check_amt(c, Nil{}, locked, tx_h, log_i, reg_h, locked1, False{}),
-    Nat.is_gt(locked1, 0n), True{}, h_gt_pos)
-  e_bs2 = Equal.cong(M.BridgeRes, M.BridgeState, M.bres_state,
-    M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{}),
-    M.BRes{M.BOk{}, 0n, M.BState{[rec2], locked}}, e_u2)
-  e_f2 = Equal.cong(Bool, Maybe<&2, M.UnwrapRec>,
-    c => M.pick_maybe_unwrap(c, Some{rec2}, None{}),
-    M.unwrap_key_eq(tx_h, log_i, tx_h, log_i), True{}, e_keq)
-  h_lt_over = Equal.trans(Bool,
-    Nat.is_lt(locked, locked1),
-    Nat.is_lt(locked, 1n+Nat.add(ap, locked)),
-    True{},
-    Equal.cong(Nat, Bool, x => Nat.is_lt(locked, x), locked1, 1n+Nat.add(ap, locked), Arith.add_comm(locked, 1n+ap)),
-    Arith.nat_lt_add_r(locked, ap))
-  e_bal_false = Arith.nat_le_false_of_lt(locked, locked1, h_lt_over)
-  p2 = Equal.trans(Bool,
-    M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{})), tx_h, log_i, Nat.add(reg_h, delay), delay))),
-    M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, M.BState{[rec2], locked}, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-    False{},
-    Equal.cong(M.BridgeState, Bool, s => M.bstatus_ok(M.bres_status(M.bridge_redeem(True{}, s, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-      M.bres_state(M.bridge_unwrap(True{}, M.BState{Nil{}, locked}, tx_h, log_i, reg_h, locked1, False{})), M.BState{[rec2], locked}, e_bs2),
-    Equal.trans(Bool,
-      M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find([rec2], tx_h, log_i), [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-      M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(Nat.is_le(locked1, locked), [rec2], locked, tx_h, log_i, locked1, False{}))),
-      False{},
-      Equal.trans(Bool,
-        M.bstatus_ok(M.bres_status(M.bridge_redeem_found(M.unwrap_find([rec2], tx_h, log_i), [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-        M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), [rec2], locked, tx_h, log_i, locked1, False{}, False{}))),
-        M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(Nat.is_le(locked1, locked), [rec2], locked, tx_h, log_i, locked1, False{}))),
-        Equal.cong(Maybe<&2, M.UnwrapRec>, Bool, f => M.bstatus_ok(M.bres_status(M.bridge_redeem_found(f, [rec2], locked, tx_h, log_i, Nat.add(reg_h, delay), delay))),
-          M.unwrap_find([rec2], tx_h, log_i), Some{rec2}, e_f2),
-        Equal.cong(Bool, Bool, c => M.bstatus_ok(M.bres_status(M.bridge_redeem_check_delay(c, [rec2], locked, tx_h, log_i, locked1, False{}, False{}))),
-          M.redeem_delay_ok(reg_h, delay, Nat.add(reg_h, delay)), True{}, e_del)),
-      Equal.cong(Bool, Bool, c => M.bstatus_ok(M.bres_status(M.bridge_redeem_vault(c, [rec2], locked, tx_h, log_i, locked1, False{}))),
-        Nat.is_le(locked1, locked), False{}, e_bal_false)))
-  (p1, p2)
-
-# Law 22: bridge_swap_end_to_end_story_and_conservation
-
-def swap_decay_le_100_go(b: Bool, +e: Nat) -> {Nat.is_le(M.swap_decay_go(b, e), 100n) == True{} : Bool}:
-  match b:
-    case True{}:
-      {==}
-    case False{}:
-      nat_sub_le_self(100n, Nat.mul(10n, Nat.div(1n+Nat.sub(e, 90n), 30n)))
-
-def Laws.bridge_swap_end_to_end_story_and_conservation(amt, e):
-  +h_le100 = swap_decay_le_100_go(Nat.is_lt(e, 90n), e)
-  ({==}, (h_le100, nat_mul_div_le_self(amt, M.swap_decay_pct(e), 99n, h_le100)))

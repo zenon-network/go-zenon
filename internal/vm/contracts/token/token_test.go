@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/0x3639/go-zenon-v1/internal/chain"
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
-	"github.com/0x3639/go-zenon-v1/internal/nom"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
-	"github.com/0x3639/go-zenon-v1/internal/types"
-	"github.com/0x3639/go-zenon-v1/internal/vm/abi_common"
-	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/token"
-	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon-v1/internal/chain"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/token"
+	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
 )
 
 type tokenTestCtx struct {
@@ -23,6 +23,7 @@ type tokenTestCtx struct {
 	as       *chain.AccountStore
 	frontier *nom.Momentum
 	params   *common.ProtocolParams
+	sporks   map[types.Hash]bool
 }
 
 func newTokenTestCtx(params *common.ProtocolParams) *tokenTestCtx {
@@ -32,6 +33,7 @@ func newTokenTestCtx(params *common.ProtocolParams) *tokenTestCtx {
 		as:       chain.NewAccountStoreOverlay(types.TokenContract, ov),
 		frontier: &nom.Momentum{ChainIdentifier: 1, Height: 100, TimestampUnix: 1_700_000_000},
 		params:   params,
+		sporks:   make(map[types.Hash]bool),
 	}
 }
 
@@ -41,7 +43,7 @@ func (c *tokenTestCtx) FrontierMomentum() *nom.Momentum               { return c
 func (c *tokenTestCtx) GetBlock() *nom.AccountBlock                   { return nil }
 func (c *tokenTestCtx) Params() *common.ProtocolParams                { return c.params }
 func (c *tokenTestCtx) EpochStatsProvider() engine.EpochStatsProvider { return nil }
-func (c *tokenTestCtx) IsSporkActive(types.Hash) bool                 { return false }
+func (c *tokenTestCtx) IsSporkActive(id types.Hash) bool              { return c.sporks[id] }
 func (c *tokenTestCtx) SporkMask() uint8                              { return 0 }
 func (c *tokenTestCtx) GetStorage(key []byte) ([]byte, error) {
 	v, ok, err := c.as.GetStorage(key)
@@ -362,5 +364,72 @@ func TestTokenIssueMintBurnUpdateLifecycle(t *testing.T) {
 	}
 	if out, err := mintM.ReceiveBlock(ctx, &nom.AccountBlock{Address: types.StakeContract, Data: mintQsrData}); err != nil || len(out) != 1 {
 		t.Fatalf("embedded minting QSR = (%+v, %v)", out, err)
+	}
+}
+
+// TestTokenBurnUnderflowRejectedPostSpork pins the post-DynamicPlasmaSpork
+// Token.Burn underflow guard (matching ledger Law 17 and go-zenon#359): burning
+// more than TotalSupply (or MaxSupply for non-mintable tokens) returns
+// ErrTokenInvalidAmount and leaves TotalSupply and MaxSupply unchanged.
+func TestTokenBurnUnderflowRejectedPostSpork(t *testing.T) {
+	t.Parallel()
+
+	c := token.NewContract(nil)
+	burnM, ok := c.GetMethod(token.SelectorBurn)
+	if !ok {
+		t.Fatalf("missing Token.Burn method")
+	}
+	burnData := abi_common.PackTokenBurn()
+	owner := types.Address{0x00, 0x31}
+
+	for _, mintable := range []bool{true, false} {
+		name := "non_mintable"
+		if mintable {
+			name = "mintable"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := newTokenTestCtx(nil)
+			ctx.sporks[types.DynamicPlasmaSpork] = true
+			zts := types.ZenonTokenStandard{0xaa, 0xbb, byte(map[bool]int{false: 1, true: 2}[mintable])}
+			initTotal := common.FromUint64(10)
+			initMax := common.FromUint64(10)
+			if mintable {
+				initMax = common.FromUint64(100)
+			}
+			if err := token.SaveTokenInfo(ctx, &token.TokenInfo{
+				TokenStandard: zts,
+				Owner:         owner,
+				TokenName:     "GuardTok",
+				TokenSymbol:   "GTK",
+				TotalSupply:   initTotal,
+				MaxSupply:     initMax,
+				Decimals:      8,
+				IsMintable:    mintable,
+				IsBurnable:    true,
+			}); err != nil {
+				t.Fatalf("SaveTokenInfo: %v", err)
+			}
+			if err := ctx.AddBalance(zts, common.FromUint64(11)); err != nil {
+				t.Fatalf("AddBalance: %v", err)
+			}
+
+			_, err := burnM.ReceiveBlock(ctx, &nom.AccountBlock{
+				Address:       owner,
+				TokenStandard: zts,
+				Amount:        common.FromUint64(11),
+				Data:          burnData,
+			})
+			if !errors.Is(err, vmerr.ErrTokenInvalidAmount) {
+				t.Fatalf("Burn(11 > total 10, mintable=%v) = %v, want ErrTokenInvalidAmount", mintable, err)
+			}
+			info, err := token.GetTokenInfo(ctx, zts)
+			if err != nil {
+				t.Fatalf("GetTokenInfo: %v", err)
+			}
+			if info.TotalSupply != initTotal || info.MaxSupply != initMax {
+				t.Fatalf("underflow mutated token info: got (%s, %s), want (%s, %s)",
+					info.TotalSupply, info.MaxSupply, initTotal, initMax)
+			}
+		})
 	}
 }

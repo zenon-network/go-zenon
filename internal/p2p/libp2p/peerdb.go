@@ -7,14 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	mrand "math/rand/v2"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/libp2p/go-libp2p/core/peer"
+	ma "github.com/multiformats/go-multiaddr"
+	manet "github.com/multiformats/go-multiaddr/net"
 
-	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon-v1/internal/storage"
 )
 
 // PeerDB constants matching spec/08 §1.3 and spec/09 §3.7.
@@ -63,6 +67,24 @@ type PeerDB struct {
 	maxRecords int
 	records    map[peer.ID]PeerRecord
 	closed     bool
+
+	// seedMu serializes Seeds calls and guards the origin rotation state
+	// below. Lock order: seedMu, then mu. Seeds therefore needs only a read
+	// lock on the record set, and concurrent callers still each advance the
+	// rotation exactly once.
+	seedMu sync.Mutex
+	// seedLastOrigin is the origin group of the last entry Seeds returned.
+	// The next call resumes at the first origin that sorts strictly after
+	// it. Because the cursor is a key rather than an index, origins added or
+	// removed between calls neither shift the rotation nor skip a group.
+	seedLastOrigin string
+	// seedHasLast reports whether seedLastOrigin is set. Until then the
+	// first call starts at seedOffset (random per PeerDB instance), so
+	// restarts do not always favor the same lexicographically smallest groups.
+	// Calls that return no entries leave seedLastOrigin and seedHasLast as
+	// they were.
+	seedHasLast bool
+	seedOffset  uint64
 }
 
 // NewPeerDB opens or creates a PeerDB over cfg.Engine (or an in-memory engine if nil).
@@ -84,6 +106,9 @@ func NewPeerDB(cfg PeerDBConfig) (*PeerDB, error) {
 		clock:      clk,
 		maxRecords: maxRec,
 		records:    make(map[peer.ID]PeerRecord),
+		// Fairness only, not security: math/rand/v2 is self-seeded and
+		// cannot fail, so there is no error path to handle.
+		seedOffset: mrand.Uint64(),
 	}
 	if err := db.loadLocked(); err != nil {
 		return nil, err
@@ -186,6 +211,13 @@ func (db *PeerDB) Get(id peer.ID) (PeerRecord, bool) {
 //     newcomer (largest firstSeen; never evicting any established >= 24h peer).
 //   - Tier 2: When all peers are established (>= 24h), evict the oldest-seen
 //     (smallest lastSeen) peer from the largest origin group.
+//
+// Updating a known peer with at least one dialable addr is a dial confirmation:
+// it replaces Addrs and resets FailCount to 0. Entries that are not dialable
+// TCP multiaddrs (see dialableAddr) are dropped first. An update left with no
+// addrs refreshes LastSeen and Origin only and preserves FailCount and Addrs,
+// because it proves nothing about whether the peer can be dialled (LUP-176).
+// Inbound connections use TouchInbound.
 func (db *PeerDB) Upsert(id peer.ID, addrs []string, origin string) (evicted peer.ID, didEvict bool, err error) {
 	if id == "" {
 		return "", false, errors.New("libp2p peerdb: empty peer ID")
@@ -202,14 +234,14 @@ func (db *PeerDB) Upsert(id peer.ID, addrs []string, origin string) (evicted pee
 
 	now := db.clock.Now().UTC()
 	nowSec := now.Unix()
-	cleanedAddrs := dedupStrings(addrs)
+	cleanedAddrs := cleanDialAddrs(addrs)
 
 	if existing, ok := db.records[id]; ok {
 		existing.Version = PeerDBSchemaVersion
 		existing.LastSeen = nowSec
-		existing.FailCount = 0
 		if len(cleanedAddrs) > 0 {
 			existing.Addrs = cleanedAddrs
+			existing.FailCount = 0
 		}
 		if origin != OriginUnobserved || existing.Origin == "" {
 			existing.Origin = origin
@@ -249,6 +281,42 @@ func (db *PeerDB) Upsert(id peer.ID, addrs []string, origin string) (evicted pee
 	return evicted, didEvict, nil
 }
 
+// TouchInbound refreshes an already-known peer after it completed an inbound
+// handshake. It advances LastSeen and updates Origin under the same rule as
+// Upsert (OriginUnobserved never overwrites an observed origin), but preserves
+// Addrs and FailCount: an inbound connection exposes only the peer's ephemeral
+// source port and proves nothing about whether we can dial it (LUP-176).
+//
+// An unknown peer is ignored, never inserted as an addressless record, so
+// refreshed is false and err is nil. The lookup and the write happen under one
+// lock, so a concurrent eviction cannot turn the refresh into an insert.
+func (db *PeerDB) TouchInbound(id peer.ID, origin string) (refreshed bool, err error) {
+	if origin == "" {
+		origin = OriginUnobserved
+	}
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if db.closed {
+		return false, storage.ErrClosed
+	}
+
+	existing, ok := db.records[id]
+	if !ok {
+		return false, nil
+	}
+	existing.Version = PeerDBSchemaVersion
+	existing.LastSeen = db.clock.Now().UTC().Unix()
+	if origin != OriginUnobserved || existing.Origin == "" {
+		existing.Origin = origin
+	}
+	if err := db.persistRecordLocked(id, existing); err != nil {
+		return false, err
+	}
+	db.records[id] = existing
+	return true, nil
+}
+
 // UpsertAt inserts or updates a peer with explicit firstSeen/lastSeen timestamps
 // (used for deterministic testing and recovery).
 func (db *PeerDB) UpsertAt(id peer.ID, addrs []string, origin string, firstSeen, lastSeen time.Time) (peer.ID, bool, error) {
@@ -264,7 +332,7 @@ func (db *PeerDB) UpsertAt(id peer.ID, addrs []string, origin string, firstSeen,
 		return "", false, storage.ErrClosed
 	}
 
-	cleanedAddrs := dedupStrings(addrs)
+	cleanedAddrs := cleanDialAddrs(addrs)
 	var evicted peer.ID
 	var didEvict bool
 	if prev, exists := db.records[id]; exists {
@@ -417,11 +485,22 @@ func (db *PeerDB) Delete(id peer.ID) error {
 }
 
 // Seeds selects up to n peers round-robin across origin groups so dial seeds
-// maximize network diversity (spec/08 §1.3).
+// maximize network diversity (spec/08 §1.3). Origins are visited in sorted
+// order, but each call starts just after the origin of the last entry the
+// previous call returned. Repeated calls with n smaller than the number of
+// origins therefore cycle through every group (higher IPv4 prefixes, ipv6:,
+// relayed, unobserved) instead of always taking the lowest-sorting ones.
+// A single call never returns the same peer twice.
+//
+// Seeds returns nil when n <= 0 or the DB is empty, and a non-nil empty slice
+// when records exist but none has an address. None of these calls moves the
+// rotation cursor.
 func (db *PeerDB) Seeds(n int) []PeerEntry {
 	if n <= 0 {
 		return nil
 	}
+	db.seedMu.Lock()
+	defer db.seedMu.Unlock()
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 	if len(db.records) == 0 {
@@ -456,29 +535,55 @@ func (db *PeerDB) Seeds(n int) []PeerEntry {
 		})
 		byOrigin[orig] = list
 	}
+	if len(origins) == 0 {
+		// Every record lacks addresses. Match the pre-rotation result (a
+		// non-nil empty slice) and leave the cursor untouched.
+		return make([]PeerEntry, 0)
+	}
 	sort.Strings(origins)
 
+	start := db.seedStartLocked(origins)
 	out := make([]PeerEntry, 0, min(n, len(db.records)))
 	cursors := make([]int, len(origins))
+	last := -1
 	for len(out) < n {
 		progressed := false
-		for i, orig := range origins {
-			list := byOrigin[orig]
+		for k := 0; k < len(origins) && len(out) < n; k++ {
+			i := (start + k) % len(origins)
+			list := byOrigin[origins[i]]
 			if cursors[i] >= len(list) {
 				continue
 			}
 			out = append(out, list[cursors[i]])
 			cursors[i]++
+			last = i
 			progressed = true
-			if len(out) >= n {
-				break
-			}
 		}
 		if !progressed {
 			break
 		}
 	}
+	if last >= 0 {
+		db.seedLastOrigin = origins[last]
+		db.seedHasLast = true
+	}
 	return out
+}
+
+// seedStartLocked returns the index in the sorted origins slice where this
+// Seeds call begins: the first origin sorting strictly after seedLastOrigin,
+// wrapping to 0. seedLastOrigin may no longer exist; SearchStrings then
+// yields its successor. Before any call has returned an entry, it uses the
+// random seedOffset. db.seedMu must be held.
+func (db *PeerDB) seedStartLocked(origins []string) int {
+	if !db.seedHasLast {
+		return int(db.seedOffset % uint64(len(origins)))
+	}
+	i := sort.SearchStrings(origins, db.seedLastOrigin)
+	if i < len(origins) && origins[i] == db.seedLastOrigin {
+		i++
+	}
+	return i % len(origins)
 }
 
 // DialBackoff computes exponential dial backoff in [5s..5m] with ±30% jitter
@@ -533,21 +638,56 @@ func (db *PeerDB) Close() error {
 	return nil
 }
 
-func dedupStrings(in []string) []string {
+// cleanDialAddrs returns the distinct dialable addrs in in, in input order and
+// canonical multiaddr form. It returns nil when none is dialable, so a malformed
+// or unusable entry can never count as a dial confirmation in Upsert (LUP-176).
+func cleanDialAddrs(in []string) []string {
 	if len(in) == 0 {
 		return nil
 	}
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s == "" {
+	for _, raw := range in {
+		addr, ok := dialableAddr(raw)
+		if !ok {
 			continue
 		}
-		if _, ok := seen[s]; ok {
+		if _, dup := seen[addr]; dup {
 			continue
 		}
-		seen[s] = struct{}{}
-		out = append(out, s)
+		seen[addr] = struct{}{}
+		out = append(out, addr)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
+}
+
+// dialableAddr reports whether raw is an address this node's TCP-only libp2p
+// host can dial, returning its canonical form. It must be exactly
+// /{ip4,ip6,dns,dns4,dns6}/<host>/tcp/<port>, with a non-zero port and a
+// specified IP. That is the shape of the RemoteMultiaddr of an outbound TCP
+// connection, which is the only address the server stores (no /p2p suffix).
+func dialableAddr(raw string) (string, bool) {
+	m, err := ma.NewMultiaddr(raw)
+	if err != nil || len(m) != 2 {
+		return "", false
+	}
+	switch m[0].Code() {
+	case ma.P_IP4, ma.P_IP6:
+		if manet.IsIPUnspecified(m) {
+			return "", false
+		}
+	case ma.P_DNS, ma.P_DNS4, ma.P_DNS6:
+	default:
+		return "", false
+	}
+	if m[1].Code() != ma.P_TCP {
+		return "", false
+	}
+	if port, err := strconv.ParseUint(m[1].Value(), 10, 16); err != nil || port == 0 {
+		return "", false
+	}
+	return m.String(), true
 }
