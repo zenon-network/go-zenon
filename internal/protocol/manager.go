@@ -1477,7 +1477,9 @@ func minUserBlockBasePlasma(blk *nom.AccountBlock) uint64 {
 // BroadcastMomentum propagates dm across connected peers that do not yet know
 // dm.Momentum.Hash (spec/08 §2.2):
 //   - propagate == true: sends NewBlockMsg (0x17) to min(N, 10+floor(sqrt(N-10)))
-//     peers and NewBlockHashesMsg (0x11) to the remaining peers.
+//     peers and NewBlockHashesMsg (0x11) to the remaining peers. Legacy DevP2P
+//     peers selected for the NewBlockMsg are sent the NewBlockHashesMsg after
+//     it, also when only the latter still fits in the queue.
 //   - propagate == false: sends NewBlockHashesMsg (0x11) to all eligible peers.
 //
 // Overflow drops silently WITHOUT marking dm.Momentum.Hash known on that peer.
@@ -1520,6 +1522,13 @@ func (pm *ProtocolManager) BroadcastMomentum(dm *nom.DetailedMomentum, propagate
 	fullPeers, hashPeers := SelectMomentumBroadcastTargets(eligible)
 	for _, p := range fullPeers {
 		p.queue.EnqueueMomentum(NewBlockMsg, mHash, fullPayload)
+		// go-zenon v0.0.10 ignores a NewBlockMsg while it does not consider
+		// itself synced, because a peer advertises a height above its own or
+		// it has too few peers, but it handles an announcement regardless. It
+		// sends the momentums it produces both ways itself.
+		if p.peer.Legacy() {
+			p.queue.EnqueueMomentum(NewBlockHashesMsg, mHash, hashPayload)
+		}
 	}
 	for _, p := range hashPeers {
 		p.queue.EnqueueMomentum(NewBlockHashesMsg, mHash, hashPayload)

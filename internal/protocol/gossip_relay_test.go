@@ -930,8 +930,9 @@ func TestHeadMovesWhileRelayedMomentumIsChecked(t *testing.T) {
 	}
 }
 
-// An unsolicited momentum must not cancel, or keep from starting, the fetch of an
-// announced one with the same hash: it may be an altered copy.
+// An unsolicited momentum must not cancel the fetch of an announced one with the
+// same hash: it may be an altered copy. If it is announced while such a copy is
+// being imported, it is fetched if and only if that import fails.
 func TestUnsolicitedMomentumKeepsAnnouncedFetch(t *testing.T) {
 	announcer, other := makeNodeID(1), makeNodeID(2)
 	dm := &nom.DetailedMomentum{Momentum: &nom.Momentum{Height: 2, Hash: makeHash(2)}}
@@ -972,12 +973,19 @@ func TestUnsolicitedMomentumKeepsAnnouncedFetch(t *testing.T) {
 				}
 				receive(t, "the import", importing)
 				if !announcedFirst {
-					f.Notify(announcer, []types.Hash{dm.Momentum.Hash})
+					if n := f.Notify(announcer, []types.Hash{dm.Momentum.Hash}); n != 0 {
+						t.Fatalf("Notify during the import scheduled %d requests, want 0", n)
+					}
+					close(proceed)
 				}
-				if id := receive(t, "the request", asked); id != announcer {
-					t.Fatalf("asked %s, want the announcer", id)
+				if announcedFirst || tc.importErr != nil {
+					if id := receive(t, "the request", asked); id != announcer {
+						t.Fatalf("asked %s, want the announcer", id)
+					}
 				}
-				close(proceed)
+				if announcedFirst {
+					close(proceed)
+				}
 				select {
 				case <-failed:
 				case <-imported:
@@ -985,6 +993,10 @@ func TestUnsolicitedMomentumKeepsAnnouncedFetch(t *testing.T) {
 				requested, _ := f.Filter(announcer, []*nom.DetailedMomentum{dm}, nil)
 				if got := len(requested) == 1; got != tc.wanted {
 					t.Fatalf("announcer's reply wanted = %v, want %v", got, tc.wanted)
+				}
+				f.Stop()
+				if len(asked) != 0 {
+					t.Fatalf("asked %s as well", <-asked)
 				}
 			})
 		}

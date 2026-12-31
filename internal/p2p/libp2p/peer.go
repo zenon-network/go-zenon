@@ -82,6 +82,7 @@ func (p *libp2pPeer) ID() p2p.NodeID     { return p.id }
 func (p *libp2pPeer) Name() string       { return p.name }
 func (p *libp2pPeer) RemoteAddr() string { return p.remoteAddr }
 func (p *libp2pPeer) Inbound() bool      { return p.inbound }
+func (p *libp2pPeer) Legacy() bool       { return false }
 
 func (p *libp2pPeer) info() p2p.PeerInfo {
 	return p2p.PeerInfo{

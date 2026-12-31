@@ -317,6 +317,9 @@ func TestLibp2pServerTwoNodeExchangeProtectionAndOriginCap(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if peer.Legacy() {
+				t.Errorf("Legacy() = true, want false")
+			}
 			gotOnB <- m1
 			if err := p2p.Send(rw, 0x11, []byte{0xc1, 0x77}); err != nil {
 				return err

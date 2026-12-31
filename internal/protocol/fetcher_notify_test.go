@@ -55,7 +55,7 @@ func notifyTestHashes(from, count uint64) []types.Hash {
 
 // notifyHarness wires a Fetcher to a counting HasMomentum stub. The stub also
 // records every lookup made while f.mu was held. The tests call Notify from a
-// single goroutine and never Start the fetcher loop, so a failed TryLock can
+// single goroutine and must not Start the fetcher loop, so a failed TryLock can
 // only mean Notify itself holds f.mu across the lookup.
 type notifyHarness struct {
 	f *Fetcher
@@ -1337,6 +1337,62 @@ func TestFetcherNotifyAfterStop(t *testing.T) {
 		}
 		if got := h.requestCalls(); got != callsBefore {
 			t.Fatalf("RequestBlocks called %d times after Stop", got-callsBefore)
+		}
+	})
+
+	t.Run("stop during a later round hands a held hash to its next announcer", func(t *testing.T) {
+		h := newNotifyHarness(t)
+		peer, rival := notifyTestPeer(1), notifyTestPeer(2)
+		const held = FetcherMaxAnnouncesPerPeer - 2
+		h.holdPeer(t, peer, 1_000, held)
+		dm := heldTestMomentum(10)
+		x, c1, u2 := dm.Momentum.Hash, notifyTestHash(11), notifyTestHash(12)
+		h.enqueueUnsolicited(t, dm)
+		h.canonical[c1] = true
+
+		// Round 1 takes x and c1 and holds x; round 2 takes u2.
+		h.onLookup = func(hash types.Hash) {
+			if hash == u2 {
+				h.onLookup = nil
+				h.f.Notify(rival, []types.Hash{x})
+				h.expectAnnouncers(t, x, peer, rival)
+				h.f.Stop()
+			}
+		}
+		if n := h.f.Notify(peer, []types.Hash{x, c1, u2}); n != 0 {
+			t.Fatalf("Notify stopped mid-call recorded %d, want 0", n)
+		}
+		h.expectAnnouncers(t, x, rival)
+		if got := h.announcedBy(peer); got != held {
+			t.Fatalf("peer holds %d announces, want %d", got, held)
+		}
+	})
+
+	t.Run("stop during a later round leaves hashes that moved on alone", func(t *testing.T) {
+		h := newNotifyHarness(t)
+		peer, rival := notifyTestPeer(1), notifyTestPeer(2)
+		h.holdPeer(t, peer, 1_000, FetcherMaxAnnouncesPerPeer-2)
+		dm := heldTestMomentum(10)
+		x, c1, u2 := dm.Momentum.Hash, notifyTestHash(11), notifyTestHash(12)
+		h.enqueueUnsolicited(t, dm)
+		h.canonical[c1] = true
+
+		// Round 1 takes x and c1 and holds x; round 2 takes u2.
+		h.onLookup = func(hash types.Hash) {
+			if hash == u2 {
+				h.onLookup = nil
+				h.f.Notify(rival, []types.Hash{x})
+				h.f.UnregisterPeer(peer)
+				h.expectAnnouncers(t, x, rival)
+				h.f.Stop()
+			}
+		}
+		if n := h.f.Notify(peer, []types.Hash{x, c1, u2}); n != 0 {
+			t.Fatalf("Notify stopped mid-call recorded %d, want 0", n)
+		}
+		h.expectAnnouncers(t, x, rival)
+		if got := h.announcedBy(rival); got != 1 {
+			t.Fatalf("rival holds %d announces, want 1", got)
 		}
 	})
 
