@@ -67,7 +67,7 @@ export default function Home(): ReactNode {
           <div className={styles.heroTop}>
             <span className="znn-chip znn-chip-ok">
               <span className="znn-dot" />
-              EARLY BETA · ALPHANET (CHAIN 1) PARITY
+              RELEASE CANDIDATE · ALPHANET (CHAIN 1) PARITY
             </span>
             <span className="znn-chip znn-chip-wait">
               GO 1.26 · PEBBLE V2 · 6 DIRECT DEPS

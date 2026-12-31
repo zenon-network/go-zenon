@@ -222,7 +222,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `go-zenon-v1 · Clean-Room Modern-Go Network of Momentum Node · Early Beta`,
+      copyright: `go-zenon-v1 · Clean-Room Modern-Go Network of Momentum Node · Release Candidate`,
     },
     prism: {
       theme: prismThemes.github,

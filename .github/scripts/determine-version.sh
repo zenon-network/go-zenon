@@ -3,9 +3,8 @@ set -euo pipefail
 
 # Computes the go-zenon-v1 znnd/libznn release version from the current git checkout.
 # Mirrors zenon-rs / go-zenon's .github/scripts/determine-version.sh while supporting
-# early-beta repositories prior to their first v* git tag (falling back to an
-# optional VERSION file or v0.1.0) and classifying v0.* / beta / rc / dev /
-# testnet builds as pre-releases.
+# checkouts without a v* git tag (falling back to an optional VERSION file or
+# v0.1.0) and classifying v0.* / beta / rc / dev / testnet builds as pre-releases.
 #
 # Inputs (env):
 #   REF_TYPE         - "tag" or "branch" (mirrors github.ref_type)
@@ -91,15 +90,22 @@ if [ -n "${PUBLISH_OVERRIDE:-}" ]; then
   esac
 fi
 
-RELEASE_NAME="${VERSION}"
+# Label for pre-releases: "Release Candidate" for a vX.Y.Z-rcN tag, otherwise
+# "Pre-release". Stable releases have none.
+STAGE=""
 if [ "${PRERELEASE}" = "true" ]; then
-  RELEASE_NAME="${VERSION} (Early Beta)"
+  STAGE="Pre-release"
+  if [ "${REF_TYPE}" = "tag" ] && [[ "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.?[0-9]+$ ]]; then
+    STAGE="Release Candidate"
+  fi
 fi
+RELEASE_NAME="${VERSION}${STAGE:+ (${STAGE})}"
 
 OUTPUT="version=$VERSION
 release_name=$RELEASE_NAME
 release_tag=$VERSION
 prerelease=$PRERELEASE
+stage=$STAGE
 publish=$PUBLISH"
 
 echo "$OUTPUT"
