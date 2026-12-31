@@ -24,7 +24,8 @@ import (
 	"github.com/zenon-network/go-zenon/internal/node"
 )
 
-// Build metadata (overridable via -ldflags).
+// Build metadata, stamped into release binaries with -ldflags "-X main.Version=...
+// -X main.Commit=...". Other builds report what the Go toolchain recorded.
 var (
 	Version = node.DefaultVersion
 	Commit  = node.DefaultCommit
@@ -625,7 +626,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 
 	if opts.showVersion {
-		_, _ = fmt.Fprintf(stdout, "znnd version %s (commit %s)\n", Version, node.ResolveBuildCommit(Commit))
+		_, _ = fmt.Fprintf(stdout, "znnd version %s (commit %s)\n", node.ResolveBuildVersion(Version), node.ResolveBuildCommit(Commit))
 		return 0
 	}
 
@@ -662,7 +663,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 			switch subcmd {
 			case "version":
-				_, _ = fmt.Fprintf(stdout, "znnd version %s (commit %s)\n", Version, node.ResolveBuildCommit(Commit))
+				_, _ = fmt.Fprintf(stdout, "znnd version %s (commit %s)\n", node.ResolveBuildVersion(Version), node.ResolveBuildCommit(Commit))
 			case "license":
 				_, _ = fmt.Fprint(stdout, licenseText)
 			case "help", "h":
@@ -720,7 +721,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	n, err := node.New(cfg, node.Options{
 		LogWriter: stderr,
 		Version:   Version,
-		Commit:    node.ResolveBuildCommit(Commit),
+		Commit:    Commit,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "error: %v\n", err)

@@ -2,7 +2,8 @@ name: Test
 
 # Runs Go format, vet, acyclic package DAG, build (incl. Windows cross-vet and
 # cross-build), full & race test suite, Windows DataPath lock tests, govulncheck
-# vulnerability audit, and release version-script checks.
+# vulnerability audit, and release version-script and scan-script checks. The Go
+# version comes from the toolchain line in go.mod.
 #
 # Runs on PRs and pushes to `main`, `dev`, `testnet`, and `release/**` (plus
 # manual workflow_dispatch).
@@ -55,7 +56,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Check gofmt formatting
         run: |
@@ -96,7 +97,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Run full package test suite
         run: go test -count=1 ./...
@@ -126,7 +127,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Run LockFileEx exclusion and crash-restart tests
         shell: bash
@@ -148,13 +149,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Run govulncheck
-        continue-on-error: true
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-          "$(go env GOPATH)/bin/govulncheck" ./...
+        run: bash .github/scripts/govulncheck.sh
 
   version_script_test:
     name: Verify release version calculation
@@ -168,3 +166,5 @@ jobs:
           persist-credentials: false
       - name: Run version calculation tests
         run: bash .github/scripts/determine-version.test.sh
+      - name: Run vulnerability scan script tests
+        run: bash .github/scripts/govulncheck.test.sh

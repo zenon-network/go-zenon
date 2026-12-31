@@ -7,11 +7,11 @@ sidebar_position: 1
 
 # Installation
 
-`go-zenon-v1` builds cleanly from source with **Go 1.26.0+** and ships cross-platform Early Beta release binaries via GitHub Releases.
+`go-zenon-v1` builds cleanly from source with **Go 1.26.0+** and ships cross-platform release binaries via GitHub Releases.
 
 ## Prerequisites
 
-- **Go `1.26.0` or newer** (`go version`)
+- **Go `1.26.0` or newer** (`go version`). If yours is older than the `toolchain` line in `go.mod`, the `go` command downloads that release, which our own builds use.
 - **C compiler (`gcc` / `clang`)** — only required if building the `libznn` C-ABI shared library (`-buildmode=c-shared`) or running `-race` tests. The primary `znnd` validator binary builds with **`CGO_ENABLED=0`** (100% pure Go).
 
 ## Build from Source
@@ -36,6 +36,8 @@ Verify the build:
 ./bin/znnd version
 ```
 
+This prints the version and the commit it was built from. A build from an untagged commit shows a Go pseudo-version such as `v0.0.0-20261231093117-22b084988a1d`, and `+dirty` marks local changes. `devel (commit unknown)` means that Go could not read the Git details, for example in a source archive.
+
 ### Building the `libznn` C-ABI Shared Library
 
 `cmd/libznn` exports the `go-zenon`-compatible C FFI (`RunNode`, `RunNodeWithConfig`, `StopNode`):
@@ -53,7 +55,7 @@ CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -o ./bin/libznn.dll ./cmd/l
 
 ## Pre-Built Release Artifacts
 
-Tagged releases (`v*`) and Early Beta builds publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/zenon-network/go-zenon/releases). `go-zenon-v1` releases are `v0.1.0` and later; `v0.0.x` releases are the original `go-zenon`. The `v0.1.0-rc1` and `v0.1.0-rc2` pre-releases are in the [previous repository](https://github.com/zenon-network/go-zenon-v1/releases):
+Tagged releases (`v*`) publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/zenon-network/go-zenon/releases). `go-zenon-v1` releases are `v1.0.0-rc1` and later; `v0.0.x` releases are the original `go-zenon`. The `v0.1.0-rc1` and `v0.1.0-rc2` pre-releases are in the [previous repository](https://github.com/zenon-network/go-zenon-v1/releases):
 
 | Target | Daemon Archive | Shared Library Archive |
 |---|---|---|

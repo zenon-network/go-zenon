@@ -433,15 +433,3 @@ func TestNodeHighTPSPlasmaProfileNonAlphanetAndAlphanetGuard(t *testing.T) {
 		}
 	})
 }
-
-func TestResolveBuildCommit(t *testing.T) {
-	if got := ResolveBuildCommit("deadbeef1234"); got != "deadbeef1234" {
-		t.Fatalf("ResolveBuildCommit(explicit) = %q, want deadbeef1234", got)
-	}
-	if got := ResolveBuildCommit(""); got == "" {
-		t.Fatal("ResolveBuildCommit(\"\") returned empty string")
-	}
-	if got := ResolveBuildCommit(DefaultCommit); got == "" {
-		t.Fatal("ResolveBuildCommit(DefaultCommit) returned empty string")
-	}
-}

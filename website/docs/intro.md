@@ -9,8 +9,8 @@ sidebar_position: 1
 
 **`go-zenon-v1`** is a ground-up, clean-room modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — built for multi-core sync throughput, minimal dependencies, crash-durable Pebble v2 storage, formal verification in Bend 2.0.40 + Lean 4.34.0, and bit-for-bit consensus parity with [the original `go-zenon`](https://github.com/zenon-network/go-zenon/tree/dev-0.0.x) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
 
-:::warning Early Beta Status
-`go-zenon-v1` is an **early beta release** intended for testing, syncing, auditing, and heterogeneous mixed-validator validation. Do not deploy production Pillar keys without independent review and verified cold backups.
+:::warning Release Candidate
+`go-zenon-v1` is a **release candidate** (`v1.0.0-rc1`) intended for testing, syncing, auditing, and heterogeneous mixed-validator validation. Do not deploy production Pillar keys without independent review and verified cold backups.
 :::
 
 ## Why `go-zenon-v1`?

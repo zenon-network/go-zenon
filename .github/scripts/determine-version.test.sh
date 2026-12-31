@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Regression tests for determine-version.sh's base-tag, VERSION fallback,
-# channel suffix, and early-beta prerelease classification.
+# channel suffix, prerelease classification, and release label.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DETERMINE_VERSION="${SCRIPT_DIR}/determine-version.sh"
@@ -67,16 +67,17 @@ run_determine_version() {
   OUT_VERSION="$(sed -n 's/^version=//p' <<<"$out")"
   OUT_RELEASE_NAME="$(sed -n 's/^release_name=//p' <<<"$out")"
   OUT_PRERELEASE="$(sed -n 's/^prerelease=//p' <<<"$out")"
+  OUT_STAGE="$(sed -n 's/^stage=//p' <<<"$out")"
   OUT_PUBLISH="$(sed -n 's/^publish=//p' <<<"$out")"
 }
 
-echo "== Case 1: untagged repo falls back to VERSION/v0.1.0 as early beta =="
+echo "== Case 1: untagged repo falls back to VERSION/v0.1.0 as a pre-release =="
 new_repo
 commit "c1"
 commit "c2"
 run_determine_version branch main
 assert_matches "untagged main version" "^v0\.1\.0-beta-2-g[0-9a-f]+\$" "$OUT_VERSION"
-assert_matches "untagged main release name mentions Early Beta" "\(Early Beta\)\$" "$OUT_RELEASE_NAME"
+assert_eq "untagged main release name" "$OUT_VERSION (Pre-release)" "$OUT_RELEASE_NAME"
 assert_eq "untagged main prerelease" "true" "$OUT_PRERELEASE"
 assert_eq "untagged main publish" "true" "$OUT_PUBLISH"
 tag "$OUT_VERSION"
@@ -136,6 +137,17 @@ done
 run_determine_version tag "v1.0.0"
 assert_eq "v1.0.0 prerelease" "false" "$OUT_PRERELEASE"
 assert_eq "v1.0.0 release name verbatim" "v1.0.0" "$OUT_RELEASE_NAME"
+assert_eq "v1.0.0 has no stage" "" "$OUT_STAGE"
+for t in v1.0.0-rc1 v1.0.0-rc.2 v1.2.3-rc10; do
+  run_determine_version tag "$t"
+  assert_eq "$t release name" "$t (Release Candidate)" "$OUT_RELEASE_NAME"
+  assert_eq "$t stage" "Release Candidate" "$OUT_STAGE"
+done
+for t in v0.1.0 v1.0.0-dev v1.0.0-rc1-beta-3-gabc1234; do
+  run_determine_version tag "$t"
+  assert_eq "$t release name" "$t (Pre-release)" "$OUT_RELEASE_NAME"
+  assert_eq "$t stage" "Pre-release" "$OUT_STAGE"
+done
 
 echo "== Case 5: feature branch dispatch builds without publishing unless overridden =="
 new_repo

@@ -1,6 +1,6 @@
-name: Build and release znnd and libznn (Early Beta)
+name: Build and release znnd and libznn
 
-# Builds cross-platform early-beta testing binaries (znnd + libznn) across
+# Builds cross-platform release binaries (znnd + libznn) across
 # Linux (amd64/arm64), macOS (amd64/arm64 + universal lipo), and Windows (amd64)
 # with SHA256CHECKSUMS.txt, mirroring zenon-rs and go-zenon's znn_builder.yml.
 #
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: "Publish a GitHub Early Beta pre-release (false = upload Actions artifacts only)"
+        description: "Publish a GitHub pre-release (false = upload Actions artifacts only)"
         type: boolean
         default: true
         required: true
@@ -43,6 +43,7 @@ jobs:
       release_name: ${{ steps.version.outputs.release_name }}
       release_tag: ${{ steps.version.outputs.release_tag }}
       prerelease: ${{ steps.version.outputs.prerelease }}
+      stage: ${{ steps.version.outputs.stage }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
       - name: Checkout
@@ -70,7 +71,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Format & vet check
         run: |
@@ -92,13 +93,10 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Check Go vulnerability advisories
-        continue-on-error: true
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
-          "$(go env GOPATH)/bin/govulncheck" ./...
+        run: bash .github/scripts/govulncheck.sh
 
   build:
     name: Build ${{ matrix.label }}
@@ -160,7 +158,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: true
       - name: Build release znnd & libznn
         shell: bash
@@ -179,12 +177,12 @@ jobs:
             CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
               CGO_CFLAGS="${{ matrix.cgo_flags }}" CGO_LDFLAGS="${{ matrix.cgo_flags }}" \
               go build -trimpath -buildvcs=false -buildmode=c-shared \
-                -ldflags "-s -w" \
+                -ldflags "-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}" \
                 -o "dist/${{ matrix.lib_out }}" ./cmd/libznn
           else
             CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
               go build -trimpath -buildvcs=false -buildmode=c-shared \
-                -ldflags "-s -w" \
+                -ldflags "-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}" \
                 -o "dist/${{ matrix.lib_out }}" ./cmd/libznn
           fi
           rm -f dist/*.h
@@ -259,16 +257,22 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           GIT_SHA: ${{ github.sha }}
-          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          STAGE: ${{ needs.version.outputs.stage }}
         run: |
-          cat > release-notes.md <<EOF
-          > **Early Beta Testing Release**
-          >
-          > \`go-zenon-v1\` (\`${VERSION}\`, commit \`${GIT_SHA}\`) is an **early beta** clean-room modern-Go (\`Go 1.26\`) full-node and Pillar validator implementation of the Zenon Network of Momentum (\`Alphanet\`, \`chainId = 1\`).
-          >
-          > These binaries are published for **testing, syncing, and verification**. Do not run production Pillar keys without independent review and verified cold backups.
-          >
-          > **Storage note:** \`go-zenon-v1\` uses CockroachDB \`pebble/v2\` (with \`SyncWrites: true\` crash durability) rather than \`goleveldb\`. Always point \`znnd --data <dir>\` at a fresh data directory separate from \`go-zenon\`.
+          set -euo pipefail
+          : > release-notes.md
+          if [ -n "${STAGE}" ]; then
+            cat > release-notes.md <<EOF
+          > **${STAGE}:** published for testing, syncing, and verification. Please [report problems](https://github.com/${GITHUB_REPOSITORY}/issues). Do not run production Pillar keys without independent review and verified cold backups.
+
+          EOF
+          fi
+          cat >> release-notes.md <<EOF
+          \`go-zenon-v1\` (\`${VERSION}\`, commit \`${GIT_SHA}\`) is a clean-room modern-Go (\`Go 1.26\`) full-node and Pillar validator implementation of the Zenon Network of Momentum (\`Alphanet\`, \`chainId = 1\`).
+
+          **Storage note:** \`go-zenon-v1\` uses CockroachDB \`pebble/v2\` (with \`SyncWrites: true\` crash durability) rather than \`goleveldb\`. Always point \`znnd --data <dir>\` at a fresh data directory separate from \`go-zenon\`.
+
+          **Go library users:** \`go-zenon-v1\` has no public Go packages, but \`@latest\` now selects it. If your project imports \`github.com/zenon-network/go-zenon\`, pin \`v0.0.10-alphanet\`.
 
           ### Artifacts Included
           - \`znnd-linux-amd64.tar.gz\`, \`znnd-linux-arm64.tar.gz\`
