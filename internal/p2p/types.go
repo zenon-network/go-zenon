@@ -262,6 +262,9 @@ type Peer interface {
 	Name() string
 	RemoteAddr() string
 	Inbound() bool
+	// Legacy reports whether the peer is connected over legacy DevP2P, the only
+	// transport go-zenon up to v0.0.10 speaks.
+	Legacy() bool
 	Disconnect(reason DiscReason)
 }
 

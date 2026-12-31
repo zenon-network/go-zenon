@@ -1243,6 +1243,7 @@ func (p *legacyPeer) ID() p2p.NodeID     { return p.id }
 func (p *legacyPeer) Name() string       { return p.name }
 func (p *legacyPeer) RemoteAddr() string { return p.remoteAddr }
 func (p *legacyPeer) Inbound() bool      { return p.inbound }
+func (p *legacyPeer) Legacy() bool       { return true }
 
 func (p *legacyPeer) info() p2p.PeerInfo {
 	return p2p.PeerInfo{

@@ -413,6 +413,9 @@ func TestLegacyServerLoopbackTwoNodeSubprotocol(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if !peer.Legacy() {
+				t.Errorf("Legacy() = false, want true")
+			}
 			gotOnB <- msg
 			if err := p2p.Send(rw, 0x11, []byte{0xc1, 0x42}); err != nil {
 				return err
