@@ -10,7 +10,7 @@ A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator im
 
 > **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are `go-zenon-v1`, described here (`v0.1.0` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (`v0.0.x`, GPL-3.0), which these docs call `go-zenon`.
 
-> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, stay on a `v0.0.x` version such as `v0.0.10-alphanet`. Once a v1 version is tagged, `go get -u` and `@latest` will select it and your build will fail.
+> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. Once a v1 version is tagged, `go get github.com/zenon-network/go-zenon@latest` will select it and your build will fail, and so will a new project that hasn't pinned a version.
 
 ---
 
