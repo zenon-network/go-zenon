@@ -2,6 +2,8 @@
 
 Reference Golang implementation of the Alphanet - Network of Momentum Phase 0.
 
+> **Two implementations:** this is the original node (`v0.0.x`), on the `master` and `dev-0.0.x` branches. The `main` and `dev` branches hold [`go-zenon-v1`](https://github.com/zenon-network/go-zenon/tree/main), a separate implementation. Pull requests for this node go to `dev-0.0.x`.
+
 ## Building from source
 
 Building `znnd` requires both a Go (version 1.26 or later) and a C compiler. You can install them using your favourite package manager. Once the dependencies are installed, please run:
@@ -9,6 +11,17 @@ Building `znnd` requires both a Go (version 1.26 or later) and a C compiler. You
 ```shell
 make znnd
 ```
+
+## Using go-zenon as a Go library
+
+If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version:
+
+```shell
+go get github.com/zenon-network/go-zenon@v0.0.10-alphanet
+go mod tidy
+```
+
+`go-zenon-v1` uses the same module path but has no public Go packages. Once a v1 version (`v0.1.0` or later) is tagged, `go get github.com/zenon-network/go-zenon@latest` will select it and your build will fail. A new project that hasn't pinned a version will fail in the same way. The commands above fix both.
 
 ## Running `znnd`
 
