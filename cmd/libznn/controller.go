@@ -13,6 +13,14 @@ import (
 	"github.com/zenon-network/go-zenon/internal/node"
 )
 
+// Build metadata, stamped into release libraries with -ldflags "-X
+// main.Version=... -X main.Commit=..." and reported by stats.processInfo. Other
+// builds report what the Go toolchain recorded.
+var (
+	Version = node.DefaultVersion
+	Commit  = node.DefaultCommit
+)
+
 // StoppedBanner is printed verbatim to stdout when StopNode finishes teardown
 // of a running node (spec/08 §4.2).
 const StoppedBanner = "znnd successfully stopped\n"
@@ -91,6 +99,8 @@ func (c *Controller) startWithConfig(cfg *node.Config) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	n, err := node.New(cfg, node.Options{
 		LogWriter: c.stderr,
+		Version:   Version,
+		Commit:    Commit,
 	})
 	if err != nil {
 		cancel()
