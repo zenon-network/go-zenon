@@ -7,10 +7,10 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/pow"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 func TestAccountPoolPriceGraceAdmissionAndForkPriority(t *testing.T) {

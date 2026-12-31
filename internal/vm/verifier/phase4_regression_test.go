@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/pow"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 func sortBlocksForContent(blocks []*nom.AccountBlock) []*nom.AccountBlock {

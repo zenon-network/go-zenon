@@ -1,9 +1,9 @@
 package protocol
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // ExpireAnnouncesForTest runs one announcement-expiry sweep synchronously,

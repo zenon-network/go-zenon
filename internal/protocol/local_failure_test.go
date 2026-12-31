@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Regression tests for #76 (LUP-140) at the protocol layer: a batch rejected

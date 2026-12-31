@@ -6,10 +6,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/rpc"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/rpc"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/vm/abi_common"
 )
 
 // errProbeIterForbidden is returned to the handler when it opens an iterator

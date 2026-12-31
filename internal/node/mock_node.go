@@ -10,15 +10,15 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/genesis"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/pillar"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/spork"
-	"github.com/zenon-network/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/genesis"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/pillar"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/spork"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 // MockNodeOptions configures a deterministic MockNode for integration testing

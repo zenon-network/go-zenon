@@ -6,9 +6,9 @@ import (
 	"errors"
 	"math/bits"
 
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 const (

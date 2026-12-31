@@ -1,12 +1,16 @@
 # `go-zenon-v1`
 
-[![Test](https://github.com/zenon-network/go-zenon-v1/actions/workflows/test.yml/badge.svg)](https://github.com/zenon-network/go-zenon-v1/actions/workflows/test.yml)
-[![Bend laws](https://github.com/zenon-network/go-zenon-v1/actions/workflows/bend.yml/badge.svg)](https://github.com/zenon-network/go-zenon-v1/actions/workflows/bend.yml)
-[![Docs](https://github.com/zenon-network/go-zenon-v1/actions/workflows/docs.yml/badge.svg)](https://github.com/zenon-network/go-zenon-v1/actions/workflows/docs.yml)
+[![Test](https://github.com/zenon-network/go-zenon/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/test.yml?query=branch%3Amain)
+[![Bend laws](https://github.com/zenon-network/go-zenon/actions/workflows/bend.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/bend.yml?query=branch%3Amain)
+[![Docs](https://github.com/zenon-network/go-zenon/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/docs.yml?query=branch%3Amain)
 
-A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — engineered for multi-core sync throughput, minimal dependencies, crash-safe Pebble v2 storage, Bend 2.0.40 + Lean 4.34.0 formal verification, and byte-for-byte consensus parity with [`zenon-network/go-zenon`](https://github.com/zenon-network/go-zenon) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
+A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — engineered for multi-core sync throughput, minimal dependencies, crash-safe Pebble v2 storage, Bend 2.0.40 + Lean 4.34.0 formal verification, and byte-for-byte consensus parity with [the original `go-zenon`](https://github.com/zenon-network/go-zenon/tree/dev-0.0.x) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
 
 > **Early Beta Status:** `go-zenon-v1` has synced live Zenon Alphanet end-to-end (`14.77M+` momentums), passed 3-way local differential hashing against both `go-zenon` and `zenon-rs`, passed `163` machine-checked Bend 2.0.40 + Lean 4.34.0 laws, and cleared 10-phase mixed-validator adversarial fuzzing in both 2-way and 3-way clusters with `0` splits. Exercise standard operator caution and keep verified cold backups before deploying production Pillar keys.
+
+> **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are `go-zenon-v1`, described here (`v0.1.0` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (`v0.0.x`, GPL-3.0), which these docs call `go-zenon`.
+
+> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. Once a v1 version is tagged, `go get github.com/zenon-network/go-zenon@latest` will select it and your build will fail, and so will a new project that hasn't pinned a version.
 
 ---
 
@@ -73,8 +77,8 @@ Layer 9:  internal/node       cmd/{znnd,libznn,devnet-keygen,genesishash,plasma-
 ### Build from Source
 
 ```sh
-git clone https://github.com/zenon-network/go-zenon-v1.git
-cd go-zenon-v1
+git clone --branch main https://github.com/zenon-network/go-zenon.git
+cd go-zenon
 
 # Build full-node / Pillar validator daemon (pure Go)
 CGO_ENABLED=0 go build -trimpath -o ./bin/znnd ./cmd/znnd

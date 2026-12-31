@@ -15,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/p2p"
 )
 
 // Pre-EIP-8 RLPx framing & security constants (spec/08 §1.2, spec/02 §7 Issue #108).

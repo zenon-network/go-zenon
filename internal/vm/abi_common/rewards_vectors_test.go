@@ -4,8 +4,8 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/vm/abi_common"
 )
 
 // TestEmissionPoolSharesExactOnMultiplesOf100 verifies every named ZNN (50/24/13/13%)

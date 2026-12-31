@@ -7,11 +7,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // staticHeadSyncPeer is a minimal SyncPeer with a mutable head height that

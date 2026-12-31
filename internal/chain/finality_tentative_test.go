@@ -3,9 +3,9 @@ package chain
 import (
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 // TestMomentumPoolTentativeImportDefersFinalityWatermark verifies C34 at the

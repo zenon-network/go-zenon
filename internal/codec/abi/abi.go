@@ -8,7 +8,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/crypto"
 )
 
 // Argument represents a single typed ABI input parameter.

@@ -7,14 +7,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/supervisor"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/verifier"
-	"github.com/zenon-network/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/supervisor"
+	"github.com/zenon-network/go-zenon/internal/vm/verifier"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 // PillarWorker timing constants (spec/08 §2.3, OWNERSHIP.tsv line 21).

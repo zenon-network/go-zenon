@@ -1,8 +1,8 @@
 package vmerr
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Hardcoded mainnet height gates (spec/05 §1.3).

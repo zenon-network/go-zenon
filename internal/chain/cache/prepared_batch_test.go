@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 // Tests for the PrepareCoalescedBatch / Commit / Abort split (#76, LUP-140).
