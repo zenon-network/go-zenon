@@ -98,6 +98,9 @@ jobs:
       - name: Check Go vulnerability advisories
         run: bash .github/scripts/govulncheck.sh
 
+  # GitHub has few macOS machines, and cancels a job that gets none within
+  # minutes. So a release asks for one only once: a single job builds both Mac
+  # architectures and the universal files, and packaging runs on Linux.
   build:
     name: Build ${{ matrix.label }}
     needs: [version, test, vulnerability]
@@ -108,43 +111,27 @@ jobs:
           - label: linux-amd64
             os: ubuntu-latest
             goos: linux
-            goarch: amd64
-            znnd_out: znnd-linux-amd64
-            lib_out: libznn-linux-amd64.so
-            cgo_flags: ""
-            smoke: "true"
+            goarchs: amd64
+            znnd_ext: ""
+            lib_ext: .so
           - label: linux-arm64
             os: ubuntu-24.04-arm
             goos: linux
-            goarch: arm64
-            znnd_out: znnd-linux-arm64
-            lib_out: libznn-linux-arm64.so
-            cgo_flags: ""
-            smoke: "true"
-          - label: darwin-arm64
+            goarchs: arm64
+            znnd_ext: ""
+            lib_ext: .so
+          - label: darwin
             os: macos-latest
             goos: darwin
-            goarch: arm64
-            znnd_out: znnd-darwin-arm64
-            lib_out: libznn-darwin-arm64.dylib
-            cgo_flags: ""
-            smoke: "true"
-          - label: darwin-amd64
-            os: macos-latest
-            goos: darwin
-            goarch: amd64
-            znnd_out: znnd-darwin-amd64
-            lib_out: libznn-darwin-amd64.dylib
-            cgo_flags: "-arch x86_64"
-            smoke: "false"
+            goarchs: arm64 amd64
+            znnd_ext: ""
+            lib_ext: .dylib
           - label: windows-amd64
             os: windows-latest
             goos: windows
-            goarch: amd64
-            znnd_out: znnd-windows-amd64.exe
-            lib_out: libznn-windows-amd64.dll
-            cgo_flags: ""
-            smoke: "true"
+            goarchs: amd64
+            znnd_ext: .exe
+            lib_ext: .dll
     runs-on: ${{ matrix.os }}
     env:
       ZENON_VERSION: ${{ needs.version.outputs.version }}
@@ -165,38 +152,50 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          ldflags="-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}"
 
-          # Build pure-Go znnd binary (CGO_ENABLED=0).
-          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
-            go build -trimpath -buildvcs=false \
-              -ldflags "-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}" \
-              -o "dist/${{ matrix.znnd_out }}" ./cmd/znnd
+          for goarch in ${{ matrix.goarchs }}; do
+            target="${{ matrix.goos }}-${goarch}"
 
-          # Build C-ABI shared library libznn (-buildmode=c-shared).
-          if [ -n "${{ matrix.cgo_flags }}" ]; then
-            CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
-              CGO_CFLAGS="${{ matrix.cgo_flags }}" CGO_LDFLAGS="${{ matrix.cgo_flags }}" \
-              go build -trimpath -buildvcs=false -buildmode=c-shared \
-                -ldflags "-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}" \
-                -o "dist/${{ matrix.lib_out }}" ./cmd/libznn
-          else
-            CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
-              go build -trimpath -buildvcs=false -buildmode=c-shared \
-                -ldflags "-s -w -X main.Version=${ZENON_VERSION} -X main.Commit=${ZENON_GIT_COMMIT}" \
-                -o "dist/${{ matrix.lib_out }}" ./cmd/libznn
-          fi
+            # Build pure-Go znnd binary (CGO_ENABLED=0).
+            CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${goarch}" \
+              go build -trimpath -buildvcs=false -ldflags "${ldflags}" \
+                -o "dist/znnd-${target}${{ matrix.znnd_ext }}" ./cmd/znnd
+
+            # Build C-ABI shared library libznn (-buildmode=c-shared). The macOS
+            # machines are arm64, so the C compiler needs to be told about amd64.
+            if [ "${target}" = "darwin-amd64" ]; then
+              export CGO_CFLAGS="-arch x86_64" CGO_LDFLAGS="-arch x86_64"
+            fi
+            CGO_ENABLED=1 GOOS="${{ matrix.goos }}" GOARCH="${goarch}" \
+              go build -trimpath -buildvcs=false -buildmode=c-shared -ldflags "${ldflags}" \
+                -o "dist/libznn-${target}${{ matrix.lib_ext }}" ./cmd/libznn
+            unset CGO_CFLAGS CGO_LDFLAGS
+          done
           rm -f dist/*.h
-
-          if [ "${{ matrix.goos }}" != "windows" ]; then
-            chmod +x "dist/${{ matrix.znnd_out }}"
-          fi
-      - name: Smoke test built znnd binary
-        if: matrix.smoke == 'true'
+      - name: Create universal Darwin binaries with lipo
+        if: matrix.goos == 'darwin'
+        run: |
+          set -euo pipefail
+          cd dist
+          lipo -create znnd-darwin-amd64 znnd-darwin-arm64 -output znnd-darwin-universal
+          lipo -create libznn-darwin-amd64.dylib libznn-darwin-arm64.dylib -output libznn-darwin-universal.dylib
+          lipo znnd-darwin-universal -verify_arch x86_64 arm64
+          lipo libznn-darwin-universal.dylib -verify_arch x86_64 arm64
+      - name: Smoke test built znnd binaries
         shell: bash
         run: |
           set -euo pipefail
-          "./dist/${{ matrix.znnd_out }}" version
-          "./dist/${{ matrix.znnd_out }}" version | grep -F "znnd version ${ZENON_VERSION} (commit ${ZENON_GIT_COMMIT})"
+          tested=0
+          for bin in dist/znnd-*; do
+            # The only binary that cannot run on the machine that built it.
+            if [ "${bin}" = "dist/znnd-darwin-amd64" ]; then continue; fi
+            output="$("${bin}" version)"
+            echo "${bin}: ${output}"
+            grep -qF "znnd version ${ZENON_VERSION} (commit ${ZENON_GIT_COMMIT})" <<<"${output}"
+            tested=$((tested + 1))
+          done
+          [ "${tested}" -gt 0 ]
       - name: Upload built slice
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -204,9 +203,9 @@ jobs:
           path: dist/*
 
   package_and_release:
-    name: Create universal Darwin, package, checksum & release
+    name: Package, checksum & release
     needs: [version, build]
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -216,22 +215,12 @@ jobs:
           pattern: slice-*
           path: raw
           merge-multiple: true
-      - name: Create universal Darwin binaries with lipo
-        run: |
-          set -euo pipefail
-          lipo -create \
-            raw/znnd-darwin-amd64 \
-            raw/znnd-darwin-arm64 \
-            -output raw/znnd-darwin-universal
-          lipo -create \
-            raw/libznn-darwin-amd64.dylib \
-            raw/libznn-darwin-arm64.dylib \
-            -output raw/libznn-darwin-universal.dylib
-          chmod +x raw/znnd-darwin-* raw/libznn-darwin-*.dylib raw/znnd-linux-* raw/libznn-linux-*.so
       - name: Archive binaries & libraries
         run: |
           set -euo pipefail
           mkdir -p release-assets
+          # Artifacts do not keep the executable bit.
+          chmod +x raw/znnd-darwin-* raw/libznn-darwin-*.dylib raw/znnd-linux-* raw/libznn-linux-*.so
           for bin in znnd-linux-amd64 znnd-linux-arm64 znnd-darwin-amd64 znnd-darwin-arm64 znnd-darwin-universal; do
             tar -czf "release-assets/${bin}.tar.gz" -C raw "${bin}"
           done
