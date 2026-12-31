@@ -6,11 +6,11 @@
 
 A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — engineered for multi-core sync throughput, minimal dependencies, crash-safe Pebble v2 storage, Bend 2.0.40 + Lean 4.34.0 formal verification, and byte-for-byte consensus parity with [the original `go-zenon`](https://github.com/zenon-network/go-zenon/tree/dev-0.0.x) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
 
-> **Early Beta Status:** `go-zenon-v1` has synced live Zenon Alphanet end-to-end (`14.77M+` momentums), passed 3-way local differential hashing against both `go-zenon` and `zenon-rs`, passed `163` machine-checked Bend 2.0.40 + Lean 4.34.0 laws, and cleared 10-phase mixed-validator adversarial fuzzing in both 2-way and 3-way clusters with `0` splits. Exercise standard operator caution and keep verified cold backups before deploying production Pillar keys.
+> **Release Candidate Status:** `go-zenon-v1` is a release candidate (`v1.0.0-rc1`). It has synced live Zenon Alphanet end-to-end (`14.77M+` momentums), passed 3-way local differential hashing against both `go-zenon` and `zenon-rs`, passed `163` machine-checked Bend 2.0.40 + Lean 4.34.0 laws, and cleared 10-phase mixed-validator adversarial fuzzing in both 2-way and 3-way clusters with `0` splits. Exercise standard operator caution and keep verified cold backups before deploying production Pillar keys.
 
-> **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are `go-zenon-v1`, described here (`v0.1.0` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (`v0.0.x`, GPL-3.0), which these docs call `go-zenon`.
+> **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are `go-zenon-v1`, described here (`v1.0.0-rc1` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (`v0.0.x`, GPL-3.0), which these docs call `go-zenon`.
 
-> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. Once a v1 version is tagged, `go get github.com/zenon-network/go-zenon@latest` will select it and your build will fail, and so will a new project that hasn't pinned a version.
+> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. `go get github.com/zenon-network/go-zenon@latest` selects `go-zenon-v1` and your build will fail, and so will a new project that hasn't pinned a version.
 
 ---
 
@@ -279,7 +279,7 @@ Actively attacks `go-zenon-v1` alongside reference `go-zenon` (and optionally `z
   - [`test.yml`](.github/workflows/test.yml) — `gofmt`, `go vet`, acyclic DAG test, full & `c-shared` build, all 54 test packages, `-race` suite, `govulncheck` (fails on any known vulnerability the code calls, unless [`govulncheck.sh`](.github/scripts/govulncheck.sh) lists it as having no fix), and release-script tests.
   - [`bend.yml`](.github/workflows/bend.yml) — Pinned Bend 2.0.40 & Lean 4.34.0 `--verdict` Docker containers running all 11 suites, 196 mutants, Go differential traces, and 48 `-overlay` faults.
   - [`docs.yml`](.github/workflows/docs.yml) — Builds and deploys the Syrius-styled Docusaurus site (`website/`) to GitHub Pages.
-  - [`znn_builder.yml`](.github/workflows/znn_builder.yml) — Tag / manual cross-platform Early Beta release builder (`linux-amd64/arm64`, `darwin-amd64/arm64/universal`, `windows-amd64`) for `znnd` + `libznn` with `SHA256CHECKSUMS.txt`.
+  - [`znn_builder.yml`](.github/workflows/znn_builder.yml) — Tag / manual cross-platform release builder (`linux-amd64/arm64`, `darwin-amd64/arm64/universal`, `windows-amd64`) for `znnd` + `libznn` with `SHA256CHECKSUMS.txt`.
 - **Docusaurus Documentation Site (`website/`):**
   ```sh
   cd website && npm ci && npm start

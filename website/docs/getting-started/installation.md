@@ -7,7 +7,7 @@ sidebar_position: 1
 
 # Installation
 
-`go-zenon-v1` builds cleanly from source with **Go 1.26.0+** and ships cross-platform Early Beta release binaries via GitHub Releases.
+`go-zenon-v1` builds cleanly from source with **Go 1.26.0+** and ships cross-platform release binaries via GitHub Releases.
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -o ./bin/libznn.dll ./cmd/l
 
 ## Pre-Built Release Artifacts
 
-Tagged releases (`v*`) and Early Beta builds publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/zenon-network/go-zenon/releases). `go-zenon-v1` releases are `v0.1.0` and later; `v0.0.x` releases are the original `go-zenon`. The `v0.1.0-rc1` and `v0.1.0-rc2` pre-releases are in the [previous repository](https://github.com/zenon-network/go-zenon-v1/releases):
+Tagged releases (`v*`) publish platform archives and a `SHA256CHECKSUMS.txt` manifest on [GitHub Releases](https://github.com/zenon-network/go-zenon/releases). `go-zenon-v1` releases are `v1.0.0-rc1` and later; `v0.0.x` releases are the original `go-zenon`. The `v0.1.0-rc1` and `v0.1.0-rc2` pre-releases are in the [previous repository](https://github.com/zenon-network/go-zenon-v1/releases):
 
 | Target | Daemon Archive | Shared Library Archive |
 |---|---|---|
