@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
 )
 
 // NonceSize is the fixed byte length of an AccountBlock PoW nonce.

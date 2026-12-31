@@ -3,9 +3,9 @@ package protocol
 import (
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 type legacyTestPeer struct{ p2p.Peer }

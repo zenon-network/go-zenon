@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/protocol"
 )
 
 // blockWithDescendantPayload returns the RLP of an otherwise valid

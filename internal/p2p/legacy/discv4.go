@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/p2p"
 )
 
 // Discovery v4 protocol constants (spec/08 §1.2, OWNERSHIP.tsv line 12).

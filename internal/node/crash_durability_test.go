@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // TestNodeNomStoreCrashDurabilityUnderSIGKILL verifies that small committed

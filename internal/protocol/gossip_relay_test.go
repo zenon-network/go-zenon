@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 // go-zenon up to v0.0.10 forwards a momentum before importing it. These tests

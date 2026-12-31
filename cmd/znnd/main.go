@@ -20,8 +20,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/node"
 )
 
 // Build metadata (overridable via -ldflags).

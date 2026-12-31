@@ -5,8 +5,8 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Exact consensus verifier sentinel errors for acknowledgement recency and

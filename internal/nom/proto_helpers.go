@@ -3,9 +3,9 @@ package nom
 import (
 	"errors"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/proto"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Primitive Protobuf and RLP codec errors.

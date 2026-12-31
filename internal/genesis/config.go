@@ -9,10 +9,10 @@ import (
 	"os"
 	"slices"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/pow"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 const maxGenesisJSONDepth = 64

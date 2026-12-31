@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/nom"
 )
 
 // LUP-188 / #51 helpers: every nil-able SealVerifier representation must be

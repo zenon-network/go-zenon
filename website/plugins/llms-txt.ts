@@ -732,9 +732,9 @@ export default function llmsTxtPlugin(context: LoadContext): Plugin<void> {
       llmsLines.push(
         '## Optional',
         '',
-        '- [GitHub Repository (zenon-network/go-zenon-v1)](https://github.com/zenon-network/go-zenon-v1): Full Go 1.26 source code, Pebble v2 storage engine, 11 Bend 2.0.40 formal proof suites, and mixed-validator fuzzer.',
-        '- [Repository README.md](https://raw.githubusercontent.com/zenon-network/go-zenon-v1/main/README.md): Quickstart, verification matrix, CLI flags, and architecture summary.',
-        '- [Goroutine & Lock Ownership Ledger (OWNERSHIP.tsv)](https://raw.githubusercontent.com/zenon-network/go-zenon-v1/main/OWNERSHIP.tsv): Machine-readable goroutine owner, shutdown path, and lock rank registry.',
+        '- [GitHub Repository (zenon-network/go-zenon)](https://github.com/zenon-network/go-zenon/tree/main): Full Go 1.26 source code, Pebble v2 storage engine, 11 Bend 2.0.40 formal proof suites, and mixed-validator fuzzer.',
+        '- [Repository README.md](https://raw.githubusercontent.com/zenon-network/go-zenon/main/README.md): Quickstart, verification matrix, CLI flags, and architecture summary.',
+        '- [Goroutine & Lock Ownership Ledger (OWNERSHIP.tsv)](https://raw.githubusercontent.com/zenon-network/go-zenon/main/OWNERSHIP.tsv): Machine-readable goroutine owner, shutdown path, and lock rank registry.',
         '',
       );
 
@@ -754,7 +754,7 @@ export default function llmsTxtPlugin(context: LoadContext): Plugin<void> {
           `> Canonical Site: ${siteBaseUrl}/spec/${orderedSpecIds[0]}`,
           `> LLM Index: ${siteBaseUrl}/llms.txt`,
           `> Full Corpus (Docs + Spec): ${siteBaseUrl}/llms-full.txt`,
-          `> Repository: https://github.com/zenon-network/go-zenon-v1/tree/main/spec`,
+          `> Repository: https://github.com/zenon-network/go-zenon/tree/main/spec`,
           '',
           '## Chapters',
           '',
@@ -798,7 +798,7 @@ export default function llmsTxtPlugin(context: LoadContext): Plugin<void> {
         `> Canonical Site: ${siteBaseUrl}/`,
         `> LLM Index: ${siteBaseUrl}/llms.txt`,
         ...(hasSpec ? [`> Spec-Only Corpus: ${specCorpusUrl}`] : []),
-        `> Repository: https://github.com/zenon-network/go-zenon-v1`,
+        `> Repository: https://github.com/zenon-network/go-zenon/tree/main`,
         '',
         '## Table of Contents',
         '',

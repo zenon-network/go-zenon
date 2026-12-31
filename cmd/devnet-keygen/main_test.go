@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/genesis"
-	"github.com/zenon-network/go-zenon-v1/internal/node"
-	"github.com/zenon-network/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon/internal/genesis"
+	"github.com/zenon-network/go-zenon/internal/node"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 func TestDeriveDevnetAccountsDeterministic(t *testing.T) {

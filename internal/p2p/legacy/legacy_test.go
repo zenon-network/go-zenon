@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 func mustKey(t *testing.T) *p2p.PrivateKey {

@@ -7,9 +7,9 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // JSON field names for AccountBlock (spec/03 §3.3, spec/08 §3.1: TotalPlasma -> "usedPlasma").

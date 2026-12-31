@@ -5,7 +5,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/zenon-network/go-zenon-v1/internal/genesis"
+	"github.com/zenon-network/go-zenon/internal/genesis"
 )
 
 func run(args []string, stdout, stderr io.Writer) int {

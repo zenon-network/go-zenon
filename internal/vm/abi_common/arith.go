@@ -3,8 +3,8 @@ package abi_common
 import (
 	"math/big"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 func defaultArithErr(err error) error {

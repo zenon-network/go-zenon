@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/protocol"
 )
 
 const osMemStatsCacheTTL = time.Second

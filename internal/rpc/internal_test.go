@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 func TestReadWSMessageIncrementalAllocCap64KiBOn15MiBHeader(t *testing.T) {

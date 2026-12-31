@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 type sliceMomentumSource struct {

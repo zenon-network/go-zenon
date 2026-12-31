@@ -10,11 +10,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p/legacy"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p/libp2p"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/p2p/legacy"
+	"github.com/zenon-network/go-zenon/internal/p2p/libp2p"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Switcher backend mode strings (spec/08 §1.3, §4.1).

@@ -10,10 +10,10 @@ const config: Config = {
   favicon: 'img/favicon.svg',
 
   url: 'https://zenon-network.github.io',
-  baseUrl: '/go-zenon-v1/',
+  baseUrl: '/go-zenon/',
 
   organizationName: 'zenon-network',
-  projectName: 'go-zenon-v1',
+  projectName: 'go-zenon',
 
   onBrokenLinks: 'throw',
   onBrokenAnchors: 'warn',
@@ -25,7 +25,7 @@ const config: Config = {
         rel: 'alternate',
         type: 'text/plain',
         title: 'LLM Documentation Index (llms.txt)',
-        href: 'https://zenon-network.github.io/go-zenon-v1/llms.txt',
+        href: 'https://zenon-network.github.io/go-zenon/llms.txt',
       },
     },
     {
@@ -34,7 +34,7 @@ const config: Config = {
         rel: 'alternate',
         type: 'text/plain',
         title: 'Clean-Room Validator Spec Corpus (llms-spec.txt)',
-        href: 'https://zenon-network.github.io/go-zenon-v1/llms-spec.txt',
+        href: 'https://zenon-network.github.io/go-zenon/llms-spec.txt',
       },
     },
     {
@@ -43,7 +43,7 @@ const config: Config = {
         rel: 'alternate',
         type: 'text/plain',
         title: 'Full LLM Documentation Corpus (llms-full.txt)',
-        href: 'https://zenon-network.github.io/go-zenon-v1/llms-full.txt',
+        href: 'https://zenon-network.github.io/go-zenon/llms-full.txt',
       },
     },
   ],
@@ -79,7 +79,7 @@ const config: Config = {
         routeBasePath: 'spec',
         sidebarPath: './sidebarsSpec.ts',
         numberPrefixParser: false,
-        editUrl: 'https://github.com/zenon-network/go-zenon-v1/tree/main/',
+        editUrl: 'https://github.com/zenon-network/go-zenon/tree/main/',
         showLastUpdateAuthor: false,
         showLastUpdateTime: false,
       },
@@ -93,7 +93,7 @@ const config: Config = {
       {
         docs: {
           sidebarPath: './sidebars.ts',
-          editUrl: 'https://github.com/zenon-network/go-zenon-v1/tree/main/website/',
+          editUrl: 'https://github.com/zenon-network/go-zenon/tree/main/website/',
           showLastUpdateAuthor: false,
           showLastUpdateTime: false,
         },
@@ -159,7 +159,7 @@ const config: Config = {
           position: 'right',
         },
         {
-          href: 'https://github.com/zenon-network/go-zenon-v1',
+          href: 'https://github.com/zenon-network/go-zenon/tree/main',
           label: 'GitHub',
           position: 'right',
         },
@@ -212,12 +212,12 @@ const config: Config = {
               to: 'pathname:///llms-full.txt',
             },
             {
-              label: 'zenon-network/go-zenon-v1',
-              href: 'https://github.com/zenon-network/go-zenon-v1',
+              label: 'zenon-network/go-zenon',
+              href: 'https://github.com/zenon-network/go-zenon/tree/main',
             },
             {
-              label: 'zenon-network/go-zenon',
-              href: 'https://github.com/zenon-network/go-zenon',
+              label: 'Original go-zenon (v0.0.x)',
+              href: 'https://github.com/zenon-network/go-zenon/tree/dev-0.0.x',
             },
           ],
         },

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // longestRealMethod is the longest real Zenon RPC method name (72 bytes).

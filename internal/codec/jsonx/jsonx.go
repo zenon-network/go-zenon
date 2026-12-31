@@ -7,7 +7,7 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 // Protocol JSON safety caps (spec/02 §7, spec/03 §3.3).

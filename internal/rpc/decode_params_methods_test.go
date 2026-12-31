@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon/internal/rpc"
 )
 
 // LUP-202 (#65): every registered method must answer a params array far past

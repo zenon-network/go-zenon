@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/genesis"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/genesis"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 func validGenesisJSON(t *testing.T) string {

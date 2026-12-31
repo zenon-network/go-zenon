@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain/cache"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/chain/cache"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // IsSporkActiveErr reports whether spork id is active and enforced at ms's

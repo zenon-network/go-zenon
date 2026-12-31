@@ -1,7 +1,7 @@
 package abi_common
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 // Canonical epoch timing and reward schedule constants (spec/06 §1.1, §1.3).

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/crypto"
 )
 
 // Default P2P network configuration values (spec/08 §1.1).

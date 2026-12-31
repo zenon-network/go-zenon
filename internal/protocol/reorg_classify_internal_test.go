@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 // lup226SliceErr is a value-type, non-comparable error (slice kind).

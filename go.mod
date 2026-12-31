@@ -1,4 +1,4 @@
-module github.com/zenon-network/go-zenon-v1
+module github.com/zenon-network/go-zenon
 
 go 1.26.0
 

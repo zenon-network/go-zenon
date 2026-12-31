@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 // Regression tests for #70 / LUP-209: MaxWSConnectionsPerIP is enforced on
