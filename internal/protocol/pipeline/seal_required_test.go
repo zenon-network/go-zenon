@@ -6,11 +6,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol/pipeline"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/protocol/pipeline"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 // LUP-188 / #51: pipeline.New must not construct a Stage-4 importer that

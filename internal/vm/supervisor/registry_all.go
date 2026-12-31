@@ -1,16 +1,16 @@
 package supervisor
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/pow"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/abi_common"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/accelerator"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/bridge"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/htlc"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/liquidity"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/ptlc"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/abi_common"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/accelerator"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/bridge"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/htlc"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/liquidity"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/ptlc"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/swap"
 )
 
 // NewFullRegistryBuilder creates a RegistryBuilder pre-populated with ALL 12

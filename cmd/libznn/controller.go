@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/node"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/node"
 )
 
 // StoppedBanner is printed verbatim to stdout when StopNode finishes teardown

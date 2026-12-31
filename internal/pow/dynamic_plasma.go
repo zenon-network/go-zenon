@@ -7,7 +7,7 @@ import (
 	"math/bits"
 	"strings"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 // Dynamic Plasma pricing and variable constants (spec/04 §1.2.2, spec/06 §2.1-2.2).

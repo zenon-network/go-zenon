@@ -1,9 +1,9 @@
 package abi_common
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/abi"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // EmbeddedMethod represents a single callable ABI method exposed by an embedded

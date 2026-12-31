@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 // LUP-175 / #39, inbound FINDNODE from an endpoint we hold no port-verified bond

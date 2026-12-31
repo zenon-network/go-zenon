@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 // Regression and parity tests for LUP-198 (issue #61): nested descendantBlocks

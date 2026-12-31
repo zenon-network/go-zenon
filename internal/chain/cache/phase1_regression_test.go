@@ -3,8 +3,8 @@ package cache
 import (
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 // TestChainCacheP101PruneUndoAnchoredToFrontierHeight verifies the exact P1-01

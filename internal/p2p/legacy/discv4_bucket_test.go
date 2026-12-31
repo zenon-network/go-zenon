@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/p2p"
 )
 
 // LUP-168 / #33: a full Kademlia bucket of peers this node verified must keep

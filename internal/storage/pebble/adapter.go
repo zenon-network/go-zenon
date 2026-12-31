@@ -6,7 +6,7 @@ import (
 
 	cpebble "github.com/cockroachdb/pebble/v2"
 
-	"github.com/zenon-network/go-zenon-v1/internal/storage"
+	"github.com/zenon-network/go-zenon/internal/storage"
 )
 
 var (

@@ -9,12 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/jsonx"
-	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
-	"github.com/zenon-network/go-zenon-v1/internal/codec/rlp"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/jsonx"
+	"github.com/zenon-network/go-zenon/internal/codec/proto"
+	"github.com/zenon-network/go-zenon/internal/codec/rlp"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 func sampleHash(b byte) types.Hash {

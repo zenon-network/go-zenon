@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/zenon-network/go-zenon-v1/internal/pow"
+	"github.com/zenon-network/go-zenon/internal/pow"
 )
 
 // TokenBurnSelector is the 4-byte ABI selector for Token.Burn() (0x3395ab94),

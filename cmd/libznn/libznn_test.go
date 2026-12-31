@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/genesis"
-	"github.com/zenon-network/go-zenon-v1/internal/node"
-	"github.com/zenon-network/go-zenon-v1/internal/pillar"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/wallet"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/genesis"
+	"github.com/zenon-network/go-zenon/internal/node"
+	"github.com/zenon-network/go-zenon/internal/pillar"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
 type syncBuffer struct {

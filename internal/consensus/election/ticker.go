@@ -5,7 +5,7 @@ import (
 	"math"
 	"math/bits"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
+	"github.com/zenon-network/go-zenon/internal/common"
 )
 
 // Alphanet consensus cadence defaults (spec/04 §2.1).

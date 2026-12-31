@@ -5,10 +5,10 @@ import (
 	"net"
 	"strings"
 
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
-	"github.com/zenon-network/go-zenon-v1/internal/p2p"
-	"github.com/zenon-network/go-zenon-v1/internal/protocol"
-	"github.com/zenon-network/go-zenon-v1/internal/rpc"
+	"github.com/zenon-network/go-zenon/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/p2p"
+	"github.com/zenon-network/go-zenon/internal/protocol"
+	"github.com/zenon-network/go-zenon/internal/rpc"
 )
 
 // nodeNetworkProvider adapts Node's P2P SwitcherServer to rpc.NetworkProvider

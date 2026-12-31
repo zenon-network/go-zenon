@@ -7,7 +7,7 @@ sidebar_position: 3
 
 # Concurrency, Lock Hierarchy & Shutdown Order
 
-Every mutex, bounded channel, cache cap, and goroutine lifetime in `go-zenon-v1` is specified in [`OWNERSHIP.tsv`](https://github.com/zenon-network/go-zenon-v1/blob/main/OWNERSHIP.tsv) and exercised under `go test -race` in CI.
+Every mutex, bounded channel, cache cap, and goroutine lifetime in `go-zenon-v1` is specified in [`OWNERSHIP.tsv`](https://github.com/zenon-network/go-zenon/blob/main/OWNERSHIP.tsv) and exercised under `go test -race` in CI.
 
 ## Strict Lock Hierarchy (`L0` → `L7`)
 

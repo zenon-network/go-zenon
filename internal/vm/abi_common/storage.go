@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/zenon-network/go-zenon-v1/internal/codec/abi"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/crypto"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/codec/abi"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/crypto"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 // Shared ABICommon storage key prefixes inside contract [0x04] storage (spec/06 §1.2).

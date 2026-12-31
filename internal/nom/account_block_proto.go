@@ -1,9 +1,9 @@
 package nom
 
 import (
-	"github.com/zenon-network/go-zenon-v1/internal/codec/proto"
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
+	"github.com/zenon-network/go-zenon/internal/codec/proto"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/types"
 )
 
 func computeAccountBlockProtoSizes(nodes []bfsNode, includeDerivedPlasma bool) []int {

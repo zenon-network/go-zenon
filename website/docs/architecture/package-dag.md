@@ -7,7 +7,7 @@ sidebar_position: 1
 
 # Strictly Acyclic `L0`–`L9` Package DAG
 
-`go-zenon-v1` organizes all **54 Go packages** into ten strict dependency layers (`L0`–`L9`). Upward or sideways cyclic imports are forbidden and verified automatically in CI by [`test/dag`](https://github.com/zenon-network/go-zenon-v1/tree/main/test/dag).
+`go-zenon-v1` organizes all **54 Go packages** into ten strict dependency layers (`L0`–`L9`). Upward or sideways cyclic imports are forbidden and verified automatically in CI by [`test/dag`](https://github.com/zenon-network/go-zenon/tree/main/test/dag).
 
 ## Layer Topology
 
@@ -35,7 +35,7 @@ Only four acyclic same-layer edges exist across distinct subsystems (`storage �
 
 ## Minimal Dependency Surface (6 Direct Dependencies)
 
-[`go.mod`](https://github.com/zenon-network/go-zenon-v1/blob/main/go.mod) declares only **6 direct external dependencies**:
+[`go.mod`](https://github.com/zenon-network/go-zenon/blob/main/go.mod) declares only **6 direct external dependencies**:
 
 | Dependency | Purpose |
 |---|---|

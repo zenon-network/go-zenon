@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/zenon-network/go-zenon-v1/internal/chain"
-	"github.com/zenon-network/go-zenon-v1/internal/consensus/engine"
-	"github.com/zenon-network/go-zenon-v1/internal/nom"
+	"github.com/zenon-network/go-zenon/internal/chain"
+	"github.com/zenon-network/go-zenon/internal/consensus/engine"
+	"github.com/zenon-network/go-zenon/internal/nom"
 )
 
 // EthProtocolID is the canonical libp2p stream identifier for "eth"/61 (spec/08 §1.3).

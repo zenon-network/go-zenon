@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/zenon-network/go-zenon-v1/internal/common"
-	"github.com/zenon-network/go-zenon-v1/internal/consensus/election"
-	"github.com/zenon-network/go-zenon-v1/internal/types"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/pillar"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/contracts/swap"
-	"github.com/zenon-network/go-zenon-v1/internal/vm/vmerr"
+	"github.com/zenon-network/go-zenon/internal/common"
+	"github.com/zenon-network/go-zenon/internal/consensus/election"
+	"github.com/zenon-network/go-zenon/internal/types"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/pillar"
+	"github.com/zenon-network/go-zenon/internal/vm/contracts/swap"
+	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
 // -----------------------------------------------------------------------------
