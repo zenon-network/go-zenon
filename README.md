@@ -2,7 +2,7 @@
 
 Reference Golang implementation of the Alphanet - Network of Momentum Phase 0.
 
-> **Two implementations:** this is the original node (`v0.0.x`), on the `master` and `dev-0.0.x` branches. The `main` and `dev` branches hold [`go-zenon-v1`](https://github.com/zenon-network/go-zenon/tree/main), a separate implementation. Pull requests for this node go to `dev-0.0.x`.
+> **Two implementations:** this is the original node (`v0.0.x`), on the `master` and `dev-0.0.x` branches. The `main` and `dev` branches hold [`go-zenon-v1`](https://github.com/zenon-network/go-zenon/tree/main), a separate implementation. This node is being archived and gets no new development, so please open issues and pull requests for `go-zenon-v1` (pull requests go to `dev`).
 
 ## Building from source
 
