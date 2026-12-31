@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,12 +36,7 @@ import (
 	"github.com/zenon-network/go-zenon/internal/wallet"
 )
 
-// Default build metadata (overridable via Options or ldflags).
-const (
-	DefaultVersion       = "0.0.1-v1"
-	DefaultCommit        = "clean-room"
-	plasmaProfileMetaKey = "node:plasma_profile"
-)
+const plasmaProfileMetaKey = "node:plasma_profile"
 
 // Node lifecycle sentinel errors.
 var (
@@ -55,41 +49,6 @@ var (
 	ErrPlasmaProfileMismatch          = errors.New("node: PlasmaProfile does not match persisted store metadata")
 	ErrPlasmaProfileConflict          = errors.New("node: non-default PlasmaProfile cannot be combined with explicit Options.Params")
 )
-
-// ResolveBuildCommit returns explicit when it is non-empty and differs from
-// DefaultCommit; otherwise it extracts the Go VCS revision embedded by
-// `go build` (12-char hex + "-dirty" when modified), falling back to
-// DefaultCommit when VCS build metadata is unavailable.
-func ResolveBuildCommit(explicit string) string {
-	trimmed := strings.TrimSpace(explicit)
-	if trimmed != "" && trimmed != DefaultCommit {
-		return trimmed
-	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info == nil {
-		return DefaultCommit
-	}
-	var rev string
-	var dirty bool
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = strings.TrimSpace(s.Value)
-		case "vcs.modified":
-			dirty = s.Value == "true"
-		}
-	}
-	if rev == "" {
-		return DefaultCommit
-	}
-	if len(rev) > 12 {
-		rev = rev[:12]
-	}
-	if dirty {
-		rev += "-dirty"
-	}
-	return rev
-}
 
 // Options configures optional runtime overrides when constructing a Node.
 type Options struct {
@@ -223,10 +182,7 @@ func New(cfg *Config, opts Options) (*Node, error) {
 	if clk == nil {
 		clk = common.NewRealClock()
 	}
-	ver := opts.Version
-	if ver == "" {
-		ver = DefaultVersion
-	}
+	ver := ResolveBuildVersion(opts.Version)
 	commit := ResolveBuildCommit(opts.Commit)
 
 	return &Node{

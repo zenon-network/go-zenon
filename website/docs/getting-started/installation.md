@@ -11,7 +11,7 @@ sidebar_position: 1
 
 ## Prerequisites
 
-- **Go `1.26.0` or newer** (`go version`)
+- **Go `1.26.0` or newer** (`go version`). If yours is older than the `toolchain` line in `go.mod`, the `go` command downloads that release, which our own builds use.
 - **C compiler (`gcc` / `clang`)** — only required if building the `libznn` C-ABI shared library (`-buildmode=c-shared`) or running `-race` tests. The primary `znnd` validator binary builds with **`CGO_ENABLED=0`** (100% pure Go).
 
 ## Build from Source
@@ -35,6 +35,8 @@ Verify the build:
 ```bash
 ./bin/znnd version
 ```
+
+This prints the version and the commit it was built from. A build from an untagged commit shows a Go pseudo-version such as `v0.0.0-20261231093117-22b084988a1d`, and `+dirty` marks local changes. `devel (commit unknown)` means that Go could not read the Git details, for example in a source archive.
 
 ### Building the `libznn` C-ABI Shared Library
 
