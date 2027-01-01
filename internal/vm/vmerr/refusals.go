@@ -6,33 +6,37 @@
 // normal validation mismatch so protocol remembers the momentum and
 // quarantines the server. Errors that can originate locally — storage/I/O
 // faults (IsInternalError), decoding/corruption of uncommitted bytes, and
-// anything unknown — are deliberately absent here and keep the soft
+// anything unknown — never appear in this file and stay on the soft
 // failed-generation path (issue #239), which blames no peer.
 
 package vmerr
 
 import "errors"
 
-// deterministicContractRefusals lists the embedded contract and
-// descendant-send refusal sentinels whose result is fixed by the block bytes
-// and the committed state they run against. Membership is a per-sentinel
-// decision, not a pattern match: TestDeterministicContractRefusalsCoverEvery
-// DeclaredSentinel fails any sentinel added to the errors.go var block without
-// an explicit yes/no here.
+// deterministicContractRefusals collects the refusal sentinels — raised by
+// embedded contracts and by descendant sends — whose outcome is fully decided
+// by the block bytes together with the committed state they execute against.
+// Membership is a per-sentinel decision, not a pattern match:
+// TestDeterministicContractRefusalsCoverEveryDeclaredSentinel fails any
+// sentinel added to the errors.go var block without an explicit yes/no here.
 //
-// Excluded from the list:
+// Never listed:
 //   - ErrVmRunPanic — the panic-recovery sentinel, not a contract decision;
 //   - ErrAutoReceiveChangesHashMismatch / ErrAutoReceiveHashMismatch — the
 //     auto-receive comparison sentinels, not contract refusals.
 //
 // Documented edges of the list:
-//   - ErrDataNonExistent classifies a missing contract record. A node that
-//     silently lost that record refuses an honest block, remembers its
-//     momentum and quarantines its servers — the price of treating a
-//     committed-state read as deterministic. Local storage faults that still
-//     surface as errors (IsInternalError) stay soft; only a record that is
-//     genuinely absent (or a node serving a block committed against state
-//     this node does not have) takes this arm.
+//   - Missing-record reads. A sentinel that reports absent committed state
+//     classifies as deterministic: ErrDataNonExistent for a lost contract
+//     record, ErrForbiddenParam when findActivePillarByName in the
+//     accelerator contract finds no pillar, ErrUnknownNetwork for a missing
+//     bridge network, ErrInvalidECDSASignature for a stored TSS key that no
+//     longer decodes. A node that has silently lost that state refuses an
+//     honest block, remembers its momentum and quarantines its servers — the
+//     price of treating a committed-state read as reproducible. Local storage
+//     faults that still surface as errors (IsInternalError) stay soft; only
+//     state that is genuinely absent (or a block committed against state this
+//     node does not have) takes this arm.
 //   - ErrUnpackError / ErrABDataTrailingBytes are ABI decoding errors, but
 //     today they are only returned while decoding call Data — bytes every
 //     honest node reads identically, because Data is committed in the account

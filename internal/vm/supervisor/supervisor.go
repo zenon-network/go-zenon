@@ -310,10 +310,11 @@ func (s *Supervisor) GenerateContractReceive(
 //     momentum Content names is provably invalid, while the unauthenticated
 //     ChangesHash field (spec/03 §2.3) can never safely decide blame on its
 //     own.
-//   - Any other failed-generation mismatch (storage, ABI/corruption, unknown
-//     or non-authentic bytes): AutoReceiveFailedGenerationMismatchError
-//     (IsValidationError == false), so local faults and wire mutations never
-//     blame an honest peer.
+//   - Any other failed-generation mismatch (storage, ABI/corruption, or
+//     unknown errors): AutoReceiveFailedGenerationMismatchError
+//     (IsValidationError == false), so local faults never blame an honest
+//     peer. Non-authentic bytes never reach this comparison: they are
+//     rejected with ErrABHashInvalid before execution.
 //   - If local execution succeeds (executionErr == nil) and ChangesHash differs:
 //     returns vmerr.AutoReceiveMismatchError wrapping ErrAutoReceiveChangesHashMismatch
 //     (IsValidationError == true).

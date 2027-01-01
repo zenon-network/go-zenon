@@ -3,80 +3,131 @@ package vmerr
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 )
 
-// declaredContractSentinels parses the "VM & Embedded Contract error sentinels"
-// var block of errors.go and returns every declared sentinel name, in order.
+// varBlockNames parses a Go source file with go/parser and returns every
+// identifier declared in the var block selected by marker — either the var
+// declaration carrying that name or a var block whose doc comment contains
+// it. Parsing (not line matching) means typed declarations
+// (`ErrProbeTyped error = errors.New(...)`) and grouped declarations are
+// covered exactly like plain ones: a probe sentinel added in any form fails
+// the coverage test until it gets an explicit refusal decision.
+func varBlockNames(t *testing.T, filename, marker, what string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(siblingSource(t, filename))
+	if err != nil {
+		t.Fatalf("read %s: %v", filename, err)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, raw, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse %s: %v", filename, err)
+	}
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		match := gd.Doc != nil && strings.Contains(gd.Doc.Text(), marker)
+		for _, spec := range gd.Specs {
+			if vs, ok := spec.(*ast.ValueSpec); ok {
+				for _, name := range vs.Names {
+					if name.Name == marker {
+						match = true
+					}
+				}
+			}
+		}
+		if !match {
+			continue
+		}
+		var names []string
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				t.Fatalf("%s: unexpected non-ValueSpec at %s", what, fset.Position(spec.Pos()))
+			}
+			for _, name := range vs.Names {
+				names = append(names, name.Name)
+			}
+		}
+		if len(names) == 0 {
+			t.Fatalf("no sentinel names parsed from %s", what)
+		}
+		return names
+	}
+	t.Fatalf("%s not found in %s", marker, filename)
+	return nil
+}
+
+// declaredContractSentinels returns every sentinel declared in the "VM &
+// Embedded Contract error sentinels" var block of errors.go, in source order.
 // It fails the test if the block cannot be found, so a structural edit of
 // errors.go cannot silently disable the coverage check.
 func declaredContractSentinels(t *testing.T) []string {
 	t.Helper()
-	raw, err := os.ReadFile(siblingSource(t, "errors.go"))
-	if err != nil {
-		t.Fatalf("read errors.go: %v", err)
-	}
-	src := string(raw)
-	start := strings.Index(src, "// VM & Embedded Contract error sentinels")
-	if start < 0 {
-		t.Fatal("contract sentinel block comment not found in errors.go")
-	}
-	block := src[start:]
-	open := strings.Index(block, "var (")
-	if open < 0 {
-		t.Fatal("var block after contract sentinel comment not found")
-	}
-	block = block[open:]
-	closeIdx := strings.Index(block, "\n)")
-	if closeIdx < 0 {
-		t.Fatal("contract sentinel var block is not closed")
-	}
-	block = block[:closeIdx]
-	return parseSentinelNames(t, block, "errors.go contract sentinel block")
+	return varBlockNames(t, "errors.go", "VM & Embedded Contract error sentinels",
+		"errors.go contract sentinel block")
 }
 
-// listedContractRefusals parses the deterministicContractRefusals var block of
-// refusals.go and returns the identifier names on the allowlist.
+// listedContractRefusals returns the identifier names on the
+// deterministicContractRefusals allowlist of refusals.go, in source order.
+// The allowlist is a composite literal, so this walks the AST of the
+// initializer instead of the declaration names; every element must be a
+// plain identifier.
 func listedContractRefusals(t *testing.T) []string {
 	t.Helper()
 	raw, err := os.ReadFile(siblingSource(t, "refusals.go"))
 	if err != nil {
 		t.Fatalf("read refusals.go: %v", err)
 	}
-	src := string(raw)
-	start := strings.Index(src, "var deterministicContractRefusals")
-	if start < 0 {
-		t.Fatal("deterministicContractRefusals not found in refusals.go")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "refusals.go", raw, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse refusals.go: %v", err)
 	}
-	block := src[start:]
-	open := strings.Index(block, "{")
-	closeIdx := strings.Index(block[open:], "}")
-	if open < 0 || closeIdx < 0 {
-		t.Fatal("deterministicContractRefusals block is not closed")
-	}
-	block = block[open : open+closeIdx]
-	return parseSentinelNames(t, block, "refusals.go deterministicContractRefusals")
-}
-
-func parseSentinelNames(t *testing.T, block, what string) []string {
-	t.Helper()
-	re := regexp.MustCompile(`^\s*(Err\w+)\s*(?:,|=)`)
-	var names []string
-	for _, line := range strings.Split(block, "\n") {
-		line = strings.TrimRight(line, " \t")
-		if m := re.FindStringSubmatch(line); m != nil {
-			names = append(names, m[1])
+	for _, decl := range file.Decls {
+		gd, ok := decl.(*ast.GenDecl)
+		if !ok || gd.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gd.Specs {
+			vs, ok := spec.(*ast.ValueSpec)
+			if !ok || len(vs.Names) != 1 || vs.Names[0].Name != "deterministicContractRefusals" {
+				continue
+			}
+			if len(vs.Values) != 1 {
+				t.Fatalf("deterministicContractRefusals: expected exactly one initializer")
+			}
+			lit, ok := vs.Values[0].(*ast.CompositeLit)
+			if !ok {
+				t.Fatalf("deterministicContractRefusals: initializer is %T, want composite literal", vs.Values[0])
+			}
+			var names []string
+			for _, elt := range lit.Elts {
+				ident, ok := elt.(*ast.Ident)
+				if !ok {
+					t.Fatalf("deterministicContractRefusals element at %s is %T, want plain identifier",
+						fset.Position(elt.Pos()), elt)
+				}
+				names = append(names, ident.Name)
+			}
+			if len(names) == 0 {
+				t.Fatal("no sentinel names parsed from deterministicContractRefusals")
+			}
+			return names
 		}
 	}
-	if len(names) == 0 {
-		t.Fatalf("no sentinel names parsed from %s", what)
-	}
-	return names
+	t.Fatal("deterministicContractRefusals not found in refusals.go")
+	return nil
 }
 
 func siblingSource(t *testing.T, name string) string {
