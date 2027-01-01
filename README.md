@@ -157,7 +157,7 @@ By default, `znnd` uses the same platform defaults and ports as `go-zenon v0.0.x
 ```
 
 - Omit `"Producer"` (or set it to `null`) to run a non-producing full node.
-- To cold-sync a network where `Libp2pSpork` is already enforced and peers no longer accept legacy DevP2P connections, set `"P2PBackend": "libp2p"` and list at least one reachable peer in `"BootstrapPeers"`, for example `"/ip4/203.0.113.10/tcp/35995/p2p/<peer ID>"`. Both settings go under `"Net"`. `"BootstrapPeers"` is empty by default and `"Seeders"` are not used in this mode, so without it the node finds no peers.
+- To cold-sync a network where `Libp2pSpork` is already enforced and peers no longer accept legacy DevP2P connections, set `"P2PBackend": "libp2p"` under `"Net"`. `"Seeders"` are not used in this mode; the node joins through `"BootstrapPeers"`, which defaults to the 12 Alphanet seeders and four public nodes. To use other peers, set `"BootstrapPeers"` to addresses such as `"/ip4/203.0.113.10/tcp/35995/p2p/<peer ID>"`, which replaces the defaults. Chains other than Alphanet have no default, so list at least one reachable peer there.
 - Keep `config.json` permissions at `0600` whenever `Producer.Password` is present (`znnd` warns on permissive modes).
 
 ### CLI Flags & Subcommands

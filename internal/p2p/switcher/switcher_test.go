@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -994,5 +995,33 @@ func TestSwitcherCutoverReachesMovedSeederViaLiveHint(t *testing.T) {
 	}
 	if msg := firstInboundEthFrame(ctx, t, keyMoved, *swAI); msg.Code != p2p.HandshakeMsgCode {
 		t.Fatalf("moved Seeder first frame code = 0x%x, want ProtoHandshake (bootstrap exemption)", msg.Code)
+	}
+}
+
+// The first 12 DefaultBootstrapPeers must stay the libp2p form of DefaultSeeders, so the
+// two lists name the same nodes and cutover migration adds no duplicates.
+func TestDefaultBootstrapPeersMatchSeedersAndParse(t *testing.T) {
+	t.Parallel()
+	if len(p2p.DefaultBootstrapPeers) != 16 {
+		t.Fatalf("len(DefaultBootstrapPeers) = %d, want 16", len(p2p.DefaultBootstrapPeers))
+	}
+	fromSeeders := BuildCutoverBootstrapPeers(p2p.NodeID{}, p2p.DefaultSeeders)
+	if !slices.Equal(p2p.DefaultBootstrapPeers[:12], fromSeeders) {
+		t.Fatalf("first 12 DefaultBootstrapPeers differ from converted DefaultSeeders:\n got:  %v\n want: %v",
+			p2p.DefaultBootstrapPeers[:12], fromSeeders)
+	}
+	seen := make(map[peer.ID]string, len(p2p.DefaultBootstrapPeers))
+	for _, raw := range p2p.DefaultBootstrapPeers {
+		ai, err := peer.AddrInfoFromString(raw)
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if _, err := libp2p.NodeIDFromPeerID(ai.ID); err != nil {
+			t.Fatalf("%s: not a secp256k1 node identity: %v", raw, err)
+		}
+		if prev, dup := seen[ai.ID]; dup {
+			t.Fatalf("duplicate peer ID in %s and %s", prev, raw)
+		}
+		seen[ai.ID] = raw
 	}
 }

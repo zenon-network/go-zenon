@@ -16,8 +16,30 @@ var DefaultSeeders = []string{
 	"enode://58fd515a50e3b9b68322a87ad3b262ca74441e1dd41012aa851f82d76159fab1d071c78c993e2be9d50f86bd4dd951e779df58d5b19d3631c75087bf1fba475e@178.18.251.111:35995",
 }
 
-// DefaultBootstrapPeers is the default list of libp2p bootstrap multiaddrs (empty by default, spec/08 §1.1).
-var DefaultBootstrapPeers []string
+// DefaultBootstrapPeers lists the 16 Mainnet libp2p bootstrap multiaddrs (spec/08 §1.1):
+// the 12 DefaultSeeders in the same order, converted to libp2p form, then four public
+// nodes. A peer ID is derived from the node's network-private-key, so an entry stops
+// working if its operator replaces that key.
+var DefaultBootstrapPeers = []string{
+	"/ip4/178.18.250.224/tcp/35995/p2p/16Uiu2HAmE1YycLuP9ZY9gxFe9V2FmRSKb1cJ3JsNVNz7byeivFqv",
+	"/ip4/135.148.121.53/tcp/35995/p2p/16Uiu2HAm4fqrZyAFtsduhmXfuK7azgRTwgHn8mPFgerB7cLn3Jbq",
+	"/ip4/161.97.106.183/tcp/35995/p2p/16Uiu2HAkvd1TvpGtiR8V94ZNbXSPqxa8gh8gahzGnGUsnx8uM8gB",
+	"/ip4/135.148.32.194/tcp/35995/p2p/16Uiu2HAkvFmTnPRv2iUCUeoX7Hnr8e5fiCBDGYaSMLSacHd2fLR2",
+	"/ip4/62.171.148.56/tcp/35995/p2p/16Uiu2HAmNBtLJW6VTEh9dpmd4h1NetfmsNcicoUM1k82GSm3jGoG",
+	"/ip4/167.99.45.34/tcp/35995/p2p/16Uiu2HAmABVzPtG71dbGuHZjLFrg3bmRN3p9zQK68cqJGsEnkxph",
+	"/ip4/167.99.47.146/tcp/35995/p2p/16Uiu2HAmNSdnK6k94XXuNiSpaSwmFd6AsptAYQLeW3M1RKVoUJB4",
+	"/ip4/178.18.250.182/tcp/35995/p2p/16Uiu2HAmAvsoWEUUX7PcU4N8zC5Q8Q89jnSRoxjNHvtKMBiYYmiV",
+	"/ip4/5.9.153.75/tcp/35995/p2p/16Uiu2HAkwfoRf2RRiUeCrdrMhrXCM5PSZcowaqD4SYuyBNn4MZJg",
+	"/ip4/51.81.209.53/tcp/35995/p2p/16Uiu2HAmCs3pqErfW94adGtJAaCf51dxKZmcPnjvp1UPxYecNC9q",
+	"/ip4/135.148.149.29/tcp/35995/p2p/16Uiu2HAm6FNmihcqXNMiBnMQa7yPcy6Nf7J1KjyU7Ys1mTCQLhqm",
+	"/ip4/178.18.251.111/tcp/35995/p2p/16Uiu2HAm1R3tk6LyCHFAjYCSDzHmAqYRmTWmnvie9vLNCLAimhDA",
+
+	// Public nodes.
+	"/ip4/172.245.234.191/tcp/35995/p2p/16Uiu2HAmSQcqAqeZE2i3yhJ9DbEk3gi32U2skWFS6Pc2JQz5Hih1", // my.hc1node.com
+	"/ip4/165.232.105.129/tcp/35995/p2p/16Uiu2HAmGDaBtpw2GZjERkwsHLmdDka7ADbG6YnmM8bkLhd7CK5k", // node.zenonhub.io (the RPC name resolves to another host)
+	"/ip4/161.97.148.87/tcp/35995/p2p/16Uiu2HAkwdXNhWoEN9t6NyEunNqhpQtrFrkiVTSMzt4TAWxsFEg4",   // node.atsocy.com
+	"/ip4/152.53.106.190/tcp/35995/p2p/16Uiu2HAmKcWzAmDdbGfc9TyomURAWESrdC3uwuojtjhdxmpGgZXE",  // node.zenon.nom.co
+}
 
 // ParseDefaultSeeders parses and validates all 12 Mainnet DefaultSeeders.
 func ParseDefaultSeeders() ([]*Enode, error) {

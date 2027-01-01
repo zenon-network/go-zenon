@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -548,6 +549,18 @@ func (n *Node) advertisedName() string {
 	return n.version + " " + n.cfg.Name
 }
 
+// libp2pBootstrapPeers returns the configured libp2p bootstrap peers. The built-in
+// defaults are Mainnet nodes, so a node on any other chain that left BootstrapPeers
+// unset gets none: dialing them would join its DHT to Mainnet's.
+func (n *Node) libp2pBootstrapPeers() []string {
+	peers := n.cfg.Net.BootstrapPeers
+	if n.params.ChainIdentifier() != common.AlphanetParams().ChainIdentifier() &&
+		slices.Equal(peers, p2p.DefaultBootstrapPeers) {
+		return nil
+	}
+	return slices.Clone(peers)
+}
+
 func (n *Node) startP2PLocked(ctx context.Context) error {
 	listenAddr := net.JoinHostPort(n.cfg.Net.ListenHost, strconv.Itoa(n.cfg.Net.ListenPort))
 	var netEngine storage.KVEngine
@@ -584,7 +597,7 @@ func (n *Node) startP2PLocked(ctx context.Context) error {
 			Name:              advertisedName,
 			ListenAddr:        listenAddr,
 			Protocols:         protos,
-			BootstrapPeers:    append([]string(nil), n.cfg.Net.BootstrapPeers...),
+			BootstrapPeers:    n.libp2pBootstrapPeers(),
 			MinConnectedPeers: n.cfg.Net.MinConnectedPeers,
 			MaxPeers:          n.cfg.Net.MaxPeers,
 			NATPortMap:        n.cfg.Net.NATPortMap,
