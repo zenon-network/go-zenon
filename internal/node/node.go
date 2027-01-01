@@ -540,6 +540,13 @@ func (n *Node) startLocked(ctx context.Context) error {
 	return nil
 }
 
+// advertisedName returns the name both P2P backends send in the base handshake:
+// "<version> <Name>", as v0.0.x nodes do. The handshake has no separate field
+// for the build version, so peers and network explorers read it from here.
+func (n *Node) advertisedName() string {
+	return n.version + " " + n.cfg.Name
+}
+
 func (n *Node) startP2PLocked(ctx context.Context) error {
 	listenAddr := net.JoinHostPort(n.cfg.Net.ListenHost, strconv.Itoa(n.cfg.Net.ListenPort))
 	var netEngine storage.KVEngine
@@ -552,13 +559,14 @@ func (n *Node) startP2PLocked(ctx context.Context) error {
 	}
 
 	protos := []p2p.Protocol{n.protoMgr.Protocol()}
+	advertisedName := n.advertisedName()
 
 	swCfg := switcher.Config{
 		Key:     n.netKey,
 		Backend: n.cfg.Net.P2PBackend,
 		Legacy: legacy.ServerConfig{
 			Key:             n.netKey,
-			Name:            n.cfg.Name,
+			Name:            advertisedName,
 			ListenAddr:      listenAddr,
 			Protocols:       protos,
 			Seeders:         append([]string(nil), n.cfg.Net.Seeders...),
@@ -572,7 +580,7 @@ func (n *Node) startP2PLocked(ctx context.Context) error {
 		},
 		Libp2p: libp2p.ServerConfig{
 			Key:               n.netKey,
-			Name:              n.cfg.Name,
+			Name:              advertisedName,
 			ListenAddr:        listenAddr,
 			Protocols:         protos,
 			BootstrapPeers:    append([]string(nil), n.cfg.Net.BootstrapPeers...),
