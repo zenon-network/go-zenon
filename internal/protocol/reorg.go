@@ -448,12 +448,27 @@ func isPureHashCommittedHeaderVerdict(err error) bool {
 
 // shouldBlacklistMomentumHash enforces the strict three-part invariant before
 // recording a momentum hash in rm.rejected:
-//  1. !vmerr.IsBodyDeliveryError(err)
-//  2. isPureHashCommittedHeaderVerdict(err)
+//  1. !vmerr.IsBodyDeliveryError(err), unless the body error wraps an
+//     authenticated deterministic-refusal mismatch (issue #373, see below)
+//  2. isPureHashCommittedHeaderVerdict(err), or the error is a deterministic
+//     contract-refusal auto-receive mismatch (issue #373)
 //  3. m.ComputeHash() == m.Hash
+//
+// The issue #373 arm extends the P4-04 invariant without weakening it: the
+// supervisor only sets AutoReceiveMismatchError.Refusal after verifying the
+// served block is hash-authentic (external.Hash == external.ComputeHash()),
+// and ValidateStructuralCorrespondence plus the verifier bind the delivered
+// body to the Content the momentum hash commits. Bytes the hash names that
+// deterministically refuse execution produce the same verdict on every honest
+// node, so remembering the hash can never stall a canonical reorg — unlike a
+// wire-mutated body, which fails the authenticity check and keeps the soft,
+// unremembered path.
 func shouldBlacklistMomentumHash(m *nom.Momentum, err error) bool {
 	if m == nil || m.Hash == types.ZeroHash || err == nil {
 		return false
+	}
+	if vmerr.IsDeterministicRefusalMismatch(err) {
+		return m.ComputeHash() == m.Hash
 	}
 	if vmerr.IsBodyDeliveryError(err) {
 		return false

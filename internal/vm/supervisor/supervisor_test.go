@@ -1001,8 +1001,15 @@ func TestContractReceiveRollbackRefundSporkAndIssue239(t *testing.T) {
 	badH.Data = []byte{0, 0, 0, 0, 0, 0, 0, 1} // self-consistent Hash, matching ChangesHash, differing Data -> differing Hash!
 	badH.Hash = badH.ComputeHash()
 	err = func() error { _, e := sup.VerifyAndApplyContractReceive(vctx2, badH, DefaultApplyOptions()); return e }()
-	if !errors.As(err, &failedGenDirty) || !errors.Is(err, vmerr.ErrPermissionDenied) || vmerr.IsValidationError(err) {
-		t.Fatalf("tampered Hash on rolled-back receive: got %v, want non-validation AutoReceiveFailedGenerationMismatchError(ErrPermissionDenied)", err)
+	// Issue #373: a hash-authentic block whose local deterministic re-execution
+	// refused with a deterministic contract refusal is a validation mismatch:
+	// Refusal carries ErrPermissionDenied so protocol can remember the momentum
+	// hash and quarantine the serving peer.
+	var refusalMismatchErr *vmerr.AutoReceiveMismatchError
+	if !errors.As(err, &refusalMismatchErr) || !errors.Is(err, vmerr.ErrAutoReceiveHashMismatch) ||
+		!vmerr.IsValidationError(err) || !errors.Is(refusalMismatchErr.Refusal, vmerr.ErrPermissionDenied) ||
+		!vmerr.IsDeterministicRefusalMismatch(err) {
+		t.Fatalf("tampered Hash on rolled-back refusal receive: got %v, want validation AutoReceiveMismatchError with Refusal=ErrPermissionDenied (issue #373)", err)
 	}
 
 	// Commit txDirty into momentum 3 so cursor advances to 1 for Step5Fail!
