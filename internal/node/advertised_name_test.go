@@ -28,16 +28,17 @@ func TestAdvertisedNameReachesPeers(t *testing.T) {
 	for _, backend := range []string{switcher.ModeLegacy, switcher.ModeLibp2p} {
 		for _, tc := range []struct {
 			name     string
-			version  string
+			version  string // Options.Version, before ResolveBuildVersion
 			nodeName string // "" keeps the config default
 			want     string
+			wantLog  string
 		}{
-			{"release", "v1.0.0-rc1", "", "v1.0.0-rc1 " + p2p.DefaultNodeName},
-			{"custom name", "v1.0.0-rc1", "my pillar", "v1.0.0-rc1 my pillar"},
-			{"unstamped build", DefaultVersion, "", DefaultVersion + " " + p2p.DefaultNodeName},
+			{"release", " v1.0.0-rc1 ", "", "v1.0.0-rc1 " + p2p.DefaultNodeName, `name=` + p2p.DefaultNodeName},
+			{"custom name", "v1.0.0-rc1", "my pillar", "v1.0.0-rc1 my pillar", `name="my pillar"`},
+			{"unstamped build", "", "", DefaultVersion + " " + p2p.DefaultNodeName, `name=` + p2p.DefaultNodeName},
 		} {
 			t.Run(backend+"/"+tc.name, func(t *testing.T) {
-				if tc.version == DefaultVersion && ResolveBuildVersion("") != DefaultVersion {
+				if tc.version == "" && ResolveBuildVersion("") != DefaultVersion {
 					t.Skip("the Go toolchain stamped a version into this test binary")
 				}
 				ctx := context.Background()
@@ -126,8 +127,8 @@ func TestAdvertisedNameReachesPeers(t *testing.T) {
 						startLine = line
 					}
 				}
-				if !strings.Contains(startLine, wantConfigName) || strings.Contains(startLine, tc.version) {
-					t.Errorf("startup log = %q, want the configured name %q without the version", startLine, wantConfigName)
+				if !strings.Contains(startLine, " "+tc.wantLog+" dataPath=") {
+					t.Errorf("startup log = %q, want %s", startLine, tc.wantLog)
 				}
 			})
 		}

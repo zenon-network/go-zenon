@@ -92,7 +92,8 @@ type Options struct {
 	//   - < 0: disables automatic TTL eviction.
 	//   - > 0: explicit momentum TTL threshold.
 	UncommittedUserBlockTTL int
-	// Version and Commit populate stats.processInfo.
+	// Version and Commit populate stats.processInfo. Version also precedes the
+	// configured name in the P2P handshake (advertisedName).
 	Version string
 	Commit  string
 }
