@@ -118,11 +118,17 @@ func (a BatchAttribution) from(off int) BatchAttribution {
 // was forged by whoever delivered it. A verdict the hash list alone decides
 // on momentums that are what their hashes name belongs to Session, which
 // listed them: the batch does not chain, it names a hash remembered as
-// rejected, or a pure hash-committed header verdict (shouldBlacklistMomentumHash).
+// rejected, a pure hash-committed header verdict (shouldBlacklistMomentumHash)
+// or an authenticated deterministic-refusal mismatch (issue #373) — the
+// listed hash names bytes that refuse execution on every honest node, so the
+// session that vouched for the hash, not whichever peer relayed the bytes,
+// is answerable.
+//
 // Every other failure (uncommitted body bytes, signature, public key or
-// producer verdicts, account-block verdicts) concerns bytes the hash does not
-// fix and belongs to the deliverer of batch[idx], so a helper serving altered
-// bytes under a listed hash never gets an honest session peer quarantined.
+// producer verdicts, account-block verdicts on unauthenticated bytes)
+// concerns bytes the hash does not fix and belongs to the deliverer of
+// batch[idx], so a helper serving altered bytes under a listed hash never
+// gets an honest session peer quarantined.
 func (a BatchAttribution) culprit(batch []*nom.DetailedMomentum, idx int, cause error) p2p.NodeID {
 	if errors.Is(cause, ErrBatchNonContiguous) {
 		for i, dm := range batch {
@@ -456,13 +462,13 @@ func isPureHashCommittedHeaderVerdict(err error) bool {
 //
 // The issue #373 arm extends the P4-04 invariant without weakening it: the
 // supervisor only sets AutoReceiveMismatchError.Refusal after verifying the
-// served block is hash-authentic (external.Hash == external.ComputeHash()),
-// and ValidateStructuralCorrespondence plus the verifier bind the delivered
-// body to the Content the momentum hash commits. Bytes the hash names that
-// deterministically refuse execution produce the same verdict on every honest
-// node, so remembering the hash can never stall a canonical reorg — unlike a
-// wire-mutated body, which fails the authenticity check and keeps the soft,
-// unremembered path.
+// served block is hash-authentic, and ValidateStructuralCorrespondence plus
+// the verifier bind the delivered body to the Content the momentum hash
+// commits (a body mutated in flight is rejected outright with
+// ErrABHashInvalid before execution, so it never reaches this verdict). Bytes
+// the hash names that deterministically refuse execution produce the same
+// verdict on every honest node, so remembering the hash can never stall a
+// canonical reorg.
 func shouldBlacklistMomentumHash(m *nom.Momentum, err error) bool {
 	if m == nil || m.Hash == types.ZeroHash || err == nil {
 		return false

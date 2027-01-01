@@ -1,30 +1,44 @@
-// Refusal provenance for failed embedded-receive generation (issue #373).
+// Refusal classification for failed embedded-receive generation (issue #373).
 //
-// When a served ContractReceive block claims a successful call but the local
-// deterministic re-execution refuses it (e.g. ErrPermissionDenied), the
-// supervisor's mismatch arms can safely return the normal validation mismatch
-// — the block is hash-authentic and every honest node reaches the same refusal
-// for the same bytes — so the momentum is remembered and the serving peer is
-// quarantined. Local faults (storage, ABI/corruption, unknown errors) never
-// appear on this list and keep the soft failed-generation path (issue #239).
+// A served ContractReceive that locally re-executes to a refusal which is a
+// pure function of the committed bytes (e.g. ErrPermissionDenied) carries a
+// verdict every honest node reproduces; the supervisor may then surface the
+// normal validation mismatch so protocol remembers the momentum and
+// quarantines the server. Errors that can originate locally — storage/I/O
+// faults (IsInternalError), decoding/corruption of uncommitted bytes, and
+// anything unknown — are deliberately absent here and keep the soft
+// failed-generation path (issue #239), which blames no peer.
 
 package vmerr
 
 import "errors"
 
-// deterministicContractRefusals is the positive allowlist of embedded contract
-// and descendant-send refusal sentinels (spec/05 §2.1) whose outcome is a pure
-// function of the block bytes and the committed state they execute against.
+// deterministicContractRefusals lists the embedded contract and
+// descendant-send refusal sentinels whose result is fixed by the block bytes
+// and the committed state they run against. Membership is a per-sentinel
+// decision, not a pattern match: TestDeterministicContractRefusalsCoverEvery
+// DeclaredSentinel fails any sentinel added to the errors.go var block without
+// an explicit yes/no here.
 //
-// Every sentinel declared in the "VM & Embedded Contract error sentinels" var
-// block of errors.go belongs here except:
-//   - ErrVmRunPanic: panic-recovery sentinel, not a contract refusal;
-//   - ErrAutoReceiveChangesHashMismatch / ErrAutoReceiveHashMismatch: the
+// Excluded from the list:
+//   - ErrVmRunPanic — the panic-recovery sentinel, not a contract decision;
+//   - ErrAutoReceiveChangesHashMismatch / ErrAutoReceiveHashMismatch — the
 //     auto-receive comparison sentinels, not contract refusals.
 //
-// TestDeterministicContractRefusalsCoverEveryDeclaredSentinel keeps this list
-// complete: a sentinel added to errors.go without an explicit decision fails
-// that test.
+// Documented edges of the list:
+//   - ErrDataNonExistent classifies a missing contract record. A node that
+//     silently lost that record refuses an honest block, remembers its
+//     momentum and quarantines its servers — the price of treating a
+//     committed-state read as deterministic. Local storage faults that still
+//     surface as errors (IsInternalError) stay soft; only a record that is
+//     genuinely absent (or a node serving a block committed against state
+//     this node does not have) takes this arm.
+//   - ErrUnpackError / ErrABDataTrailingBytes are ABI decoding errors, but
+//     today they are only returned while decoding call Data — bytes every
+//     honest node reads identically, because Data is committed in the account
+//     block hash. They are safe on this list only under that invariant: a
+//     future contract that returns either sentinel for its own stored state
+//     would make the outcome state-dependent and must be removed here.
 var deterministicContractRefusals = [...]error{
 	ErrNothingToWithdraw,
 	ErrNotEnoughDepositedQsr,
@@ -32,8 +46,8 @@ var deterministicContractRefusals = [...]error{
 	ErrNotContractAddress,
 	ErrContractDoesntExist,
 	ErrContractMethodNotFound,
-	ErrDataNonExistent,
-	ErrUnpackError,
+	ErrDataNonExistent, // see documented edge above: missing-record limit
+	ErrUnpackError,     // see documented edge above: committed call data only
 	ErrInsufficientBalance,
 	ErrPermissionDenied,
 	ErrInvalidArguments,
@@ -109,11 +123,11 @@ var deterministicContractRefusals = [...]error{
 	ErrABDataTrailingBytes,
 }
 
-// IsDeterministicContractRefusal reports whether err positively identifies a
-// deterministic embedded contract refusal rather than a local execution fault.
-// It returns false for nil, anything wrapping ErrVerifierInternal (local
-// storage/I/O faults, issue #239), and every error not on the explicit
-// allowlist: unknown errors fail closed to the soft failed-generation path.
+// IsDeterministicContractRefusal answers one question: is err a refusal whose
+// outcome no honest node can dispute, as opposed to a fault this node may
+// suffer alone? It returns false for nil and for anything wrapping
+// ErrVerifierInternal (local storage/I/O, issue #239); errors outside the
+// allowlist above are unknown and fail closed to the soft path.
 func IsDeterministicContractRefusal(err error) bool {
 	if err == nil || IsInternalError(err) {
 		return false
@@ -138,7 +152,9 @@ func IsDeterministicRefusalMismatch(err error) bool {
 		return false
 	}
 	var mismatch *AutoReceiveMismatchError
-	if !errors.As(err, &mismatch) {
+	if !errors.As(err, &mismatch) || mismatch == nil {
+		// errors.As also succeeds on a typed-nil *AutoReceiveMismatchError;
+		// a nil target carries no Refusal to inspect.
 		return false
 	}
 	return IsDeterministicContractRefusal(mismatch.Refusal)

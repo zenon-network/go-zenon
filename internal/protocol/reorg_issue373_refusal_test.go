@@ -1,6 +1,7 @@
 package protocol_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -20,33 +21,50 @@ import (
 	"github.com/zenon-network/go-zenon/internal/vm/vmerr"
 )
 
-// armedFaultEngine fails every read (Get, GetPrefixed, snapshot reads and
-// iterators) across both engines while armed, and never faults writes.
+// armedFaultEngine fails reads (Get, GetPrefixed, snapshot reads and
+// iterators) across both engines while armed, and never faults writes. When
+// onlySuffix is set, only reads whose key ends with that suffix fault — this
+// targets a single contract-record read (e.g. the token info read during
+// ReceiveBlock) instead of every read on the import path. faults counts how
+// many read faults were actually injected, so a test can prove its fault
+// fired.
 type armedFaultEngine struct {
 	storage.KVEngine
-	armed    atomic.Bool
-	faultErr error
+	armed      atomic.Bool
+	faultErr   error
+	onlySuffix []byte
+	faults     atomic.Int32
+}
+
+func (e *armedFaultEngine) match(key []byte) bool {
+	return e.armed.Load() && (e.onlySuffix == nil || bytes.HasSuffix(key, e.onlySuffix))
 }
 
 func (e *armedFaultEngine) Get(key []byte) ([]byte, io.Closer, error) {
-	if e.armed.Load() {
+	if e.match(key) {
+		e.faults.Add(1)
 		return nil, nil, e.faultErr
 	}
 	return e.KVEngine.Get(key)
 }
 
 func (e *armedFaultEngine) GetPrefixed(prefix byte, key []byte) ([]byte, io.Closer, error) {
-	if e.armed.Load() {
+	full := append([]byte{prefix}, key...)
+	if e.match(full) {
+		e.faults.Add(1)
 		return nil, nil, e.faultErr
 	}
 	if inner, ok := e.KVEngine.(storage.PrefixedKVReader); ok {
 		return inner.GetPrefixed(prefix, key)
 	}
-	return e.KVEngine.Get(append([]byte{prefix}, key...))
+	return e.KVEngine.Get(full)
 }
 
 func (e *armedFaultEngine) NewIter(lower, upper []byte) (storage.KVIterator, error) {
-	if e.armed.Load() {
+	// A selective (onlySuffix) fault targets one record read and leaves
+	// iterators alone, so the import path can still reach the receive that
+	// performs the faulted read.
+	if e.armed.Load() && e.onlySuffix == nil {
 		return nil, e.faultErr
 	}
 	return e.KVEngine.NewIter(lower, upper)
@@ -62,27 +80,52 @@ type armedFaultSnapshot struct {
 }
 
 func (s *armedFaultSnapshot) Get(key []byte) ([]byte, io.Closer, error) {
-	if s.eng.armed.Load() {
+	if s.eng.match(key) {
+		s.eng.faults.Add(1)
 		return nil, nil, s.eng.faultErr
 	}
 	return s.KVSnapshot.Get(key)
 }
 
 func (s *armedFaultSnapshot) GetPrefixed(prefix byte, key []byte) ([]byte, io.Closer, error) {
-	if s.eng.armed.Load() {
+	full := append([]byte{prefix}, key...)
+	if s.eng.match(full) {
+		s.eng.faults.Add(1)
 		return nil, nil, s.eng.faultErr
 	}
 	if inner, ok := s.KVSnapshot.(storage.PrefixedKVReader); ok {
 		return inner.GetPrefixed(prefix, key)
 	}
-	return s.KVSnapshot.Get(append([]byte{prefix}, key...))
+	return s.KVSnapshot.Get(full)
 }
 
 func (s *armedFaultSnapshot) NewIter(lower, upper []byte) (storage.KVIterator, error) {
-	if s.eng.armed.Load() {
+	if s.eng.armed.Load() && s.eng.onlySuffix == nil {
 		return nil, s.eng.faultErr
 	}
 	return s.KVSnapshot.NewIter(lower, upper)
+}
+
+// znnTokenInfoStoreKey returns the engine-level key of the ZNN TokenInfo
+// record: account-store prefix for the token contract || [0x04] || tokenInfo.
+func znnTokenInfoStoreKey() []byte {
+	key := token.TokenInfoKey(types.ZnnTokenStandard)
+	tokPref := chain.AccountStorePrefix(types.TokenContract)
+	full := make([]byte, 0, len(tokPref)+1+len(key))
+	full = append(full, tokPref[:]...)
+	full = append(full, chain.PrefixAccountContractStorage)
+	full = append(full, key[:]...)
+	return full
+}
+
+// znnTokenInfoKeySuffix matches engine-level reads of the ZNN TokenInfo
+// record regardless of the account-store prefix they are namespaced under.
+func znnTokenInfoKeySuffix() []byte {
+	key := token.TokenInfoKey(types.ZnnTokenStandard)
+	suffix := make([]byte, 0, 1+len(key))
+	suffix = append(suffix, chain.PrefixAccountContractStorage)
+	suffix = append(suffix, key[:]...)
+	return suffix
 }
 
 // seedZnnTokenInfo writes the ZNN TokenInfo needed by Token.Mint into a genesis
@@ -100,13 +143,7 @@ func seedZnnTokenInfo(t *testing.T, put func(key, value []byte), owner types.Add
 	if err != nil {
 		t.Fatalf("PackVariable tokenInfo: %v", err)
 	}
-	key := token.TokenInfoKey(types.ZnnTokenStandard)
-	tokPref := chain.AccountStorePrefix(types.TokenContract)
-	full := make([]byte, 0, len(tokPref)+1+len(key))
-	full = append(full, tokPref[:]...)
-	full = append(full, chain.PrefixAccountContractStorage)
-	full = append(full, key[:]...)
-	put(full, packed)
+	put(znnTokenInfoStoreKey(), packed)
 }
 
 // issue373Scenario builds the shared issue #373 fixture on env: height 2
@@ -212,6 +249,24 @@ func issue373Scenario(t *testing.T, env *protoTestEnv) (*nom.Momentum, *nom.Deta
 	return honestM3, honestDM, genTx
 }
 
+// lyingReceiptMomentumOf builds the issue #373 attack from the honest receive:
+// same momentum, but the receive claims success (Data = be_u64(1)) with a
+// recomputed, hash-authentic Hash — and a claimed ChangesHash that differs
+// from the local rollback changes, proving the refusal verdict fires before
+// the unauthenticated ChangesHash comparison.
+func lyingReceiptMomentumOf(t *testing.T, env *protoTestEnv, honestM3 *nom.Momentum, genTx *chain.AccountBlockTransaction) *nom.DetailedMomentum {
+	t.Helper()
+	lying := genTx.Block.Copy()
+	lying.Data = []byte{0, 0, 0, 0, 0, 0, 0, 1}
+	lying.ChangesHash = types.Hash{0xab}
+	lying.Hash = lying.ComputeHash()
+	tamperedMom := honestM3.Copy()
+	tamperedMom.Content = nom.NewMomentumContent([]*nom.AccountBlock{lying})
+	tamperedMom.Hash = tamperedMom.ComputeHash()
+	tamperedMom.Signature = ed25519.Sign(env.producer.priv, tamperedMom.Hash[:])
+	return &nom.DetailedMomentum{Momentum: tamperedMom, AccountBlocks: []*nom.AccountBlock{lying}}
+}
+
 // newIssue373ReorgManager builds a ReorgManager over the env with a nop seal.
 func newIssue373ReorgManager(t *testing.T, env *protoTestEnv) *protocol.ReorgManager {
 	t.Helper()
@@ -252,20 +307,8 @@ func TestReorgRefusedContractReceiveIsRememberedAndQuarantinesIssue373(t *testin
 	defer env.close()
 
 	honestM3, honestDM, genTx := issue373Scenario(t, env)
-
-	// The attack: same momentum, but the receive claims success (Data =
-	// be_u64(1)) with a recomputed, hash-authentic Hash — and a claimed
-	// ChangesHash that differs from the local rollback changes, proving the
-	// refusal verdict fires before the unauthenticated ChangesHash comparison.
-	lying := genTx.Block.Copy()
-	lying.Data = []byte{0, 0, 0, 0, 0, 0, 0, 1}
-	lying.ChangesHash = types.Hash{0xab}
-	lying.Hash = lying.ComputeHash()
-	tamperedMom := honestM3.Copy()
-	tamperedMom.Content = nom.NewMomentumContent([]*nom.AccountBlock{lying})
-	tamperedMom.Hash = tamperedMom.ComputeHash()
-	tamperedMom.Signature = ed25519.Sign(env.producer.priv, tamperedMom.Hash[:])
-	tamperedDM := &nom.DetailedMomentum{Momentum: tamperedMom, AccountBlocks: []*nom.AccountBlock{lying}}
+	tamperedDM := lyingReceiptMomentumOf(t, env, honestM3, genTx)
+	tamperedMom := tamperedDM.Momentum
 
 	rm := newIssue373ReorgManager(t, env)
 
@@ -314,15 +357,21 @@ func TestReorgRefusedContractReceiveIsRememberedAndQuarantinesIssue373(t *testin
 	}
 }
 
-// TestReorgStorageFaultAtRefusedReceiveIsNotBlamedIssue373 is the issue #373
-// control: a local storage fault during the same import fails closed — the
-// serving peer is NOT quarantined, the momentum hash is NOT remembered — and
-// the genuine block imports once the fault is gone.
-func TestReorgStorageFaultAtRefusedReceiveIsNotBlamedIssue373(t *testing.T) {
+// TestReorgSelectiveStorageFaultAtRefusedReceiveIsNotBlamedIssue373 is the
+// issue #373 control: a local storage fault at the SAME point where the
+// refusal verdict fires — the token info read made during ReceiveBlock —
+// fails closed. The fault is selective (only the ZNN TokenInfo record) and
+// counted, so the test proves the import reached the receive's execution and
+// the contract actually ran into the fault, rather than failing earlier on
+// the import path. Both the genuine receipt and the tampered (success-
+// claiming) momentum stay soft under the fault: no quarantine, no rejection
+// memory. Once the fault is gone, the genuine receipt imports.
+func TestReorgSelectiveStorageFaultAtRefusedReceiveIsNotBlamedIssue373(t *testing.T) {
 	alice := makePKey(70)
 	tokenOwner := makePKey(71)
-	faultEng := &armedFaultEngine{KVEngine: storage.NewMemEngine(), faultErr: errors.New("test: injected store read fault")}
-	cacheFaultEng := &armedFaultEngine{KVEngine: storage.NewMemEngine(), faultErr: faultEng.faultErr}
+	suffix := znnTokenInfoKeySuffix()
+	faultEng := &armedFaultEngine{KVEngine: storage.NewMemEngine(), faultErr: errors.New("test: injected store read fault"), onlySuffix: suffix}
+	cacheFaultEng := &armedFaultEngine{KVEngine: storage.NewMemEngine(), faultErr: faultEng.faultErr, onlySuffix: suffix}
 	env := newProtoTestEnvWith(t, []pKey{alice}, protoTestEnvOptions{
 		nomEngine:   faultEng,
 		cacheEngine: cacheFaultEng,
@@ -333,17 +382,24 @@ func TestReorgStorageFaultAtRefusedReceiveIsNotBlamedIssue373(t *testing.T) {
 	})
 	defer env.close()
 
-	honestM3, honestDM, _ := issue373Scenario(t, env)
+	honestM3, honestDM, genTx := issue373Scenario(t, env)
+	tamperedDM := lyingReceiptMomentumOf(t, env, honestM3, genTx)
+	tamperedMom := tamperedDM.Momentum
 	rm := newIssue373ReorgManager(t, env)
 
-	// Offer the GENUINE receipt while TokenContract store reads fail: the
-	// import must fail closed (no quarantine, no rejection memory).
+	// Offer the GENUINE receipt while the token info read fails: the import
+	// must reach the receive's execution (the fault counter proves the
+	// contract ran into the faulted read) and fail closed — no quarantine, no
+	// rejection memory.
 	honestPeer := makeNodeID(555)
 	faultEng.armed.Store(true)
 	cacheFaultEng.armed.Store(true)
 	_, err := rm.ApplyBatch(context.Background(), honestPeer, []*nom.DetailedMomentum{honestDM})
 	faultEng.armed.Store(false)
 	cacheFaultEng.armed.Store(false)
+	if n := faultEng.faults.Load() + cacheFaultEng.faults.Load(); n == 0 {
+		t.Fatalf("selective fault never fired: the import did not reach the token info read")
+	}
 	if err == nil {
 		t.Fatalf("faulted import must fail")
 	}
@@ -358,6 +414,31 @@ func TestReorgStorageFaultAtRefusedReceiveIsNotBlamedIssue373(t *testing.T) {
 	}
 	if env.mp.Height() != 2 {
 		t.Fatalf("frontier height = %d, want 2 after faulted import", env.mp.Height())
+	}
+
+	// The same is true for the tampered momentum: under the local fault the
+	// lying block cannot reach the mismatch verdict either — it must stay
+	// soft as well (no quarantine of its server, no remembering of its hash).
+	lyingPeer := makeNodeID(999)
+	faultEng.armed.Store(true)
+	cacheFaultEng.armed.Store(true)
+	_, err = rm.ApplyBatch(context.Background(), lyingPeer, []*nom.DetailedMomentum{tamperedDM})
+	faultEng.armed.Store(false)
+	cacheFaultEng.armed.Store(false)
+	if err == nil {
+		t.Fatalf("faulted import of the tampered momentum must fail")
+	}
+	if _, isRej := protocol.IsSideChainRejected(err); isRej {
+		t.Fatalf("faulted import of the tampered momentum must not be a peer rejection: %v", err)
+	}
+	if rm.Quarantine().IsQuarantined(lyingPeer) {
+		t.Fatalf("peer serving the tampered momentum MUST NOT be quarantined under a local storage fault")
+	}
+	if rm.Rejected().Contains(tamperedMom.Hash) {
+		t.Fatalf("tampered momentum hash MUST NOT be remembered under a local storage fault")
+	}
+	if env.mp.Height() != 2 {
+		t.Fatalf("frontier height = %d, want 2 after faulted tampered import", env.mp.Height())
 	}
 
 	// The same genuine block imports once the fault is gone.

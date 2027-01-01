@@ -485,20 +485,24 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	return tx, nil
 }
 
-// refusalMismatch reports whether a failed-generation rollback cause may be
+// refusalMismatch decides whether a failed-generation rollback cause may be
 // surfaced as a consensus mismatch for this external block (issue #373): the
 // cause must be a deterministic contract refusal and the served block must be
-// hash-authentic (external.Hash == external.ComputeHash()). Only then do the
-// momentum Content (which commits the block header hashes) and
-// Momentum.ComputeHash (which commits Content and ChangesHash) name bytes that
-// deterministically produce this refusal on every honest node, so remembering
-// the momentum hash as rejected can never stall a canonical reorg. A body
-// mutated in flight fails the authenticity check and keeps the soft
-// failed-generation path (issue #239).
+// hash-authentic. Only then do the momentum Content (which commits the block
+// header hashes) and Momentum.ComputeHash (which commits Content and
+// ChangesHash) name bytes that deterministically produce this refusal on every
+// honest node, so remembering the momentum hash as rejected can never stall a
+// canonical reorg.
+//
+// The hash-authenticity check is defensive: VerifyAccountBlock and the static
+// pre-checks above already reject a body whose ComputeHash differs from its
+// Hash with ErrABHashInvalid, before any execution, so this function never
+// sees unauthentic bytes today. It is kept so a relaxation of those earlier
+// gates cannot silently turn a wire mutation into a remembered momentum.
 func refusalMismatch(external *nom.AccountBlock, rbCause error) bool {
 	return external != nil && rbCause != nil &&
 		vmerr.IsDeterministicContractRefusal(rbCause) &&
-		external.Hash == external.ComputeHash()
+		external.Hash == external.ComputeHash() // unreachable today; see above
 }
 
 // refusalAutoReceiveMismatch builds the issue #373 verdict: the normal

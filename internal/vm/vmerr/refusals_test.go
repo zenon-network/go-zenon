@@ -251,3 +251,12 @@ func TestIsDeterministicRefusalMismatch(t *testing.T) {
 		t.Error("internal-error Refusal must not classify")
 	}
 }
+
+// A typed-nil *AutoReceiveMismatchError must classify as false, not panic:
+// errors.As succeeds on it, and there is no Refusal to inspect.
+func TestIsDeterministicRefusalMismatchTypedNil(t *testing.T) {
+	var typedNil *AutoReceiveMismatchError
+	if IsDeterministicRefusalMismatch(typedNil) {
+		t.Error("typed-nil mismatch must not classify as a refusal mismatch")
+	}
+}
