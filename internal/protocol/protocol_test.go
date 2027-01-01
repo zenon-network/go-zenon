@@ -115,6 +115,9 @@ type protoTestEnvOptions struct {
 	cacheEngine storage.KVEngine
 	// extraGenesis adds entries (for example spork records) to the genesis patch.
 	extraGenesis func(*storage.Patch)
+	// noHotCache disables the VersionedStore hot cache so engine-level read
+	// faults reach execution (storage-fault control tests).
+	noHotCache bool
 }
 
 func newProtoTestEnvWith(t *testing.T, funded []pKey, envOpts protoTestEnvOptions) *protoTestEnv {
@@ -131,7 +134,10 @@ func newProtoTestEnvWith(t *testing.T, funded []pKey, envOpts protoTestEnvOption
 	if cacheEng == nil {
 		cacheEng = storage.NewMemEngine()
 	}
-	hot := storage.NewHotStateCache(4 << 20)
+	var hot *storage.HotStateCache
+	if !envOpts.noHotCache {
+		hot = storage.NewHotStateCache(4 << 20)
+	}
 	opts := storage.DefaultVersionedOptions()
 	opts.HotCache = hot
 	nomStore, err := storage.NewVersionedStore(nomEng, opts)

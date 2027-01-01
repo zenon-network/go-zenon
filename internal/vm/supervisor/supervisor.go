@@ -294,10 +294,27 @@ func (s *Supervisor) GenerateContractReceive(
 
 // VerifyAndApplyContractReceive verifies an external ContractReceive block by
 // running local GenerateEmbeddedReceive and comparing ChangesHash and Hash
-// against external (spec/05 §4 #6, Issue #239):
+// against external (spec/05 §4 #6, Issue #239, issue #373):
 //   - If local execution returns a fatal error (executionErr != nil, e.g. local
 //     DB fault, pre-spork stall, or VM panic): returns
 //     vmerr.AutoReceiveFailedGenerationMismatchError (IsValidationError == false).
+//   - If local execution rolls back (rbCause != nil), the external block is
+//     hash-authentic (external.Hash == external.ComputeHash()) and its Hash
+//     differs from the deterministic local result: when the rollback cause
+//     is a deterministic contract refusal (vmerr.IsDeterministicContractRefusal),
+//     returns vmerr.AutoReceiveMismatchError with Refusal set (IsValidationError
+//     == true), so the momentum is remembered and the serving peer quarantined
+//     (issue #373). This verdict is decided BEFORE the ChangesHash comparison:
+//     every field a forged block must alter to lie about success (Data,
+//     descendants, ...) is in the hash preimage, so the authentic block the
+//     momentum Content names is provably invalid, while the unauthenticated
+//     ChangesHash field (spec/03 §2.3) can never safely decide blame on its
+//     own.
+//   - Any other failed-generation mismatch (storage, ABI/corruption, or
+//     unknown errors): AutoReceiveFailedGenerationMismatchError
+//     (IsValidationError == false), so local faults never blame an honest
+//     peer. Non-authentic bytes never reach this comparison: they are
+//     rejected with ErrABHashInvalid before execution.
 //   - If local execution succeeds (executionErr == nil) and ChangesHash differs:
 //     returns vmerr.AutoReceiveMismatchError wrapping ErrAutoReceiveChangesHashMismatch
 //     (IsValidationError == true).
@@ -410,8 +427,24 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 		return nil, vmerr.NewAutoReceiveFailedGenerationMismatchError(vmerr.ErrAutoReceiveHashMismatch, vmerr.ErrVerifierInternal)
 	}
 
+	// Issue #373 runs BEFORE the ChangesHash comparison: any hash-authentic
+	// block whose committed preimage fields differ from the deterministic local
+	// result (Hash mismatch) and whose local re-execution refused with a
+	// deterministic contract refusal is a validation mismatch — regardless of
+	// the claimed ChangesHash value, which is NOT authenticated by the block
+	// hash (spec/03 §2.3) and could equally have been mutated on an honest
+	// block. An honest block mutated only in ChangesHash keeps identical
+	// preimage fields, hence an identical Hash, and never reaches this verdict.
+	if rbCause != nil && external.Hash != generated.Block.Hash && refusalMismatch(external, rbCause) {
+		return nil, refusalAutoReceiveMismatch(vmerr.ErrAutoReceiveHashMismatch, rbCause)
+	}
+
 	if external.ChangesHash != generated.Block.ChangesHash {
 		if rbCause != nil {
+			// Never a verdict on this arm: ChangesHash is NOT in the
+			// AccountBlock hash preimage (spec/03 §2.3), so a mismatch here
+			// can be a wire-mutated ChangesHash field on an honest block —
+			// remembering the momentum hash could stall a canonical reorg.
 			return nil, vmerr.NewAutoReceiveFailedGenerationMismatchError(vmerr.ErrAutoReceiveChangesHashMismatch, rbCause)
 		}
 		return nil, vmerr.NewAutoReceiveMismatchError(
@@ -421,6 +454,8 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	}
 	if external.Hash != generated.Block.Hash {
 		if rbCause != nil {
+			// Known deterministic refusals were handled above (issue #373);
+			// anything else stays soft so local faults are never blamed.
 			return nil, vmerr.NewAutoReceiveFailedGenerationMismatchError(vmerr.ErrAutoReceiveHashMismatch, rbCause)
 		}
 		return nil, vmerr.NewAutoReceiveMismatchError(
@@ -449,6 +484,37 @@ func (s *Supervisor) VerifyAndApplyContractReceive(
 	}
 
 	return tx, nil
+}
+
+// refusalMismatch decides whether a failed-generation rollback cause may be
+// surfaced as a consensus mismatch for this external block (issue #373): the
+// cause must be a deterministic contract refusal and the served block must be
+// hash-authentic. Only then do the momentum Content (which commits the block
+// header hashes) and Momentum.ComputeHash (which commits Content and
+// ChangesHash) name bytes that deterministically produce this refusal on every
+// honest node, so remembering the momentum hash as rejected can never stall a
+// canonical reorg.
+//
+// The hash-authenticity check is defensive: VerifyAccountBlock and the static
+// pre-checks above already reject a body whose ComputeHash differs from its
+// Hash with ErrABHashInvalid, before any execution, so this function never
+// sees unauthentic bytes today. It is kept so a relaxation of those earlier
+// gates cannot silently turn a wire mutation into a remembered momentum.
+func refusalMismatch(external *nom.AccountBlock, rbCause error) bool {
+	return external != nil && rbCause != nil &&
+		vmerr.IsDeterministicContractRefusal(rbCause) &&
+		external.Hash == external.ComputeHash() // unreachable today; see above
+}
+
+// refusalAutoReceiveMismatch builds the issue #373 verdict: the normal
+// validation mismatch with Refusal set, so protocol can remember the momentum
+// hash and quarantine the serving peer.
+func refusalAutoReceiveMismatch(cause error, refusal error) *vmerr.AutoReceiveMismatchError {
+	return &vmerr.AutoReceiveMismatchError{
+		Cause:   cause,
+		Detail:  fmt.Sprintf("local contract refused hash-authentic block: %s", refusal),
+		Refusal: refusal,
+	}
 }
 
 func (s *Supervisor) effectiveParams(vctx *verifier.Context) *common.ProtocolParams {

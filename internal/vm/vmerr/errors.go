@@ -384,13 +384,20 @@ func IsBodyDeliveryError(err error) bool {
 
 // AutoReceiveMismatchError reports a consensus validation mismatch between an
 // external ContractReceive block and the deterministically generated local block
-// when local execution succeeded without error (spec/05 §4 #6, Issue #239).
+// (spec/05 §4 #6, Issue #239, issue #373).
 //
 // Cause must be ErrAutoReceiveChangesHashMismatch or ErrAutoReceiveHashMismatch.
-// IsValidationError returns true for AutoReceiveMismatchError.
+// Refusal is nil unless the mismatch was classified from a hash-authentic
+// external block whose local deterministic re-execution refused with a
+// deterministicContractRefusals sentinel (issue #373); IsDeterministicContractRefusal
+// defines the set. IsValidationError returns true for AutoReceiveMismatchError.
 type AutoReceiveMismatchError struct {
 	Cause  error
 	Detail string
+	// Refusal is the deterministic contract refusal that caused local
+	// generation to roll back, or nil when local execution succeeded and the
+	// mismatch is a plain hash/changes-hash difference.
+	Refusal error
 }
 
 // NewAutoReceiveMismatchError constructs an AutoReceiveMismatchError wrapping cause.

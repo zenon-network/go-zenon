@@ -482,6 +482,13 @@ func TestBatchAttribution_LUP184_Culprit(t *testing.T) {
 	notChaining := []*nom.DetailedMomentum{chain[0], chain[2]}
 	attr := BatchAttribution{Session: session, Deliverers: []p2p.NodeID{session, helper, session}}
 
+	// Issue #373: an authenticated deterministic-refusal mismatch is decided
+	// by the listed hash (which names bytes every honest node refuses), so the
+	// session that listed it is answerable, not the peer that delivered the
+	// batch.
+	refusalMismatch := vmerr.NewAutoReceiveMismatchError(vmerr.ErrAutoReceiveHashMismatch, "test: deterministic refusal")
+	refusalMismatch.Refusal = vmerr.ErrPermissionDenied
+
 	cases := []struct {
 		name  string
 		attr  BatchAttribution
@@ -495,6 +502,7 @@ func TestBatchAttribution_LUP184_Culprit(t *testing.T) {
 		{"producer of genuine header", attr, chain, 1, engine.ErrMProducerInvalid, helper},
 		{"uncommitted body", attr, chain, 1, vmerr.UncommittedBodyError(vmerr.ErrMDataMustBeZero), helper},
 		{"pure hash-committed header verdict", attr, signedBad, 1, vmerr.ErrMDataMustBeZero, session},
+		{"authenticated deterministic-refusal mismatch", attr, chain, 1, refusalMismatch, session},
 		{"remembered rejected hash", attr, chain, 1, ErrBatchRejectedCandidate, session},
 		{"hash list does not chain", BatchAttribution{Session: session, Deliverers: []p2p.NodeID{helper, helper}}, notChaining, 1, ErrBatchNonContiguous, session},
 		{"does not chain because of forged bytes", attr, forged, 2, ErrBatchNonContiguous, helper},
