@@ -19,7 +19,7 @@ znnd [FLAGS] [rollback | version | license | help [topic]]
 | `--data <DIR>` | Platform default (`~/.znn`, `~/Library/znn`, `%LOCALAPPDATA%\znn`) | Node data directory (Pebble v2 DBs) |
 | `--wallet <DIR>` | `<DataPath>/wallet` | Wallet keyfiles directory |
 | `--genesis <FILE>` | Embedded Alphanet genesis | Override genesis with a custom `genesis.json` |
-| `--name <NAME>` | `"znn-node"` | Advertised node name |
+| `--name <NAME>` | `"znn-node"` | Node name. Peers see it after the build version: `<version> <NAME>`, e.g. `v1.0.0 znn-node` |
 | `--host <ADDR>` | `0.0.0.0` | P2P listen address |
 | `--port <PORT>` | `35995` | P2P listen port |
 | `--max-peers <N>` | `60` | Maximum connected P2P peers (`0` disables P2P) |
