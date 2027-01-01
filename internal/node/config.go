@@ -273,7 +273,7 @@ func DefaultConfig() *Config {
 			MaxPeers:          p2p.DefaultMaxPeers,
 			MaxPendingPeers:   p2p.DefaultMaxPendingPeers,
 			Seeders:           seeders,
-			BootstrapPeers:    []string{},
+			BootstrapPeers:    slices.Clone(p2p.DefaultBootstrapPeers),
 			NATPortMap:        false,
 			PeerstoreDir:      nil,
 		},

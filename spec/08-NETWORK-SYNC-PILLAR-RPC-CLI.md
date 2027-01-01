@@ -7,7 +7,7 @@ This document specifies Layers 2, 7, 8, and 9 (`internal/p2p`, `internal/protoco
 ## 1. P2P Networking Layer (`internal/p2p`)
 
 ### 1.1 Shared Node Identity, Disconnect Reasons & All 12 Mainnet `DefaultSeeders`
-- **Defaults**: `DefaultNodeName = "znn-node"`, `ListenHost = "0.0.0.0"`, `ListenPort = 35995`, `HTTPPort = 35997`, `WSPort = 35998`, `MinPeers = 8`, `MinConnectedPeers = 16`, `MaxPeers = 60`, `MaxPendingPeers = 10`, `DefaultBootstrapPeers = []`.
+- **Defaults**: `DefaultNodeName = "znn-node"`, `ListenHost = "0.0.0.0"`, `ListenPort = 35995`, `HTTPPort = 35997`, `WSPort = 35998`, `MinPeers = 8`, `MinConnectedPeers = 16`, `MaxPeers = 60`, `MaxPendingPeers = 10`.
 - **Node Identity (`<DataPath>/network-private-key`)**: 64-char ASCII hex 32-byte `secp256k1` scalar (`0600`). Shared across Legacy DevP2P (`NodeID = uncompressed_XY[64]`) and Modern `libp2p` (`Secp256k1PrivateKey` $\to$ identity multihash `peer.ID`).
 - **Advertised Name**: Both backends send `<build version> <Name>` as the `Name` of the base `handshakeMsg`, e.g. `v1.0.0 znn-node`, or `devel znn-node` when the build recorded no version (the go-zenon v0.0.x format; the handshake has no separate field for the build version). `Name` itself (`config.json`, `--name`, startup log) never contains the version. Peers return the advertised string as `stats.networkInfo` `peers[].name`.
 - **Base Disconnect Codes (`discMsg = 0x01`, RLP `[reason]`)**: `0x00` `DiscRequested`, `0x01` `DiscNetworkError`, `0x02` `DiscProtocolError`, `0x03` `DiscUselessPeer`, `0x04` `DiscTooManyPeers`, `0x05` `DiscAlreadyConnected`, `0x06` `DiscIncompatibleVersion`, `0x07` `DiscInvalidIdentity`, `0x08` `DiscQuitting`, `0x09` `DiscUnexpectedIdentity`, `0x0a` `DiscSelf`, `0x0b` `DiscReadTimeout`, **`0x0c` (`12`) `DiscSubprotocolError`** *(NOT `0x10`!)*.
@@ -24,6 +24,23 @@ This document specifies Layers 2, 7, 8, and 9 (`internal/p2p`, `internal/protoco
   10. `enode://0316e6152bed5773850c72a79a8eed9c4dd72966d6f5101e860fa73da6c9a064701964cf3e0a09420a60c38000497af4c43c0e1374bfe5120dee0180f7bc30ed@51.81.209.53:35995`
   11. `enode://a0cd4a6f5dc207a00e04ab115f2c76aeb7a09059a4b0a25906734e5f094d847436fc500f809ccf32df471a2cfed62e9be7b446b21abd971312bb9e176c548dd8@135.148.149.29:35995`
   12. `enode://58fd515a50e3b9b68322a87ad3b262ca74441e1dd41012aa851f82d76159fab1d071c78c993e2be9d50f86bd4dd951e779df58d5b19d3631c75087bf1fba475e@178.18.251.111:35995`
+- **All 16 Mainnet `DefaultBootstrapPeers`** (libp2p form of the 12 `DefaultSeeders` in the same order, then four public nodes; used only when `chainIdentifier = 1`, so a node on any other chain that leaves `BootstrapPeers` unset gets none):
+  1. `/ip4/178.18.250.224/tcp/35995/p2p/16Uiu2HAmE1YycLuP9ZY9gxFe9V2FmRSKb1cJ3JsNVNz7byeivFqv`
+  2. `/ip4/135.148.121.53/tcp/35995/p2p/16Uiu2HAm4fqrZyAFtsduhmXfuK7azgRTwgHn8mPFgerB7cLn3Jbq`
+  3. `/ip4/161.97.106.183/tcp/35995/p2p/16Uiu2HAkvd1TvpGtiR8V94ZNbXSPqxa8gh8gahzGnGUsnx8uM8gB`
+  4. `/ip4/135.148.32.194/tcp/35995/p2p/16Uiu2HAkvFmTnPRv2iUCUeoX7Hnr8e5fiCBDGYaSMLSacHd2fLR2`
+  5. `/ip4/62.171.148.56/tcp/35995/p2p/16Uiu2HAmNBtLJW6VTEh9dpmd4h1NetfmsNcicoUM1k82GSm3jGoG`
+  6. `/ip4/167.99.45.34/tcp/35995/p2p/16Uiu2HAmABVzPtG71dbGuHZjLFrg3bmRN3p9zQK68cqJGsEnkxph`
+  7. `/ip4/167.99.47.146/tcp/35995/p2p/16Uiu2HAmNSdnK6k94XXuNiSpaSwmFd6AsptAYQLeW3M1RKVoUJB4`
+  8. `/ip4/178.18.250.182/tcp/35995/p2p/16Uiu2HAmAvsoWEUUX7PcU4N8zC5Q8Q89jnSRoxjNHvtKMBiYYmiV`
+  9. `/ip4/5.9.153.75/tcp/35995/p2p/16Uiu2HAkwfoRf2RRiUeCrdrMhrXCM5PSZcowaqD4SYuyBNn4MZJg`
+  10. `/ip4/51.81.209.53/tcp/35995/p2p/16Uiu2HAmCs3pqErfW94adGtJAaCf51dxKZmcPnjvp1UPxYecNC9q`
+  11. `/ip4/135.148.149.29/tcp/35995/p2p/16Uiu2HAm6FNmihcqXNMiBnMQa7yPcy6Nf7J1KjyU7Ys1mTCQLhqm`
+  12. `/ip4/178.18.251.111/tcp/35995/p2p/16Uiu2HAm1R3tk6LyCHFAjYCSDzHmAqYRmTWmnvie9vLNCLAimhDA`
+  13. `/ip4/172.245.234.191/tcp/35995/p2p/16Uiu2HAmSQcqAqeZE2i3yhJ9DbEk3gi32U2skWFS6Pc2JQz5Hih1` (`my.hc1node.com`)
+  14. `/ip4/165.232.105.129/tcp/35995/p2p/16Uiu2HAmGDaBtpw2GZjERkwsHLmdDka7ADbG6YnmM8bkLhd7CK5k` (`node.zenonhub.io`)
+  15. `/ip4/161.97.148.87/tcp/35995/p2p/16Uiu2HAkwdXNhWoEN9t6NyEunNqhpQtrFrkiVTSMzt4TAWxsFEg4` (`node.atsocy.com`)
+  16. `/ip4/152.53.106.190/tcp/35995/p2p/16Uiu2HAmKcWzAmDdbGfc9TyomURAWESrdC3uwuojtjhdxmpGgZXE` (`node.zenon.nom.co`)
 
 ### 1.2 Legacy DevP2P (`Discovery v4` UDP + Pre-EIP-8 `RLPx` TCP)
 - **`enode://` Parsing (PR #353)**: Check `url.Parse` error **before** `u.Scheme != "enode"`; require 128-hex on-curve `NodeID` ($0 < X, Y < p$), literal IP via `net.ParseIP` (no DNS, no IPv6 `%zone`), `uint16` `tcp_port`, optional `?discport=<uint16>`.
@@ -155,7 +172,7 @@ This document specifies Layers 2, 7, 8, and 9 (`internal/p2p`, `internal/protoco
 - Loaded from `--config` or `<DataPath>/config.json` (`~/Library/znn` macOS, `~/.znn` Linux, `%LOCALAPPDATA%\znn` Windows). `Node.Start` rejects negative `GenesisTimestampSec`, verifies `"genesis-spork-address"` fail-closed on any non-empty `nom` DB (`ErrMissingGenesisSporkAddress` / `ErrSporkAddressMismatch`), and first takes an exclusive non-blocking OS lock on `<DataPath>/.lock` (`flock` on Unix, `LockFileEx` on Windows) failing with `ErrDataDirLocked` while another process holds it. The OS drops the lock when its holder exits, crashes or is killed, and the file is never deleted, so a `.lock` left by an unclean exit does not block restart (Windows may release a killed holder's lock after a short delay). On Windows `.lock` is opened with `CreateFileW` (`OPEN_ALWAYS`, `FILE_SHARE_READ` only, `FILE_FLAG_OPEN_REPARSE_POINT`): a sharing violation (any other process holding it open for writing, including pre-LUP-161 marker-file releases) also maps to `ErrDataDirLocked`, and a `.lock` that is a directory or a symlink/junction is refused. The reparse tag is read (`FileAttributeTagInfo`) only when `GetFileInformationByHandle` reports `FILE_ATTRIBUTE_REPARSE_POINT`, because FAT volumes do not answer that query and an unconditional read would fail every start there. Case-insensitive key overlay (`Producer.Password` redacts as `"[redacted]"` when formatted/logged):
   - Top-level: `DataPath`, `WalletPath` (`~` expanded), `GenesisFile` (`~` expanded), `Name` (`"znn-node"`), `LogLevel` (`"info"`), `PlasmaProfile` (`""`/`"default"`/`"flat"`/`"stress"`/`"high"`, non-Alphanet only), `SharedCacheBytes` (`160 MiB` default across 5 Pebble DBs), `HotCacheBytes` (`32 MiB` default), `Producer` (`{Address, Index, KeyFilePath, Password}` or `null`).
   - `RPC`: `EnableHTTP` (`true`), `EnableWS` (`true`), `HTTPHost` (`"127.0.0.1"`), `HTTPPort` (`35997`), `WSHost` (`"127.0.0.1"`), `WSPort` (`35998`), `Endpoints`, `HTTPVirtualHosts` (`["localhost"]`), `HTTPCors`, `WSOrigins`, `MaxSubscriptionsPerConn` (`64`), `MaxSubscriptions` (`4096`), `MaxWSConnectionsPerIP` (`0`), `MaxConcurrentHTTPRequests` (`256`), `MaxConcurrentWSRequests` (`256`), `MaxHTTPConnections` (`1024`), `MaxWSConnections` (`1024`) *(plus programmatic `rpc.Config.RequestTimeout`, default `25s`)*.
-  - `Net`: `ListenHost` (`"0.0.0.0"`), `ListenPort` (`35995`), `P2PBackend` (`""`/`"auto"`/`"libp2p"`/`"legacy"`), `MinPeers` (`8`), `MinConnectedPeers` (`16`), `MaxPeers` (`60`), `MaxPendingPeers` (`10`), `Seeders` (`DefaultSeeders`), `BootstrapPeers` (`[]`), `NATPortMap` (`false`), `PeerstoreDir` (`*string`, `""` disables persistence).
+  - `Net`: `ListenHost` (`"0.0.0.0"`), `ListenPort` (`35995`), `P2PBackend` (`""`/`"auto"`/`"libp2p"`/`"legacy"`), `MinPeers` (`8`), `MinConnectedPeers` (`16`), `MaxPeers` (`60`), `MaxPendingPeers` (`10`), `Seeders` (`DefaultSeeders`), `BootstrapPeers` (`DefaultBootstrapPeers`), `NATPortMap` (`false`), `PeerstoreDir` (`*string`, `""` disables persistence).
 
 ### 4.2 CLI Binaries & `libznn` Shared Library
 1. **`znnd`**: Subcommands `rollback`, `version`, `license`, `help`. Global flags (applied only when explicitly set via `IsSet`): `--config`, `--pprof`, `--pprof.port` (`6060`), `--pprof.addr` (`127.0.0.1`), `--data`, `--wallet`, `--genesis`, `--name` (advertised to peers after the build version, §1.1), `--host`, `--port`, `--max-peers`, `--max-pending-peers`, `--http`, `--http-addr`, `--http-port`, `--ws`, `--ws-addr`, `--ws-port`, `--loglevel`, `--plasma-profile`.
