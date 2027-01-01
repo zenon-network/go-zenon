@@ -14,8 +14,9 @@ import (
 )
 
 // Build metadata, stamped into release libraries with -ldflags "-X
-// main.Version=... -X main.Commit=..." and reported by stats.processInfo. Other
-// builds report what the Go toolchain recorded.
+// main.Version=... -X main.Commit=..." and reported by stats.processInfo; the
+// version is also announced to P2P peers. Other builds report what the Go
+// toolchain recorded.
 var (
 	Version = node.DefaultVersion
 	Commit  = node.DefaultCommit

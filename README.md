@@ -1,16 +1,16 @@
-# `go-zenon-v1`
+# `go-zenon`
 
 [![Test](https://github.com/zenon-network/go-zenon/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/test.yml?query=branch%3Amain)
 [![Bend laws](https://github.com/zenon-network/go-zenon/actions/workflows/bend.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/bend.yml?query=branch%3Amain)
 [![Docs](https://github.com/zenon-network/go-zenon/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/zenon-network/go-zenon/actions/workflows/docs.yml?query=branch%3Amain)
 
-A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — engineered for multi-core sync throughput, minimal dependencies, crash-safe Pebble v2 storage, Bend 2.0.40 + Lean 4.34.0 formal verification, and byte-for-byte consensus parity with [the original `go-zenon`](https://github.com/zenon-network/go-zenon/tree/dev-0.0.x) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
+A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator implementation of the **Zenon Network of Momentum (`Alphanet`, `chainId = 1`)** — engineered for multi-core sync throughput, minimal dependencies, crash-safe Pebble v2 storage, Bend 2.0.40 + Lean 4.34.0 formal verification, and byte-for-byte consensus parity with [the original node, `go-zenon v0.0.x`](https://github.com/zenon-network/go-zenon/tree/dev-0.0.x) and [`0x3639/zenon-rs`](https://github.com/0x3639/zenon-rs).
 
-> **Release Candidate Status:** `go-zenon-v1` is a release candidate (`v1.0.0-rc1`). It has synced live Zenon Alphanet end-to-end (`14.77M+` momentums), passed 3-way local differential hashing against both `go-zenon` and `zenon-rs`, passed `163` machine-checked Bend 2.0.40 + Lean 4.34.0 laws, and cleared 10-phase mixed-validator adversarial fuzzing in both 2-way and 3-way clusters with `0` splits. Exercise standard operator caution and keep verified cold backups before deploying production Pillar keys.
+> **Release Candidate Status:** `go-zenon` is a release candidate (`v1.0.0-rc2`). It has synced live Zenon Alphanet end-to-end (`14.77M+` momentums), passed 3-way local differential hashing against both `go-zenon v0.0.x` and `zenon-rs`, passed `163` machine-checked Bend 2.0.40 + Lean 4.34.0 laws, and cleared 10-phase mixed-validator adversarial fuzzing in both 2-way and 3-way clusters with `0` splits. Exercise standard operator caution and keep verified cold backups before deploying production Pillar keys.
 
-> **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are `go-zenon-v1`, described here (`v1.0.0-rc1` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (`v0.0.x`, GPL-3.0), which these docs call `go-zenon`.
+> **Repository Note:** This repository holds two implementations. The `main` and `dev` branches are the current node, described here (`v1.0.0-rc1` and later, MIT). The `master` and `dev-0.0.x` branches are the original node (GPL-3.0), called `go-zenon v0.0.x` here.
 
-> **Go Library Users:** `go-zenon-v1` has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. `go get github.com/zenon-network/go-zenon@latest` selects `go-zenon-v1` and your build will fail, and so will a new project that hasn't pinned a version.
+> **Go Library Users:** The current node has no public Go packages. If your project imports `github.com/zenon-network/go-zenon`, pin a `v0.0.x` version: `go get github.com/zenon-network/go-zenon@v0.0.10-alphanet`. `go get github.com/zenon-network/go-zenon@latest` selects the current node and your build will fail, and so will a new project that hasn't pinned a version.
 
 ---
 
@@ -29,10 +29,10 @@ A clean-room, ground-up modern Go (`Go 1.26+`) full-node and Pillar validator im
 - **Pluggable Consensus Upgrade Seam (Narwhal & Tusk Ready)**
   - `LegacyDposV1` is isolated behind `ConsensusSwitcher` and explicit engine interfaces in `internal/consensus`, ready for a future spork-gated DAG/BFT upgrade without rewriting the VM, embedded contracts, storage layer, or RPC API.
 - **Four Layers of Independent Verification**
-  - **Live Alphanet Sync:** Synced live Alphanet genesis-to-tip (`14,769,798` momentums), with `2,096,937` consecutive momentums (`872,264` tx headers) independently hash-verified 3-way locally against `go-zenon` and `zenon-rs` (`0` diffs), plus `1,752/1,752` sampled momentums across `1 → 14,769,776` verified against live peers (`0` diffs).
+  - **Live Alphanet Sync:** Synced live Alphanet genesis-to-tip (`14,769,798` momentums), with `2,096,937` consecutive momentums (`872,264` tx headers) independently hash-verified 3-way locally against `go-zenon v0.0.x` and `zenon-rs` (`0` diffs), plus `1,752/1,752` sampled momentums across `1 → 14,769,776` verified against live peers (`0` diffs).
   - **Bend 2.0.40 + Lean 4.34.0 Formal Verification:** **11 suites**, **163 universal laws**, **1,709 proofs/lemmas**, **196 witnessed mutants** (`196/196` caught), and **48 Go `-overlay` fault-injection checks** (`48/48` caught; zero fault code shipped in production binaries).
   - **Native Go Coverage-Guided Fuzzing:** **12 `testing.F` fuzz targets** across wire codecs, crypto, verifier, all 12 embedded contracts × 32 spork masks, `"eth"/61` + libp2p frames, and live HTTP JSON-RPC dispatch (`52.67M+` executions, `0` crashes).
-  - **6-Node Mixed-Validator Adversarial Fuzzing:** Passed **10/10 phases** with `0` findings and `0` chain splits in both **2-way (`3 go-zenon + 3 go-zenon-v1`)** and unbroken **3-way (`2 go-zenon + 2 go-zenon-v1 + 2 zenon-rs`)** clusters.
+  - **6-Node Mixed-Validator Adversarial Fuzzing:** Passed **10/10 phases** with `0` findings and `0` chain splits in both **2-way (`3 go-zenon v0.0.x + 3 go-zenon`)** and unbroken **3-way (`2 go-zenon v0.0.x + 2 go-zenon + 2 zenon-rs`)** clusters.
 
 ---
 
@@ -105,10 +105,10 @@ CGO_ENABLED=1 go build -trimpath -buildmode=c-shared -o ./bin/libznn.so ./cmd/li
 ### Run a Mainnet Full Node
 
 ```sh
-./bin/znnd --data ~/.znn-v1
+./bin/znnd --data ~/.znn-pebble
 ```
 
-By default, `znnd` uses the same platform defaults and ports as `go-zenon`:
+By default, `znnd` uses the same platform defaults and ports as `go-zenon v0.0.x`:
 
 | Setting | Default |
 |---|---|
@@ -119,16 +119,16 @@ By default, `znnd` uses the same platform defaults and ports as `go-zenon`:
 | HTTP JSON-RPC | `127.0.0.1:35997` |
 | WebSocket JSON-RPC | `127.0.0.1:35998` |
 
-> **Storage Format Note:** `go-zenon-v1` persists chain state in **CockroachDB `pebble/v2`** rather than `goleveldb`. Always point `--data` at a fresh directory separate from an existing `go-zenon` or `zenon-rs` data directory (for example `--data ~/.znn-v1`).
+> **Storage Format Note:** `go-zenon` persists chain state in **CockroachDB `pebble/v2`** rather than `goleveldb`. Always point `--data` at a fresh directory separate from an existing `go-zenon v0.0.x` or `zenon-rs` data directory (for example `--data ~/.znn-pebble`).
 
 ### Configuration (`config.json`)
 
-`znnd` reads `<DataPath>/config.json` (or `--config <path>`) with full schema compatibility with `go-zenon`:
+`znnd` reads `<DataPath>/config.json` (or `--config <path>`) with full schema compatibility with `go-zenon v0.0.x`:
 
 ```json
 {
-  "DataPath": "/path/to/znn-v1-data",
-  "Name": "my-go-zenon-v1-node",
+  "DataPath": "/path/to/znn-data",
+  "Name": "my-go-zenon-node",
   "LogLevel": "info",
   "Producer": {
     "Address": "z1...",
@@ -187,9 +187,9 @@ znnd [FLAGS] [rollback | version | license | help]
 Stop `znnd` first (enforced via `<DataPath>/.lock`), then rewind the canonical `nom` database to any earlier height down to genesis (`1`):
 
 ```sh
-znnd rollback --data ~/.znn-v1 --height 100000 --dry-run
-znnd rollback --data ~/.znn-v1 --height 100000
-znnd rollback --data ~/.znn-v1 --blocks 50 --compact
+znnd rollback --data ~/.znn-pebble --height 100000 --dry-run
+znnd rollback --data ~/.znn-pebble --height 100000
+znnd rollback --data ~/.znn-pebble --blocks 50 --compact
 ```
 
 `znnd rollback` bypasses the runtime in-memory finality watermark, validates the logical frontier, height-hash metadata, and canonical inverse rollback patches (`[0x77]`) read-only before opening `nom` writable or committing the first canonical rollback batch (note: acquiring `<DataPath>/.lock` on Unix may still create `.lock` and set `<DataPath>` mode to `0700` even if preflight validation rejects the rollback), rolls back `nom` in bounded atomic chunks (`--chunk-size`, default `256`), reconciles `cache` (popping in place within `100` blocks, keeping a valid prefix, resetting for automatic rebuild on next start, or backfilling/rebuilding immediately with `--rebuild-cache`), and prunes stale post-target period/epoch entries from `consensus`. If interrupted, re-run with `--height <target>` (not `--blocks`, which counts from the new intermediate frontier); re-running at the target height also completes any pending cache/consensus reconciliation or compaction. Note that `--compact` runs a synchronous full-range Pebble compaction that is uninterruptible until it finishes.
@@ -258,7 +258,7 @@ done
 
 ### 6-Node Mixed-Validator Adversarial Fuzzing (`cmd/mixed-testnet-fuzzer/`)
 
-Actively attacks `go-zenon-v1` alongside reference `go-zenon` (and optionally `zenon-rs` in 3-way `2+2+2` mode) across 10 phases: live DevP2P → libp2p cutover, all 8 sporks, all 12 embedded contracts, 28 verifier regressions, ABI mutation fuzzing, 72 RPC boundary probes, `accountPool` RSS probes, simultaneous cross-impl double-spend races, Dynamic Plasma congestion bursts, rogue libp2p wire attacks, `SIGKILL`/halt/quorum recovery, bidirectional 3v3 competing-fork reorgs, cold cross-impl genesis sync, and unknown-spork emergency halts. See [`docs/MIXED_TESTNET_FUZZING.md`](docs/MIXED_TESTNET_FUZZING.md).
+Actively attacks `go-zenon` alongside the reference `go-zenon v0.0.x` (and optionally `zenon-rs` in 3-way `2+2+2` mode) across 10 phases: live DevP2P → libp2p cutover, all 8 sporks, all 12 embedded contracts, 28 verifier regressions, ABI mutation fuzzing, 72 RPC boundary probes, `accountPool` RSS probes, simultaneous cross-impl double-spend races, Dynamic Plasma congestion bursts, rogue libp2p wire attacks, `SIGKILL`/halt/quorum recovery, bidirectional 3v3 competing-fork reorgs, cold cross-impl genesis sync, and unknown-spork emergency halts. See [`docs/MIXED_TESTNET_FUZZING.md`](docs/MIXED_TESTNET_FUZZING.md).
 
 ---
 
@@ -266,10 +266,10 @@ Actively attacks `go-zenon-v1` alongside reference `go-zenon` (and optionally `z
 
 | Layer | Scope | Verified Result |
 |---|---|---|
-| **Live Alphanet Sync** | Genesis-to-tip sync (`14,769,798` momentums) + 3-way local hash check against `go-zenon` & `zenon-rs` + sampled live tip check | `2,096,937` consecutive 3-way momentums (`872,264` tx headers) + `1,752/1,752` sampled across `1 → 14.77M` · **`0` diffs** |
+| **Live Alphanet Sync** | Genesis-to-tip sync (`14,769,798` momentums) + 3-way local hash check against `go-zenon v0.0.x` & `zenon-rs` + sampled live tip check | `2,096,937` consecutive 3-way momentums (`872,264` tx headers) + `1,752/1,752` sampled across `1 → 14.77M` · **`0` diffs** |
 | **Bend 2.0.40 + Lean 4.34.0** | 11 formal protocol suites, witnessed mutants, Go `-tags bendrules` traces, and compile-time `-overlay` fault injection | **`163` laws · `1,709` proofs · `196/196` mutants · `48/48` Go faults** |
 | **Go Native Fuzzing** | 12 coverage-guided `testing.F` targets (`test/fuzz`) | **`52.67M+` execs · `0` crashes** |
-| **Mixed-Validator Adversarial Fuzzing** | 10-phase 6-node clusters: 2-way (`3 go-zenon + 3 go-zenon-v1`, `335` momentums) & unbroken 3-way (`2 go-zenon + 2 go-zenon-v1 + 2 zenon-rs`, `252` momentums) | **`10/10` phases PASS · `0` findings · `0` chain splits** |
+| **Mixed-Validator Adversarial Fuzzing** | 10-phase 6-node clusters: 2-way (`3 go-zenon v0.0.x + 3 go-zenon`, `335` momentums) & unbroken 3-way (`2 go-zenon v0.0.x + 2 go-zenon + 2 zenon-rs`, `252` momentums) | **`10/10` phases PASS · `0` findings · `0` chain splits** |
 
 ---
 
@@ -291,7 +291,7 @@ Actively attacks `go-zenon-v1` alongside reference `go-zenon` (and optionally `z
 
 | Document | Scope & Contents |
 |---|---|
-| [`spec/01-PERFORMANCE-FORENSICS.md`](spec/01-PERFORMANCE-FORENSICS.md) | Root-cause sync forensics (`go-zenon` vs `zenon-rs`) and the Pebble v2 + 4-stage parallel sync throughput model. |
+| [`spec/01-PERFORMANCE-FORENSICS.md`](spec/01-PERFORMANCE-FORENSICS.md) | Root-cause sync forensics (`go-zenon v0.0.x` vs `zenon-rs`) and the Pebble v2 + 4-stage parallel sync throughput model. |
 | [`spec/02-ARCHITECTURE-AND-SECURITY.md`](spec/02-ARCHITECTURE-AND-SECURITY.md) | Strictly acyclic `L0`–`L9` package DAG, hand-rolled crypto boundaries, Narwhal & Tusk consensus seam, lock hierarchy, and DoS hardening. |
 | [`spec/03-CRYPTO-TYPES-AND-ENCODINGS.md`](spec/03-CRYPTO-TYPES-AND-ENCODINGS.md) | Mathematical specs for hand-rolled crypto, wallets, `Uint256`, Protobuf/RLP/JSON/Zenon ABI, and Master Storage Key / `ChangesHash` table. |
 | [`spec/04-CONSENSUS-POW-AND-CHAIN.md`](spec/04-CONSENSUS-POW-AND-CHAIN.md) | PoW (incl. PR #346), Dynamic Plasma, `GoRandV1` (607 `RNG_COOKED` constants), elections, points, chain pools/cache, and Alphanet Genesis. |
@@ -308,4 +308,4 @@ Actively attacks `go-zenon-v1` alongside reference `go-zenon` (and optionally `z
 
 ## License
 
-[MIT](LICENSE) (`znnd license`). Protocol-compatible clean-room implementation of the Zenon Network of Momentum (`Alphanet`); see [Clean-Room "Chinese Wall" Protocol (`spec/10` §1)](spec/10-CLEAN-ROOM-REWRITE-PLAYBOOK.md#1-clean-room-chinese-wall-protocol) for clean-room provenance relative to the GPL-3.0 reference client (`zenon-network/go-zenon`).
+[MIT](LICENSE) (`znnd license`). Protocol-compatible clean-room implementation of the Zenon Network of Momentum (`Alphanet`); see [Clean-Room "Chinese Wall" Protocol (`spec/10` §1)](spec/10-CLEAN-ROOM-REWRITE-PLAYBOOK.md#1-clean-room-chinese-wall-protocol) for clean-room provenance relative to the GPL-3.0 reference client (`go-zenon v0.0.x`).
